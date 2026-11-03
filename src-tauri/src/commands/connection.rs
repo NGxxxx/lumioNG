@@ -121,6 +121,7 @@ pub(crate) fn single_direct_host(opts: &ClientOptions, is_srv: bool) -> Result<(
 /// Points the driver at a local forwarder (SSH tunnel or HTTP proxy) instead of the URI's hosts.
 pub(crate) fn route_via_local(opts: &mut ClientOptions, local_port: u16) {
     opts.hosts = vec![ServerAddress::Tcp { host: "127.0.0.1".into(), port: Some(local_port) }];
+    opts.direct_connection = Some(true);
 }
 
 /// The app's driver defaults: `app_name` (Atlas metrics / profiler) unless the URI set one, and 10 s timeouts.
@@ -836,5 +837,19 @@ mod aws_integration {
         let opts = ClientOptions::parse(&uri).await.unwrap();
         let client = Client::with_options(opts).unwrap();
         client.database("admin").run_command(doc! { "ping": 1 }).await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod route_via_local_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn tunneled_replica_set_uri_connects_directly_to_the_forwarded_port() {
+        let mut opts = ClientOptions::parse("mongodb://db1.internal:27017,db2.internal:27017/?replicaSet=rs0").await.unwrap();
+        route_via_local(&mut opts, 60000);
+        assert_eq!(opts.hosts, vec![ServerAddress::Tcp { host: "127.0.0.1".into(), port: Some(60000) }]);
+        assert_eq!(opts.direct_connection, Some(true));
+        assert!(Client::with_options(opts).is_ok(), "options must still validate");
     }
 }

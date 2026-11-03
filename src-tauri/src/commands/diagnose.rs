@@ -205,7 +205,7 @@ pub async fn diagnose(uri: &str, ssh: Option<(&SshTunnelConfig, &Path)>, proxy: 
             match crate::ssh_tunnel::open(cfg, &remote_host, remote_port, known_hosts).await {
                 Ok(t) => {
                     steps.push(done("ssh", started, Ok(format!("tunnel to {}:{} is open", cfg.host, cfg.port))));
-                    opts.hosts = vec![ServerAddress::Tcp { host: "127.0.0.1".into(), port: Some(t.local_port) }];
+                    crate::commands::connection::route_via_local(&mut opts, t.local_port);
                     _tunnel = Some(t);
                 }
                 Err(e) => {
@@ -234,7 +234,7 @@ pub async fn diagnose(uri: &str, ssh: Option<(&SshTunnelConfig, &Path)>, proxy: 
                 match crate::http_proxy_tunnel::open(cfg, &host, port).await {
                     Ok(t) => {
                         steps.push(done("proxy", started, Ok(format!("HTTP proxy {} accepted CONNECT to {host}:{port}", cfg.endpoint()))));
-                        opts.hosts = vec![ServerAddress::Tcp { host: "127.0.0.1".into(), port: Some(t.local_port) }];
+                        crate::commands::connection::route_via_local(&mut opts, t.local_port);
                         _http_tunnel = Some(t);
                     }
                     Err(e) => {

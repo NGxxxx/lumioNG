@@ -64,9 +64,27 @@ describe("connections store — SSH fields", () => {
     if (result.ok) {
       expect(result.ssh).toEqual({
         enabled: true, host: "bastion", port: 22, user: "deploy",
-        authMethod: "password", password: "secret", privateKeyPath: "", passphrase: "",
+        authMethod: "password", password: "secret", privateKeyPath: "", passphrase: "", localPort: null,
       });
     }
+  });
+
+  it("passes a fixed local port to the tunnel and saves it; a cleared field means automatic", () => {
+    r.label = "L"; r.host = "h";
+    r.sshEnabled = true; r.sshHost = "bastion"; r.sshUser = "deploy";
+    r.sshLocalPort = 27018;
+    const result = r.connectTo();
+    expect(result.ok && result.ssh?.localPort).toBe(27018);
+    expect(r.toInput().sshLocalPort).toBe(27018);
+    r.sshLocalPort = null;
+    expect(r.toInput().sshLocalPort).toBeNull();
+  });
+
+  it("refuses an out-of-range local port", () => {
+    r.host = "h";
+    r.sshEnabled = true; r.sshHost = "bastion"; r.sshUser = "deploy";
+    r.sshLocalPort = 70000;
+    expect(r.connectTo().ok).toBe(false);
   });
 
   it("toInput normalizes scheme/replicaSet away when the tunnel is enabled", () => {

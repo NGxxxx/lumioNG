@@ -13,6 +13,7 @@ export interface SshConnectInput {
   password: string;
   privateKeyPath: string;
   passphrase: string;
+  localPort?: number | null;
 }
 
 /** A proxy for the app's own connections. SOCKS5 is applied by the driver from the URI (pass it only for diagnosis); HTTP CONNECT is run by the backend. */

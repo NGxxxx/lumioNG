@@ -404,6 +404,9 @@
           {#if forgotHostKey}<span class="ssh-forget-done">{m.session_manager_ssh_forget_host_key_done()}</span>{/if}
         </div>
 
+        <span class="form-label">{m.session_manager_label_ssh_local_port()}</span>
+        <input class="form-input mono short" type="number" min="1" max="65535" bind:value={r.sshLocalPort} placeholder={m.session_manager_ssh_local_port_placeholder()} title={m.session_manager_ssh_local_port_hint()} aria-label={m.session_manager_label_ssh_local_port()} />
+
         <span class="form-label">{m.session_manager_label_ssh_user()}</span>
         <input class="form-input" bind:value={r.sshUser} aria-label={m.session_manager_label_ssh_user()} />
 

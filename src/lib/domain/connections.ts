@@ -56,6 +56,10 @@ export function awsCredentialProblem(keyId: string, secret: string, sessionToken
   return null;
 }
 
+export function localPortOrNull(v: number | null | undefined): number | null {
+  return v == null || Number.isNaN(v) || v === 0 ? null : v;
+}
+
 export type SshFormFields = {
   enabled: boolean;
   host: string;
@@ -63,6 +67,7 @@ export type SshFormFields = {
   user: string;
   authMethod: "password" | "key";
   privateKeyPath: string;
+  localPort?: number | null;
 };
 
 /** Validate the SSH tunnel section of the form; a disabled tunnel is always valid. */
@@ -71,6 +76,9 @@ export function validateSsh(s: SshFormFields): ValidationResult {
   if (s.host.trim() === "") return { ok: false, error: "SSH host must not be empty." };
   if (s.port != null && (Number.isNaN(s.port) || s.port < 1 || s.port > 65535)) {
     return { ok: false, error: "SSH port must be between 1 and 65535." };
+  }
+  if (s.localPort != null && (!Number.isInteger(s.localPort) || s.localPort < 1 || s.localPort > 65535)) {
+    return { ok: false, error: "Local port must be between 1 and 65535 (or empty for automatic)." };
   }
   if (s.user.trim() === "") return { ok: false, error: "SSH user is required." };
   if (s.authMethod === "key" && s.privateKeyPath.trim() === "") {

@@ -27,6 +27,8 @@ pub struct SshTunnelConfig {
     pub password: String,
     pub private_key_path: String,
     pub passphrase: String,
+    #[serde(default)]
+    pub local_port: Option<u16>,
 }
 
 /// Details of a rejected host key, stashed by `check_server_key` for `open()` to turn into a
@@ -258,9 +260,14 @@ async fn open_with_timeouts(
 ) -> Result<SshTunnelHandle, AppError> {
     let session = connect_session(cfg, known_hosts_path, io_timeout).await?;
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| AppError::SshTunnel(format!("failed to bind local port: {e}")))?;
+    let wanted = cfg.local_port.unwrap_or(0);
+    let listener = TcpListener::bind(("127.0.0.1", wanted)).await.map_err(|e| {
+        AppError::SshTunnel(if wanted == 0 {
+            format!("failed to bind local port: {e}")
+        } else {
+            format!("local port {wanted} is unavailable ({e}) — pick another one or leave it empty")
+        })
+    })?;
     let local_port = listener
         .local_addr()
         .map_err(|e| AppError::SshTunnel(e.to_string()))?
@@ -607,6 +614,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         }
     }
 
@@ -618,6 +626,23 @@ mod tests {
             .await
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "no echo"))??;
         Ok(buf)
+    }
+
+    #[tokio::test]
+    async fn binds_the_requested_local_port_and_reports_a_taken_one() {
+        let (ssh_port, _clients, _accept) = spawn_killable_ssh_server(ed25519_key(2)).await;
+        let echo_port = spawn_echo_server().await;
+        let kh = temp_known_hosts_path("fixed_local_port");
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let cfg = SshTunnelConfig { local_port: Some(free), ..password_cfg(ssh_port) };
+        let tunnel = open_with_backoff(&cfg, "127.0.0.1", echo_port, &kh, vec![]).await.unwrap();
+        assert_eq!(tunnel.local_port, free);
+        assert_eq!(echo_roundtrip(free, b"fixed").await.unwrap(), b"fixed");
+
+        let Err(err) = open_with_backoff(&cfg, "127.0.0.1", echo_port, &kh, vec![]).await else {
+            panic!("binding a taken port must fail");
+        };
+        assert!(err.to_string().contains(&format!("local port {free} is unavailable")), "{err}");
     }
 
     #[tokio::test]
@@ -725,6 +750,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         let tunnel = open(&cfg, "127.0.0.1", echo_port, &known_hosts_path).await.unwrap();
 
@@ -760,6 +786,7 @@ mod tests {
             password: String::new(),
             private_key_path: key_path.to_string_lossy().into_owned(),
             passphrase: String::new(),
+            local_port: None,
         };
         let tunnel = open(&cfg, "127.0.0.1", echo_port, &known_hosts_path).await.unwrap();
 
@@ -796,6 +823,7 @@ mod tests {
             password: String::new(),
             private_key_path: key_path.to_string_lossy().into_owned(),
             passphrase: "wrong-passphrase".into(),
+            local_port: None,
         };
         let err = open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap_err();
         assert!(matches!(err, AppError::SshTunnel(_)));
@@ -816,6 +844,7 @@ mod tests {
             password: "wrong".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         let err = open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap_err();
         assert!(matches!(err, AppError::SshTunnel(_)));
@@ -834,6 +863,7 @@ mod tests {
             password: "testpass".into(), // would succeed against the mock server if silently tried
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         let err = open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap_err();
         match err {
@@ -854,6 +884,7 @@ mod tests {
             password: "x".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         let err = open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap_err();
         assert!(matches!(err, AppError::SshTunnel(_)));
@@ -873,6 +904,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         let tunnel = open(&cfg, "127.0.0.1", echo_port, &known_hosts_path).await.unwrap();
 
@@ -917,6 +949,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         let tunnel = open(&cfg, "127.0.0.1", echo_port, &known_hosts_path).await.unwrap();
 
@@ -973,6 +1006,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap();
 
@@ -996,6 +1030,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap(); // first use
         open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap(); // match
@@ -1018,6 +1053,7 @@ mod tests {
             password: "testpass".into(),
             private_key_path: String::new(),
             passphrase: String::new(),
+            local_port: None,
         };
         open(&cfg, "127.0.0.1", 1, &known_hosts_path).await.unwrap(); // trusts server A's key
 

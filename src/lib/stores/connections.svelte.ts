@@ -10,7 +10,7 @@ import {
 } from "../api/connections";
 import { testConnection as apiTestConnection, diagnoseConnection as apiDiagnose, type SshConnectInput, type ProxyConnectInput } from "../api/connection";
 import { errorMessage } from "../api/errors";
-import { awsCredentialProblem, validateProfile, validateProxy, validateSsh } from "../domain/connections";
+import { awsCredentialProblem, localPortOrNull, validateProfile, validateProxy, validateSsh } from "../domain/connections";
 import { buildProfileUri, parseUri, normalizeForTunnel, suggestLabelFromHost, changedFieldCount, type ConnectionProfile, type ProxyType, type OidcMode, type OidcEnvironment } from "../domain/connuri";
 import { obfuscate, deobfuscate } from "../domain/secret";
 import { vaultRefusal, withoutSecrets } from "../domain/vault";
@@ -108,6 +108,7 @@ export function createConnectionRegistry() {
   let sshPassword = $state("");
   let sshPrivateKeyPath = $state("");
   let sshPassphrase = $state("");
+  let sshLocalPort = $state<number | null>(null);
 
   function profile(): ConnectionProfile {
     return {
@@ -146,6 +147,7 @@ export function createConnectionRegistry() {
       password: sshAuthMethod === "password" ? sshPassword : "",
       privateKeyPath: sshAuthMethod === "key" ? sshPrivateKeyPath : "",
       passphrase: sshAuthMethod === "key" ? sshPassphrase : "",
+      localPort: localPortOrNull(sshLocalPort),
     };
   }
 
@@ -162,6 +164,7 @@ export function createConnectionRegistry() {
       sshPasswordEnc: sshAuthMethod === "password" ? obfuscate(sshPassword) : "",
       sshPrivateKeyPath: sshAuthMethod === "key" ? sshPrivateKeyPath : "",
       sshPassphraseEnc: sshAuthMethod === "key" ? obfuscate(sshPassphrase) : "",
+      sshLocalPort: localPortOrNull(sshLocalPort),
       environment, color, mcpAccess: clampMcpAccess(environment, mcpAccess),
       proxyType, proxyHost, proxyPort, proxyUser,
       proxyPasswordEnc: proxyType !== "none" ? obfuscate(proxyPassword) : "",
@@ -251,7 +254,7 @@ export function createConnectionRegistry() {
     oidcMode = "workforce"; oidcEnvironment = "azure"; oidcTokenResource = "";
     proxyType = "none"; proxyHost = ""; proxyPort = 1080; proxyUser = ""; proxyPassword = "";
     sshEnabled = false; sshHost = ""; sshPort = 22; sshUser = "";
-    sshAuthMethod = "password"; sshPassword = ""; sshPrivateKeyPath = ""; sshPassphrase = "";
+    sshAuthMethod = "password"; sshPassword = ""; sshPrivateKeyPath = ""; sshPassphrase = ""; sshLocalPort = null;
     formError = null;
     beforeFill = null;
   }
@@ -275,7 +278,7 @@ export function createConnectionRegistry() {
     if (aws && !withoutPassword) { formError = aws; return; }
     const vSsh = validateSsh({
       enabled: sshEnabled, host: sshHost, port: sshPort, user: sshUser,
-      authMethod: sshAuthMethod, privateKeyPath: sshPrivateKeyPath,
+      authMethod: sshAuthMethod, privateKeyPath: sshPrivateKeyPath, localPort: localPortOrNull(sshLocalPort),
     });
     if (!vSsh.ok) { formError = vSsh.error; return; }
     const vProxy = validateProxy(profile(), sshEnabled);
@@ -342,6 +345,7 @@ export function createConnectionRegistry() {
     sshPassword = c.sshPasswordEnc ? deobfuscate(c.sshPasswordEnc) : "";
     sshPrivateKeyPath = c.sshPrivateKeyPath ?? "";
     sshPassphrase = c.sshPassphraseEnc ? deobfuscate(c.sshPassphraseEnc) : "";
+    sshLocalPort = c.sshLocalPort ?? null;
     formError = null;
   }
 
@@ -420,7 +424,7 @@ export function createConnectionRegistry() {
     if (aws) return aws;
     const vSsh = validateSsh({
       enabled: sshEnabled, host: sshHost, port: sshPort, user: sshUser,
-      authMethod: sshAuthMethod, privateKeyPath: sshPrivateKeyPath,
+      authMethod: sshAuthMethod, privateKeyPath: sshPrivateKeyPath, localPort: localPortOrNull(sshLocalPort),
     });
     if (!vSsh.ok) return vSsh.error;
     const vProxy = validateProxy(profile(), sshEnabled);
@@ -507,6 +511,7 @@ export function createConnectionRegistry() {
     get sshPassword() { return sshPassword; }, set sshPassword(v: string) { sshPassword = v; },
     get sshPrivateKeyPath() { return sshPrivateKeyPath; }, set sshPrivateKeyPath(v: string) { sshPrivateKeyPath = v; },
     get sshPassphrase() { return sshPassphrase; }, set sshPassphrase(v: string) { sshPassphrase = v; },
+    get sshLocalPort() { return sshLocalPort; }, set sshLocalPort(v: number | null) { sshLocalPort = v; },
     get proxyType() { return proxyType; }, set proxyType(v: string) { proxyType = v as ProxyType; },
     get proxyHost() { return proxyHost; }, set proxyHost(v: string) { proxyHost = v; },
     get proxyPort() { return proxyPort; }, set proxyPort(v: number | null) { proxyPort = v; },

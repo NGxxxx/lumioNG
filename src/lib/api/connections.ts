@@ -25,6 +25,7 @@ export interface ConnectionInput {
   sshPasswordEnc: string;
   sshPrivateKeyPath: string;
   sshPassphraseEnc: string;
+  sshLocalPort?: number | null;
   /** "" when unset; files saved before this field existed load as "". */
   environment: Environment;
   /** Hex session color; "" = assigned automatically. */

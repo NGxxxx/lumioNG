@@ -54,6 +54,8 @@ pub struct ConnectionInput {
     pub ssh_password_enc: String,
     pub ssh_private_key_path: String,
     pub ssh_passphrase_enc: String,
+    #[serde(default)]
+    pub ssh_local_port: Option<u16>,
     /// "" | "dev" | "staging" | "prod" — drives badges and the PROD confirmation policy.
     #[serde(default)]
     pub environment: String,
@@ -143,6 +145,8 @@ pub struct SavedConnection {
     #[serde(default)]
     pub ssh_passphrase_enc: String,
     #[serde(default)]
+    pub ssh_local_port: Option<u16>,
+    #[serde(default)]
     pub environment: String,
     #[serde(default)]
     pub color: String,
@@ -215,6 +219,7 @@ impl SavedConnection {
             ssh_password_enc: input.ssh_password_enc,
             ssh_private_key_path: input.ssh_private_key_path,
             ssh_passphrase_enc: input.ssh_passphrase_enc,
+            ssh_local_port: input.ssh_local_port.filter(|p| *p != 0),
             mcp_access: clamp_mcp_access(&input.environment, &input.mcp_access),
             environment: input.environment,
             color: input.color,
@@ -369,6 +374,7 @@ pub(crate) mod tests {
             ssh_password_enc: String::new(),
             ssh_private_key_path: String::new(),
             ssh_passphrase_enc: String::new(),
+            ssh_local_port: None,
             environment: String::new(),
             color: String::new(),
             mcp_access: "read".into(),

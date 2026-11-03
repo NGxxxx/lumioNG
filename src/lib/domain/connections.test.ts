@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { awsCredentialProblem, validateProfile, validateProxy, validateSsh, type SshFormFields } from "./connections";
+import { awsCredentialProblem, localPortOrNull, validateProfile, validateProxy, validateSsh, type SshFormFields } from "./connections";
 import type { ConnectionProfile } from "./connuri";
 
 const ok: ConnectionProfile = {
@@ -67,6 +67,14 @@ describe("validateSsh", () => {
   });
   it("accepts key auth with a private key path", () => {
     expect(validateSsh({ ...disabled, enabled: true, host: "b", user: "u", authMethod: "key", privateKeyPath: "/k" })).toEqual({ ok: true });
+  });
+  it("accepts an empty or in-range local port and rejects an out-of-range one", () => {
+    const on = { ...disabled, enabled: true, host: "b", user: "u" };
+    expect(validateSsh({ ...on, localPort: null })).toEqual({ ok: true });
+    expect(validateSsh({ ...on, localPort: 27018 })).toEqual({ ok: true });
+    expect(validateSsh({ ...on, localPort: 70000 }).ok).toBe(false);
+    expect(validateSsh({ ...on, localPort: -1 }).ok).toBe(false);
+    expect(validateSsh({ ...on, localPort: 1.5 }).ok).toBe(false);
   });
   it("accepts password auth with an empty password (blank passwords are allowed, mirroring the Mongo password field)", () => {
     expect(validateSsh({ ...disabled, enabled: true, host: "b", user: "u", authMethod: "password" })).toEqual({ ok: true });
@@ -138,5 +146,15 @@ describe("validateProfile — oidc", () => {
     expect(validateProfile("x", { ...w, oidcEnvironment: "azure", oidcTokenResource: "  " }).ok).toBe(false);
     expect(validateProfile("x", { ...w, oidcEnvironment: "gcp", oidcTokenResource: "aud" }).ok).toBe(true);
     expect(validateProfile("x", { ...w, oidcEnvironment: "k8s" }).ok).toBe(true);
+  });
+});
+
+describe("localPortOrNull", () => {
+  it("maps a cleared/zero field to null (automatic) and keeps a real port", () => {
+    expect(localPortOrNull(null)).toBeNull();
+    expect(localPortOrNull(undefined)).toBeNull();
+    expect(localPortOrNull(Number.NaN)).toBeNull();
+    expect(localPortOrNull(0)).toBeNull();
+    expect(localPortOrNull(27018)).toBe(27018);
   });
 });
