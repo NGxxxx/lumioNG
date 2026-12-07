@@ -1,0 +1,643 @@
+// LumioNG data grid — reusable Slint components (Table, Tree, JSON views).
+//
+// Import from a host crate through a library path (see the `lumio_grid` crate docs):
+//     import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
+//
+// TYPE CONTRACT WITH THE RUST GLUE (`lumio_grid`): every value the glue reads or writes uses only
+// built-in Slint types or ANONYMOUS structs. Slint maps an anonymous struct to a Rust tuple whose
+// elements are the fields sorted by name, so the glue can build them without naming a type that
+// Slint generated for the host crate. Keep field names, types and the sorted order in sync with
+// `src/types.rs` — a type change is a host compile error, a swap of two same-typed fields is caught
+// by the headless tests only.
+//
+// No `@tr` strings here: the host owns translations (its bundled .po files would not contain ours).
+
+import { ListView } from "std-widgets.slint";
+
+// Colours and fonts, bound by the host from its own theme. Named struct: the Rust glue never
+// touches it, so a per-crate generated type is fine.
+export struct GridPalette {
+    bg: color,
+    header-bg: color,
+    header-fg: color,
+    fg: color,
+    muted: color,
+    border: color,
+    row-hover: color,
+    selected: color,
+    accent: color,
+    pending-bg: color,
+    pending-mark: color,
+    str-fg: color,
+    num-fg: color,
+    bool-fg: color,
+    date-fg: color,
+    null-fg: color,
+    missing-fg: color,
+    oid-fg: color,
+    container-fg: color,
+    font-size: length,
+    mono-font: string,
+}
+
+// Defaults = the app's dark theme (Theme globals of lumio-app), so a preview looks right.
+global GridDefaults {
+    out property <GridPalette> palette: {
+        bg: #0b0c0e, header-bg: #111214, header-fg: #a4a9b2, fg: #edeef0, muted: #a4a9b2,
+        border: #1c1d21, row-hover: #1a1b1d, selected: #20212f, accent: #8b8ff8,
+        pending-bg: #2a2519, pending-mark: #e6c87e,
+        str-fg: #edeef0, num-fg: #edeef0, bool-fg: #edeef0, date-fg: #edeef0,
+        null-fg: #64686f, missing-fg: #4a4d53, oid-fg: #a4a9b2, container-fg: #a4a9b2,
+        font-size: 13px, mono-font: "",
+    };
+}
+
+// Kind codes produced by the glue (`types::kind`): 0 other, 1 string, 2 number, 3 bool, 4 date,
+// 5 null, 6 missing, 7 objectId, 8 object/array.
+global GridFns {
+    public pure function kind-color(p: GridPalette, k: int) -> color {
+    if k == 1 { return p.str-fg; }
+    if k == 2 { return p.num-fg; }
+    if k == 3 { return p.bool-fg; }
+    if k == 4 { return p.date-fg; }
+    if k == 5 { return p.null-fg; }
+    if k == 6 { return p.missing-fg; }
+    if k == 7 { return p.oid-fg; }
+    if k == 8 { return p.container-fg; }
+    return p.fg;
+    }
+
+    // Modifier bitfield used in events: 1 ctrl, 2 shift, 4 alt, 8 meta.
+    public pure function mods-of(m: KeyboardModifiers) -> int {
+        return (m.control ? 1 : 0) + (m.shift ? 2 : 0) + (m.alt ? 4 : 0) + (m.meta ? 8 : 0);
+    }
+}
+
+component GridCell inherits Rectangle {
+    in property <{col: int, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}> data;
+    in property <GridPalette> colors;
+    in property <bool> row-selected;
+    in property <bool> is-cursor;
+    in property <length> pin-shift;
+    x: data.pinned ? data.x + pin-shift : data.x;
+    width: data.w;
+    background: data.pending ? colors.pending-bg : data.pinned ? (row-selected ? colors.selected : colors.bg) : transparent;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: colors.border;
+    }
+    if data.pending: Rectangle {
+        x: 0;
+        width: 2px;
+        background: colors.pending-mark;
+    }
+    if is-cursor: Rectangle {
+        border-width: 1px;
+        border-color: colors.accent;
+    }
+    Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: data.text;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: data.right ? right : left;
+        color: GridFns.kind-color(colors, data.kind);
+        font-italic: data.kind == 5;
+        font-size: colors.font-size;
+        font-family: data.kind == 1 || data.kind == 6 ? "" : colors.mono-font;
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    in property <{badge: string, col: int, pinned: bool, sort: int, sort-rank: int, title: string, w: length, x: length}> data;
+    in property <GridPalette> colors;
+    in property <length> pin-shift;
+    callback clicked-mods(mods: int);
+    callback context(x: length, y: length);
+    callback resize(w: length);
+    callback resize-end();
+    callback dropped(center: length);
+    property <length> drag-dx: 0;
+    property <bool> dragging;
+    x: data.pinned ? data.x + pin-shift : data.x;
+    width: data.w;
+    background: colors.header-bg;
+    z: dragging ? 10 : 0;
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.context(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                if root.dragging {
+                    root.dropped(root.data.x + root.data.w / 2 + root.drag-dx);
+                } else {
+                    root.clicked-mods(GridFns.mods-of(e.modifiers));
+                }
+                root.dragging = false;
+                root.drag-dx = 0;
+            }
+        }
+        moved => {
+            if self.pressed && abs(self.mouse-x - self.pressed-x) > 6px {
+                root.dragging = true;
+            }
+            if root.dragging {
+                root.drag-dx = self.mouse-x - self.pressed-x;
+            }
+        }
+    }
+    Rectangle {
+        x: root.drag-dx;
+        background: root.dragging ? colors.selected : transparent;
+        opacity: root.dragging ? 0.85 : 1;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 8px;
+            spacing: 4px;
+            Text {
+                text: root.data.title;
+                color: colors.header-fg;
+                font-weight: 600;
+                font-size: colors.font-size;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if root.data.badge != "": Text {
+                text: root.data.badge;
+                color: colors.muted;
+                font-size: colors.font-size * 0.8;
+                vertical-alignment: center;
+            }
+            if root.data.sort != 0: Text {
+                text: (root.data.sort > 0 ? "↑" : "↓") + (root.data.sort-rank > 0 ? root.data.sort-rank : "");
+                color: colors.accent;
+                font-size: colors.font-size;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: colors.border;
+    }
+    TouchArea {
+        x: parent.width - 4px;
+        width: 7px;
+        mouse-cursor: col-resize;
+        moved => {
+            if self.pressed {
+                root.resize(root.width + self.mouse-x - self.pressed-x);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.resize-end();
+            }
+        }
+    }
+}
+
+// Table view. Rows are virtualized by the ListView; columns by the glue (each row's `cells` holds
+// only the visible window of unpinned columns, then the pinned columns).
+export component DataTable inherits Rectangle {
+    // All header cells (unpinned first, pinned last for z-order; `col` = display index).
+    in property <[{badge: string, col: int, pinned: bool, sort: int, sort-rank: int, title: string, w: length, x: length}]> header;
+    // One entry per row: the cells to draw.
+    in property <[[{col: int, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}]]> rows;
+    // Row selection flags (same length as `rows`).
+    in property <[bool]> selected;
+    // A single-row model with the scalar view state.
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> state;
+    in property <GridPalette> colors: GridDefaults.palette;
+    in property <length> header-h: 26px;
+    // Every interaction goes through this one callback; returns whether it was handled.
+    callback event(e: {col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+
+    property <{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}> st: state[0];
+    property <int> scroll-seq: st.scroll-seq;
+    out property <length> scroll-top: -list.content-y;
+    // Horizontal scrolling is done here, not by the ListView: a ListView's content width follows
+    // its items' layout minimum, which proved unreliable for rows wider than the view (measured:
+    // content width stayed at the view width). Rows are view-wide; cells shift by `scroll-left`.
+    in-out property <length> scroll-left: 0;
+    property <length> max-scroll-left: max(0px, st.content-w - list.visible-width);
+    property <length> hbar-h: st.content-w > root.width ? 10px : 0px;
+    function set-scroll-left(v: length) {
+        root.scroll-left = clamp(v, 0px, root.max-scroll-left);
+    }
+    changed scroll-left => {
+        root.viewport();
+    }
+
+    function emit(kind: int, row: int, col: int, x: float, y: float, w: float, h: float, mods: int, text: string) -> bool {
+        return root.event({ kind: kind, row: row, col: col, x: x, y: y, w: w, h: h, mods: mods, text: text });
+    }
+    function viewport() {
+        root.emit(1, 0, 0, root.scroll-left / 1px, -list.content-y / 1px, list.visible-width / 1px, list.visible-height / 1px, 0, "");
+    }
+    public function focus-grid() {
+        fs.focus();
+    }
+    public function sync-viewport() {
+        root.viewport();
+    }
+    // Also the first sync after the host wired `event` (the glue bumps scroll-seq on new data):
+    // `changed` does not fire for initial values and `init` runs before the host is wired.
+    changed scroll-seq => {
+        list.content-y = -st.scroll-y;
+        root.set-scroll-left(st.scroll-x);
+        root.viewport();
+    }
+    init => {
+        root.viewport();
+    }
+
+    background: colors.bg;
+    clip: true;
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if root.emit(9, 0, 0, 0, 0, 0, 0, GridFns.mods-of(e.modifiers), e.text) {
+                return accept;
+            }
+            return reject;
+        }
+
+        Rectangle {
+            y: 0;
+            height: root.header-h;
+            background: colors.header-bg;
+            clip: true;
+            Rectangle {
+                x: -root.scroll-left;
+                width: max(st.content-w, root.width);
+                for h in root.header: HeaderCell {
+                    data: h;
+                    colors: root.colors;
+                    pin-shift: root.scroll-left;
+                    height: root.header-h;
+                    clicked-mods(m) => {
+                        root.emit(5, -1, h.col, 0, 0, 0, 0, m, "");
+                    }
+                    context(x, y) => {
+                        root.emit(6, -1, h.col, x / 1px, y / 1px, 0, 0, 0, "");
+                    }
+                    resize(w) => {
+                        root.emit(7, -1, h.col, 0, 0, w / 1px, 0, 0, "");
+                    }
+                    resize-end => {
+                        root.emit(10, -1, h.col, 0, 0, 0, 0, 0, "");
+                    }
+                    dropped(c) => {
+                        root.emit(8, -1, h.col, c / 1px, 0, 0, 0, 0, "");
+                    }
+                }
+            }
+            // Row-number corner.
+            Rectangle {
+                x: 0;
+                width: st.rownum-w;
+                background: colors.header-bg;
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: colors.border;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: colors.border;
+            }
+        }
+
+        list := ListView {
+            y: root.header-h;
+            height: root.height - root.header-h - root.hbar-h;
+            width: root.width;
+            changed content-y => {
+                root.viewport();
+            }
+            changed visible-width => {
+                root.viewport();
+            }
+            changed visible-height => {
+                root.viewport();
+            }
+
+            for cells[i] in root.rows: row := Rectangle {
+                height: st.row-h;
+                property <bool> sel: root.selected[i];
+                property <bool> cur: i == st.cursor-row;
+                background: sel ? colors.selected : ta.has-hover ? colors.row-hover : transparent;
+                ta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            fs.focus();
+                            if e.button == PointerEventButton.left {
+                                root.emit(2, i, 0, (self.mouse-x + root.scroll-left) / 1px, 0, root.scroll-left / 1px, 0, GridFns.mods-of(e.modifiers), "");
+                            } else if e.button == PointerEventButton.right {
+                                root.emit(4, i, 0, (self.mouse-x + root.scroll-left) / 1px, 0, root.scroll-left / 1px, 0, GridFns.mods-of(e.modifiers),
+                                    (self.absolute-position.x + self.mouse-x) / 1px + "," + (self.absolute-position.y + self.mouse-y) / 1px);
+                            }
+                        }
+                    }
+                    // Horizontal wheel (or shift + wheel): the ListView only scrolls vertically.
+                    scroll-event(e) => {
+                        let dx = e.delta-x != 0 ? e.delta-x : (e.modifiers.shift ? e.delta-y : 0px);
+                        if dx == 0 {
+                            return reject;
+                        }
+                        root.set-scroll-left(root.scroll-left - dx);
+                        return accept;
+                    }
+                    double-clicked => {
+                        root.emit(3, i, 0, (self.mouse-x + root.scroll-left) / 1px, 0, root.scroll-left / 1px, 0, 0, "");
+                    }
+                }
+                Rectangle {
+                    x: -root.scroll-left;
+                    width: max(st.content-w, root.width);
+                    // Number model: instances survive row recycling; only the bindings re-evaluate.
+                    for c in cells.length: GridCell {
+                        data: cells[c];
+                        colors: root.colors;
+                        row-selected: row.sel;
+                        is-cursor: row.cur && cells[c].col == st.cursor-col;
+                        pin-shift: root.scroll-left;
+                        height: st.row-h;
+                    }
+                }
+                Rectangle {
+                    x: 0;
+                    width: st.rownum-w;
+                    background: row.sel ? colors.selected : colors.bg;
+                    Rectangle {
+                        x: 0;
+                        width: row.cur ? 2px : 0;
+                        background: colors.accent;
+                    }
+                    Text {
+                        x: 4px;
+                        width: parent.width - 10px;
+                        text: i + 1 + st.row-offset;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        color: colors.muted;
+                        font-size: colors.font-size * 0.85;
+                    }
+                    Rectangle {
+                        x: parent.width - 1px;
+                        width: 1px;
+                        background: colors.border;
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: colors.border;
+                }
+            }
+        }
+        // Horizontal scrollbar.
+        if root.hbar-h > 0: Rectangle {
+            y: root.height - root.hbar-h;
+            height: root.hbar-h;
+            background: colors.header-bg;
+            property <float> ratio: list.visible-width / max(1px, st.content-w);
+            thumb := Rectangle {
+                x: root.max-scroll-left > 0 ? root.scroll-left / root.max-scroll-left * (parent.width - self.width) : 0;
+                y: 2px;
+                height: parent.height - 4px;
+                width: max(30px, parent.width * parent.ratio);
+                border-radius: 3px;
+                background: bar-ta.pressed || bar-ta.has-hover ? colors.muted : colors.border;
+            }
+            bar-ta := TouchArea {
+                property <length> start;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        self.start = root.scroll-left;
+                    }
+                }
+                moved => {
+                    if self.pressed && parent.width > thumb.width {
+                        root.set-scroll-left(self.start + (self.mouse-x - self.pressed-x) * root.max-scroll-left / (parent.width - thumb.width));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Tree view: one row per visible node (`lumio_domain::tree_flatten`).
+export component DataTree inherits Rectangle {
+    in property <[{depth: int, expandable: bool, key: string, kind: int, meta: string, open: bool, text: string}]> rows;
+    in property <[bool]> selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> state;
+    in property <GridPalette> colors: GridDefaults.palette;
+    in property <length> indent: 16px;
+    callback event(e: {col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+
+    property <{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}> st: state[0];
+    property <int> scroll-seq: st.scroll-seq;
+
+    function emit(kind: int, row: int, col: int, x: float, y: float, w: float, h: float, mods: int, text: string) -> bool {
+        return root.event({ kind: kind, row: row, col: col, x: x, y: y, w: w, h: h, mods: mods, text: text });
+    }
+    function viewport() {
+        root.emit(1, 0, 0, -list.content-x / 1px, -list.content-y / 1px, list.visible-width / 1px, list.visible-height / 1px, 0, "");
+    }
+    public function focus-grid() {
+        fs.focus();
+    }
+    changed scroll-seq => {
+        list.content-y = -st.scroll-y;
+        root.viewport();
+    }
+    init => {
+        root.viewport();
+    }
+    background: colors.bg;
+    clip: true;
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if root.emit(9, 0, 0, 0, 0, 0, 0, GridFns.mods-of(e.modifiers), e.text) {
+                return accept;
+            }
+            return reject;
+        }
+        list := ListView {
+            changed content-y => {
+                root.viewport();
+            }
+            changed visible-height => {
+                root.viewport();
+            }
+            for r[i] in root.rows: row := Rectangle {
+                height: st.row-h;
+                property <bool> sel: root.selected[i];
+                background: sel ? colors.selected : ta.has-hover ? colors.row-hover : transparent;
+                ta := TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            fs.focus();
+                            if e.button == PointerEventButton.left {
+                                root.emit(21, i, 0, 0, 0, 0, 0, GridFns.mods-of(e.modifiers), "");
+                            } else if e.button == PointerEventButton.right {
+                                root.emit(22, i, 0, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px, 0, 0, 0, "");
+                            }
+                        }
+                    }
+                    double-clicked => {
+                        root.emit(r.expandable ? 20 : 3, i, 0, 0, 0, 0, 0, 0, "");
+                    }
+                }
+                if i == st.cursor-row: Rectangle {
+                    x: 0;
+                    width: 2px;
+                    background: colors.accent;
+                }
+                HorizontalLayout {
+                    padding-left: 6px + r.depth * root.indent;
+                    padding-right: 6px;
+                    spacing: 6px;
+                    Rectangle {
+                        width: 14px;
+                        if r.expandable: Text {
+                            text: r.open ? "▾" : "▸";
+                            color: colors.muted;
+                            font-size: colors.font-size;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        if r.expandable: TouchArea {
+                            clicked => {
+                                root.emit(20, i, 0, 0, 0, 0, 0, 0, "");
+                            }
+                        }
+                    }
+                    Text {
+                        text: r.key;
+                        color: r.depth == 0 ? colors.accent : colors.header-fg;
+                        font-size: colors.font-size;
+                        font-weight: r.depth == 0 ? 600 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 40px;
+                        max-width: 280px;
+                    }
+                    Text {
+                        text: r.text;
+                        color: GridFns.kind-color(colors, r.kind);
+                        font-italic: r.kind == 5;
+                        font-size: colors.font-size;
+                        font-family: r.kind == 1 ? "" : colors.mono-font;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: r.meta;
+                        color: colors.muted;
+                        font-size: colors.font-size * 0.85;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: colors.border;
+                }
+            }
+        }
+    }
+}
+
+// JSON view: one block per document (pretty Canonical ExtJSON, built lazily per visible block).
+export component DataJson inherits Rectangle {
+    in property <[{index: int, lines: int, text: string}]> rows;
+    in property <[bool]> selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> state;
+    in property <GridPalette> colors: GridDefaults.palette;
+    callback event(e: {col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+
+    property <{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}> st: state[0];
+    property <int> scroll-seq: st.scroll-seq;
+
+    function emit(kind: int, row: int, col: int, x: float, y: float, w: float, h: float, mods: int, text: string) -> bool {
+        return root.event({ kind: kind, row: row, col: col, x: x, y: y, w: w, h: h, mods: mods, text: text });
+    }
+    function viewport() {
+        root.emit(1, 0, 0, -list.content-x / 1px, -list.content-y / 1px, list.visible-width / 1px, list.visible-height / 1px, 0, "");
+    }
+    public function focus-grid() {
+        fs.focus();
+    }
+    changed scroll-seq => {
+        list.content-y = -st.scroll-y;
+        root.viewport();
+    }
+    // Blocks have different heights, so the ListView (not the glue) keeps the cursor in view.
+    property <int> cursor-row: st.cursor-row;
+    changed cursor-row => {
+        if cursor-row >= 0 {
+            list.ensure-row-visible(cursor-row, ScrollBehavior.instant);
+        }
+    }
+    background: colors.bg;
+    clip: true;
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if root.emit(9, 0, 0, 0, 0, 0, 0, GridFns.mods-of(e.modifiers), e.text) {
+                return accept;
+            }
+            return reject;
+        }
+        list := ListView {
+            for r[i] in root.rows: Rectangle {
+                property <bool> sel: root.selected[i];
+                height: r.lines * colors.font-size * 1.35 + 12px;
+                background: sel ? colors.selected : transparent;
+                TouchArea {
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.down {
+                            fs.focus();
+                            if e.button == PointerEventButton.left {
+                                root.emit(21, i, 0, 0, 0, 0, 0, GridFns.mods-of(e.modifiers), "");
+                            } else if e.button == PointerEventButton.right {
+                                root.emit(22, i, 0, (self.absolute-position.x + self.mouse-x) / 1px, (self.absolute-position.y + self.mouse-y) / 1px, 0, 0, 0, "");
+                            }
+                        }
+                    }
+                    double-clicked => {
+                        root.emit(3, i, 0, 0, 0, 0, 0, 0, "");
+                    }
+                }
+                Text {
+                    x: 10px;
+                    y: 6px;
+                    width: parent.width - 20px;
+                    text: r.text;
+                    color: colors.fg;
+                    font-family: colors.mono-font;
+                    font-size: colors.font-size;
+                    wrap: no-wrap;
+                    overflow: clip;
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: colors.border;
+                }
+            }
+        }
+    }
+}

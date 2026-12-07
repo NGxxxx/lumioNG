@@ -1,6 +1,7 @@
 .DS_Store
 node_modules/
 /src-tauri/target/
+/target/
 dist/
 /build
 /.svelte-kit
@@ -14,3 +15,5 @@ vite.config.ts.timestamp-*
 /src/lib/paraglide
 .worktrees/
 .docs/
+/.claude/worktrees/
+/crates/lumio-editor/host-check/target/

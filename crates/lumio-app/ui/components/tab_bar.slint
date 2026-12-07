@@ -1,0 +1,92 @@
+// Tab strip: Welcome (not closable) + one tab per opened collection. Rust owns the list and the
+// current index (controllers/collection_tabs.rs); this only renders and reports clicks.
+import { Theme } from "../theme.slint";
+
+export struct TabItem {
+    // Empty for the Welcome tab, whose title is translated here.
+    title: string,
+    closable: bool,
+    // Colour of the tab's session (collection tabs).
+    color: color,
+    has-color: bool,
+}
+
+export component TabBar inherits Rectangle {
+    in property <[TabItem]> tabs;
+    in property <int> current;
+    callback select(int);
+    callback close(int);
+
+    height: 2.25 * Theme.rem;
+    background: Theme.app-bg;
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        spacing: 1px;
+
+        for item[i] in root.tabs: Rectangle {
+            background: i == root.current ? Theme.panel : (tab-area.has-hover ? Theme.hover : Theme.tab-inactive-bg);
+            accessible-role: tab;
+            accessible-label: tab-title.text;
+
+            tab-area := TouchArea {
+                clicked => { root.select(i); }
+            }
+
+            HorizontalLayout {
+                padding-left: 0.75 * Theme.rem;
+                padding-right: item.closable ? 0.375 * Theme.rem : 0.75 * Theme.rem;
+                spacing: 0.375 * Theme.rem;
+
+                if item.has-color: Rectangle {
+                    width: 0.5 * Theme.rem;
+                    height: self.width;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.width / 2;
+                    background: item.color;
+                }
+
+                tab-title := Text {
+                    text: item.title == "" ? @tr("app_welcome_tab" => "Welcome") : item.title;
+                    color: i == root.current ? Theme.fg : Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 16 * Theme.rem;
+                }
+
+                if item.closable: Rectangle {
+                    width: 1.25 * Theme.rem;
+                    height: 1.25 * Theme.rem;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-sm;
+                    background: close-area.has-hover ? Theme.menu-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("tab_bar_close" => "Close tab");
+
+                    Text {
+                        text: "×";
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    close-area := TouchArea {
+                        clicked => { root.close(i); }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 2px;
+                height: 2px;
+                background: i == root.current ? Theme.tab-active-border : transparent;
+            }
+        }
+    }
+}

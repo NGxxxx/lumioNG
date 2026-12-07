@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.6.0"
+license = "AGPL-3.0-only"
+edition = "2021"
+authors = ["NG", "LumioNG contributors"]
+
+# Release profile tuned for a small binary. Keep the default panic="unwind": the script engine
+# relies on catch_unwind to survive a QuickJS host panic instead of taking the whole app down.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+

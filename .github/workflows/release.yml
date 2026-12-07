@@ -1,6 +1,9 @@
 # Builds installers and portable packages for Windows, Linux and macOS and attaches them to a
-# DRAFT GitHub release. Trigger: push a tag `vX.Y.Z` matching the version in package.json,
-# src-tauri/Cargo.toml and src-tauri/tauri.conf.json. Review the draft, then publish it by hand.
+# DRAFT GitHub release. Trigger: push a tag `vX.Y.Z` equal to `[workspace.package] version` in Cargo.toml
+# and `version` in Packager.toml (scripts/check-version.sh). Review the draft, then publish it by hand.
+#
+# Replaces the Tauri workflow (kept for reference in legacy/release-tauri.yml). Packaging: cargo-packager
+# with the root Packager.toml. Signing is optional: every signing step is skipped when its secrets are absent.
 name: Release
 
 on:
@@ -15,6 +18,10 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PACKAGER_VERSION: 0.11.8
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
@@ -28,15 +35,8 @@ jobs:
         id: version
         run: |
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then echo "::error::Run this workflow from a tag (vX.Y.Z)"; exit 1; fi
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          PKG=$(node -p 'require("./package.json").version')
-          CONF=$(node -p 'require("./src-tauri/tauri.conf.json").version')
-          CARGO=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/version = "(.*)"/\1/')
-          echo "tag=$TAG_VERSION package.json=$PKG tauri.conf.json=$CONF Cargo.toml=$CARGO"
-          for v in "$PKG" "$CONF" "$CARGO"; do
-            if [ "$v" != "$TAG_VERSION" ]; then echo "::error::Version mismatch (see above)"; exit 1; fi
-          done
-          echo "version=$TAG_VERSION" >> "$GITHUB_OUTPUT"
+          VERSION=$(scripts/check-version.sh "$GITHUB_REF_NAME") || { echo "::error::Version mismatch (see log)"; exit 1; }
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Create (or reuse) the draft release
         id: release
@@ -63,18 +63,19 @@ jobs:
         include:
           - name: windows
             os: windows-latest
-            args: ""
+            formats: nsis,wix # NSIS .exe + .msi
           - name: linux
             os: ubuntu-22.04 # oldest supported glibc, so the AppImage/deb run on more distros
-            args: ""
+            formats: deb,appimage
           - name: macos
             os: macos-latest
-            args: "--target universal-apple-darwin" # one .dmg for Apple Silicon and Intel
+            formats: app,dmg # one universal .dmg for Apple Silicon and Intel
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
       GH_TOKEN: ${{ github.token }}
+      PACKAGES_DIR: target/packages
     steps:
       - name: Check the release id
         shell: bash
@@ -82,69 +83,123 @@ jobs:
 
       - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
           key: ${{ matrix.name }}
 
+      # Same list as docs/BUILDING.md (Linux).
       - name: Linux build dependencies
         if: matrix.name == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-            libxdo-dev libssl-dev patchelf file libkrb5-dev libclang-dev pkg-config
+          sudo apt-get install -y build-essential pkg-config libclang-dev libkrb5-dev libfontconfig-dev \
+            libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev file
 
-      - run: npm ci
+      - name: Install cargo-packager
+        shell: bash
+        run: cargo install cargo-packager --locked --version "$CARGO_PACKAGER_VERSION"
 
-      # Installers: NSIS .exe + .msi (Windows), .deb + .rpm + .AppImage (Linux), .dmg (macOS).
-      - uses: tauri-apps/tauri-action@v0
+      # ---- build: the binary must end up in target/release/ (Packager.toml binariesDir) ----
+      - name: Build (Linux, Windows)
+        if: matrix.name != 'macos'
+        shell: bash
+        run: cargo build --release --locked -p lumio-app
+
+      - name: Build universal binary (macOS)
+        if: matrix.name == 'macos'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          # macOS signing + notarization (Apple Developer Program). Add these repository secrets and
-          # uncomment; until then the app is ad-hoc signed (signingIdentity "-" in tauri.conf.json).
-          # APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          releaseId: ${{ needs.prepare.outputs.release_id }}
-          args: ${{ matrix.args }}
+          MACOSX_DEPLOYMENT_TARGET: "10.13" # keep equal to [macos] minimumSystemVersion in Packager.toml
+        run: |
+          cargo build --release --locked -p lumio-app --target aarch64-apple-darwin
+          cargo build --release --locked -p lumio-app --target x86_64-apple-darwin
+          mkdir -p target/release
+          lipo -create -output target/release/lumio-ng \
+            target/aarch64-apple-darwin/release/lumio-ng target/x86_64-apple-darwin/release/lumio-ng
+          # Ad-hoc signature (Apple Silicon refuses unsigned code). Replaced by the real one when the
+          # signing secrets below are set.
+          codesign --force -s - target/release/lumio-ng
 
-      # Portable (no installer) packages. Linux: the AppImage above is the portable build.
+      # ---- optional signing (same secret names as the Tauri workflow) ----
+      # macOS: cargo-packager reads APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD (imported into a temporary
+      # keychain) and notarizes when APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID are set. The identity has to be
+      # in the config file, so it is added to Packager.toml here.
+      - name: macOS signing identity
+        if: matrix.name == 'macos'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [ -z "$APPLE_SIGNING_IDENTITY" ]; then echo "No APPLE_SIGNING_IDENTITY secret: the app stays ad-hoc signed"; exit 0; fi
+          sed -i '' "/^\[macos\]/a\\
+          signingIdentity = \"$APPLE_SIGNING_IDENTITY\"
+          " Packager.toml
+
+      # Windows (new, optional): WINDOWS_CERTIFICATE = base64 of a .pfx code-signing certificate,
+      # WINDOWS_CERTIFICATE_PASSWORD = its password. cargo-packager then signs with signtool by thumbprint.
+      - name: Windows signing certificate
+        if: matrix.name == 'windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERTIFICATE) { Write-Host "No WINDOWS_CERTIFICATE secret: installers stay unsigned"; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $password = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfx
+          (Get-Content Packager.toml) -replace '^\[windows\]$', "[windows]`ncertificateThumbprint = `"$($cert.Thumbprint)`"" |
+            Set-Content Packager.toml
+
+      # ---- package ----
+      - name: Package
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          TARGET_ARG=()
+          if [ "${{ matrix.name }}" = macos ]; then TARGET_ARG=(--target universal-apple-darwin); fi
+          cargo packager --config Packager.toml --formats "${{ matrix.formats }}" "${TARGET_ARG[@]}"
+          ls -la "$PACKAGES_DIR"
+
+      # Portable (no installer) packages. Linux: the AppImage is the portable build.
       - name: Package portable build (Windows)
         if: matrix.name == 'windows'
         shell: bash
         run: |
           mkdir portable
-          cp src-tauri/target/release/lumio-ng-app.exe portable/LumioNG.exe
-          cp LICENSE portable/
-          7z a "LumioNG_${VERSION}_x64_portable.zip" ./portable/*
-          echo "PORTABLE=LumioNG_${VERSION}_x64_portable.zip" >> "$GITHUB_ENV"
+          cp target/release/lumio-ng.exe portable/LumioNG.exe
+          cp LICENSE NOTICE portable/
+          7z a "$PACKAGES_DIR/LumioNG_${VERSION}_x64_portable.zip" ./portable/*
 
       - name: Package portable build (macOS)
         if: matrix.name == 'macos'
         run: |
-          ditto -c -k --keepParent src-tauri/target/universal-apple-darwin/release/bundle/macos/LumioNG.app \
-            "LumioNG_${VERSION}_universal_portable.app.zip"
-          echo "PORTABLE=LumioNG_${VERSION}_universal_portable.app.zip" >> "$GITHUB_ENV"
+          ditto -c -k --keepParent "$PACKAGES_DIR/LumioNG.app" "$PACKAGES_DIR/LumioNG_${VERSION}_universal_portable.app.zip"
 
-      - name: Upload portable build
-        if: env.PORTABLE != ''
+      # ---- upload every file (not the .app folder) to the draft release; replaces assets on a re-run ----
+      - name: Upload to the draft release
         shell: bash
         run: |
-          if [ -z "$RELEASE_ID" ]; then echo "::error::Missing release id"; exit 1; fi
-          curl --fail-with-body -sS -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/zip" \
-            --data-binary @"$PORTABLE" \
-            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$PORTABLE" > /dev/null
+          shopt -s nullglob
+          files=("$PACKAGES_DIR"/*.deb "$PACKAGES_DIR"/*.AppImage "$PACKAGES_DIR"/*.exe "$PACKAGES_DIR"/*.msi \
+                 "$PACKAGES_DIR"/*.dmg "$PACKAGES_DIR"/*.zip)
+          if [ ${#files[@]} -eq 0 ]; then echo "::error::No packages found in $PACKAGES_DIR"; exit 1; fi
+          for f in "${files[@]}"; do
+            name=$(basename "$f")
+            old=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --paginate --jq ".[] | select(.name == \"$name\") | .id")
+            if [ -n "$old" ]; then gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$old"; fi
+            echo "Uploading $name"
+            curl --fail-with-body -sS -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+              --data-binary @"$f" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$name" > /dev/null
+          done

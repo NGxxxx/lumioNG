@@ -1,0 +1,66 @@
+// Modal base: a backdrop over the whole window and a centred card with a title. Put the body as
+// children (they land at @children). Escape and a click on the backdrop call `dismiss`; Enter calls
+// `enter`. Keys typed in a field inside the card bubble up to the FocusScope wrapping the card.
+// Usage: if open: Modal { width: parent.width; height: parent.height; title: …; dismiss => {…} Body {} }
+import { Theme } from "../theme.slint";
+
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 26 * Theme.rem;
+    callback dismiss();
+    callback enter();
+
+    background: Theme.backdrop;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.dismiss();
+                return accept;
+            }
+            if event.text == Key.Return {
+                root.enter();
+                return accept;
+            }
+            reject
+        }
+
+        TouchArea {
+            clicked => { root.dismiss(); }
+        }
+
+        card := Rectangle {
+            width: min(root.card-width, root.width - 2 * Theme.rem);
+            height: min(body.preferred-height, root.height - 2 * Theme.rem);
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            background: Theme.popover;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000059;
+
+            // Clicks inside the card must not reach the backdrop.
+            TouchArea { }
+
+            body := VerticalLayout {
+                padding: Theme.rem;
+                spacing: 0.75 * Theme.rem;
+
+                Text {
+                    text: root.title;
+                    font-size: Theme.font-size * 1.15;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    wrap: word-wrap;
+                    accessible-role: text;
+                }
+
+                @children
+            }
+        }
+    }
+
+    init => { keys.focus(); }
+}

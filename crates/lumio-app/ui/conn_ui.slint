@@ -1,0 +1,193 @@
+// State + callbacks of the connection features, set and handled by Rust:
+// ConnUi (controllers/connections.rs), SessionsUi (controllers/sessions.rs), VaultUi (controllers/vault.rs).
+// Globals instead of window properties so nested components bind without long property chains.
+import { Msg } from "messages.slint";
+
+// The connection form. Enum fields hold the persisted strings; ports are text ("" = not set).
+export struct ConnForm {
+    label: string,
+    scheme: string,
+    host: string,
+    port: string,
+    auth-method: string,
+    user: string,
+    password: string,
+    auth-source: string,
+    replica-set: string,
+    tls: bool,
+    extra-options: string,
+    read-only: bool,
+    environment: string,
+    color: string,
+    mcp-access: string,
+    tls-cert-file: string,
+    tls-cert-password: string,
+    aws-session-token: string,
+    gssapi-service-name: string,
+    gssapi-service-realm: string,
+    gssapi-canonicalize: string,
+    oidc-mode: string,
+    oidc-environment: string,
+    oidc-token-resource: string,
+    proxy-type: string,
+    proxy-host: string,
+    proxy-port: string,
+    proxy-user: string,
+    proxy-password: string,
+    ssh-enabled: bool,
+    ssh-host: string,
+    ssh-port: string,
+    ssh-user: string,
+    ssh-auth-method: string,
+    ssh-password: string,
+    ssh-key-path: string,
+    ssh-passphrase: string,
+    ssh-local-port: string,
+}
+
+// One saved connection in a list (session manager, Welcome recent list).
+export struct SavedRow {
+    id: int,
+    label: string,
+    // Host, or "host ⇢ ssh bastion".
+    host: string,
+    env: string,
+    color: color,
+    has-color: bool,
+    // Relative "last connected" text.
+    last: Msg,
+}
+
+// One step of the connection diagnosis.
+export struct DiagRow {
+    ok: bool,
+    name: Msg,
+    ms: int,
+    // Friendly explanation of a failed step (or the detail of a passed one).
+    text: Msg,
+    // The raw detail under a friendly explanation ("" when none).
+    raw: string,
+}
+
+export global ConnUi {
+    // ---- session manager (modal) ----
+    in-out property <bool> manager-open;
+    in property <[SavedRow]> rows;
+    in property <bool> list-empty: true;
+    in property <int> selected-id: -1;
+    in-out property <ConnForm> form;
+    // Id of the saved connection in the form; -1 = new.
+    in property <int> editing-id: -1;
+    // Bumped whenever another connection is loaded into the form (resets the form's local state).
+    in property <int> form-generation;
+    in property <Msg> form-error;
+    in property <Msg> error;
+    in property <bool> offer-save-without-password;
+    in property <Msg> connect-error;
+    // "keychain" | "file" | "" (unknown).
+    in property <string> secret-storage;
+    in property <bool> uri-error;
+    // Fields filled by the last paste; -1 = none to report.
+    in property <int> filled: -1;
+    in property <bool> forgot-host-key;
+    in property <bool> testing;
+    in property <bool> connecting;
+
+    callback filter-changed(string);
+    callback select(int);
+    callback open-row(int);
+    callback new-connection();
+    callback save();
+    callback save-without-password();
+    // Argument: the label of the copy.
+    callback duplicate(string);
+    callback delete-selected();
+    callback test();
+    callback open();
+    callback close-manager();
+    callback apply-uri(string);
+    callback undo-fill();
+    callback forget-host-key();
+    // The form's URI for "Copy URI" (with or without its secrets); the form copies it.
+    pure callback form-uri(bool) -> string;
+    callback uri-copied();
+    // "prod" | "staging" | "dev" | "" suggested from the label and host.
+    pure callback suggest-env(string, string) -> string;
+
+    // ---- delete confirmation ----
+    in-out property <bool> confirm-delete-open;
+    in property <string> confirm-delete-label;
+    callback confirm-delete();
+
+    // ---- test connection dialog ----
+    in-out property <bool> test-open;
+    in property <bool> test-ok;
+    in property <Msg> test-message;
+    in property <bool> can-diagnose;
+    in property <bool> diag-running;
+    in property <bool> diag-finished;
+    in property <[DiagRow]> diag-steps;
+    in property <bool> diag-all-passed;
+    in property <Msg> diag-error;
+    callback diagnose();
+
+    // ---- Welcome tab ----
+    in property <[SavedRow]> recent;
+    // Saved connection being connected from Welcome; -2 = the pasted URI; -1 = none.
+    in property <int> welcome-busy: -1;
+    in property <Msg> welcome-error;
+    callback welcome-connect-saved(int);
+    callback welcome-connect-uri(string);
+}
+
+// One row of the sidebar: a session header, a database, a collection, an error or a footer.
+export struct NsRow {
+    // 0 session, 1 database, 2 collection, 3 error line, 4 footer ("N databases · M collections"),
+    // 5 "Overview" (the session's Host tab).
+    kind: int,
+    // Index of the session in the controller's list.
+    session: int,
+    db: string,
+    text: string,
+    env: string,
+    color: color,
+    // Session status (see StatusDot).
+    status: int,
+    expanded: bool,
+    active: bool,
+    n1: int,
+    n2: int,
+    // Error line text.
+    msg: Msg,
+    // A GridFS bucket's `.files` collection (context menu "Browse GridFS files").
+    gridfs: bool,
+}
+
+export global SessionsUi {
+    in property <[NsRow]> rows;
+    in property <int> session-count;
+    callback filter-changed(string);
+    callback row-clicked(int);
+    callback toggle(int);
+    callback close-session(int);
+    callback manage();
+    // Context menu: (row index, "refresh" | "reconnect" | "disconnect" | "gridfs").
+    callback menu-action(int, string);
+    in-out property <bool> confirm-open;
+    in property <string> confirm-label;
+    callback confirm-disconnect();
+}
+
+export global VaultUi {
+    // "" (closed) | "unlock" | "setup" | "reset".
+    in property <string> dialog;
+    in property <bool> busy;
+    in property <Msg> error;
+    in property <int> generation;
+    callback unlock(string);
+    callback setup(string, string);
+    callback reset();
+    callback ask-reset();
+    callback back-to-unlock();
+    callback dismiss();
+}

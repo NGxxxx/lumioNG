@@ -1,0 +1,27 @@
+[package]
+name = "lumio-grid"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "LumioNG data grid: virtualized Slint table/tree/JSON views + toolkit-type-independent Rust glue"
+publish = false
+# `links` only exists so dependents' build scripts receive DEP_LUMIO_GRID_UI_DIR (the `.slint`
+# library folder) to pass to `slint_build::CompilerConfiguration::with_library_paths`. No native lib.
+links = "lumio-grid"
+
+[dependencies]
+lumio-domain = { path = "../lumio-domain" }
+serde_json = { version = "1", features = ["preserve_order"] }
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+i-slint-backend-testing = "1.19"
+
+[[test]]
+name = "perf"
+path = "tests/perf.rs"
+# Run with: cargo test -p lumio-grid --release --test perf -- --ignored --nocapture

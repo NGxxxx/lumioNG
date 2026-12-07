@@ -2,8 +2,8 @@
 
 LumioNG runs scripts in an embedded JavaScript engine with a mongosh-style shim. This page lists the methods the shim implements; calling any other method fails with `... is not supported in LumioNG (see Help → mongosh compatibility)`.
 
-<!-- Generated from src-tauri/src/script/prelude.js. Do not edit by hand: run
-UPDATE_COMPAT_DOC=1 cargo test --manifest-path src-tauri/Cargo.toml prelude_compat_doc_is_in_sync -->
+<!-- Generated from crates/lumio-core/src/script/prelude.js. Do not edit by hand: run
+UPDATE_COMPAT_DOC=1 cargo test -p lumio-core prelude_compat_doc_is_in_sync -->
 
 Also available: `print()`, `printjson()`, `console.log/info/warn/error`, `load("saved query name")` (runs a saved query in the same context, up to 8 levels deep), and the BSON helpers (`ObjectId`, `ISODate`, `NumberLong`, `NumberInt`, `NumberDecimal`, `UUID`, `BinData`, `Timestamp`, `MinKey`, `MaxKey`). Output is limited to 1,000 lines per second. `db.<name>` is shorthand for `db.getCollection("<name>")`.
 

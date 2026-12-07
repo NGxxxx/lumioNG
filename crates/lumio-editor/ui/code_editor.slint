@@ -1,0 +1,698 @@
+// LumioNG code editor widget. Rendering only: all state lives in Rust (`EditorCore`), pushed by
+// the glue in `src/widget.rs`.
+//
+// HOST INTEGRATION: import with `import { CodeEditor } from "@lumio-editor/code_editor.slint";`
+// (library path set by the host's build.rs, see the crate docs). The public interface uses ONLY
+// builtin and anonymous struct types: Slint maps anonymous structs to Rust tuples (fields in
+// alphabetical order), and tuples are the same Rust type in every crate, so the glue works with
+// any host's generated component. Do not add named `struct`s to the public interface.
+//
+// - Lines: a virtualized ListView over `lines` (a lazy Rust model); each line is a row of
+//   coloured Text runs placed at `col * char-width` (monospace layout).
+// - Caret, selection, search marks and bracket highlights are rectangles in the row.
+// - Input: a TextInput (`ime`) is the focus/key receiver, NOT a FocusScope. FocusScope never
+//   receives IME composition events in Slint 1.19 and does not enable the platform IME; only a
+//   focused TextInput does. Keys go through `key-pressed` to Rust first; IME commits (and
+//   clipboard pastes) arrive through `edited` and are forwarded via `text-committed`. The
+//   TextInput sits at the caret so the platform draws the candidate window there, and it renders
+//   the preedit (composition) text itself over an opaque background.
+
+import { ListView } from "std-widgets.slint";
+
+// ---- search panel parts (private: no generated types) ------------------------------------------
+
+component SearchField inherits Rectangle {
+    in property <string> placeholder;
+    in property <color> fg;
+    in property <color> muted;
+    in property <string> font-family;
+    in property <length> font-size;
+    in-out property <string> text <=> input.text;
+    out property <bool> field-focused: input.has-focus;
+    callback edited();
+    callback enter(shift: bool);
+    callback escape();
+
+    public function focus-field() {
+        input.focus();
+        input.select-all();
+    }
+
+    border-width: 1px;
+    border-radius: 3px;
+    clip: true;
+
+    Text {
+        x: 6px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: input.text == "" && input.preedit-text == "" ? root.placeholder : "";
+        color: root.muted;
+        font-family: root.font-family;
+        font-size: root.font-size;
+    }
+
+    input := TextInput {
+        x: 6px;
+        width: parent.width - 12px;
+        height: parent.height;
+        vertical-alignment: center;
+        single-line: true;
+        color: root.fg;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        edited => {
+            root.edited();
+        }
+        key-pressed(e) => {
+            if (e.text == Key.Return) {
+                root.enter(e.modifiers.shift);
+                return accept;
+            }
+            if (e.text == Key.Escape) {
+                root.escape();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component PanelButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    in property <color> fg;
+    in property <color> hover-bg;
+    in property <color> checked-bg;
+    in property <color> border;
+    callback clicked();
+
+    min-width: max(24px, label-text.preferred-width + 12px);
+    border-width: 1px;
+    border-radius: 3px;
+    border-color: root.border;
+    background: root.checked ? root.checked-bg : touch.has-hover ? root.hover-bg : transparent;
+
+    label-text := Text {
+        text: root.label;
+        color: root.fg;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component CodeEditor inherits Rectangle {
+    // One entry per document line (Rust: `widget::LineRow`). Columns are char columns.
+    // sel-start/sel-end: selected columns, none when sel-end <= sel-start. caret: -1 = not on this
+    // line. bracket-a/b: bracket highlight columns, -1 = none. marks: search matches.
+    in property <[{
+        number: int,
+        runs: [{text: string, col: int, color: color}],
+        marks: [{col: int, len: int, current: bool}],
+        sel-start: int,
+        sel-end: int,
+        caret: int,
+        bracket-a: int,
+        bracket-b: int,
+    }]> lines;
+    // Caret and document facts (Rust: `widget::ViewRow`).
+    in property <{
+        caret-line: int,
+        caret-col: int,
+        line-count: int,
+        max-line-len: int,
+        has-selection: bool,
+        read-only: bool,
+    }> view: { line-count: 1 };
+    // Text-area colours (Rust: `widget::ColorsRow`).
+    in property <{
+        bg: color,
+        fg: color,
+        gutter-fg: color,
+        gutter-border: color,
+        selection: color,
+        bracket: color,
+        match: color,
+        match-current: color,
+    }> colors: {
+        bg: #ffffff, fg: #1a1b1e, gutter-fg: #6b6e75, gutter-border: #ebebee, selection: #d4d5f7,
+        bracket: #328c8252, match: #ffd70066, match-current: #ff990088,
+    };
+    // Popup / panel colours (Rust: `widget::ChromeRow`).
+    in property <{
+        panel: color,
+        border: color,
+        menu-hover: color,
+        field-bg: color,
+        field-border: color,
+        accent: color,
+        muted: color,
+    }> chrome: {
+        panel: #ffffff, border: #ebebee, menu-hover: #f0f0f1, field-bg: #f6f6f7, field-border: #e0e1e5,
+        accent: #5b5fe0, muted: #6b6e75,
+    };
+    // Completion popup (Rust: `widget::CompletionRow`): the visible window of the filtered list
+    // (Rust scrolls it), the selected index within it, and the document position of the
+    // completed word's start (the popup is placed under it).
+    in property <{
+        open: bool,
+        line: int,
+        col: int,
+        selected: int,
+        items: [{label: string, detail: string}],
+    }> completion;
+    // Search panel (Rust: `widget::SearchRow`): match count and the 1-based index of the match
+    // that is selected (0 = none). The fields' text lives in the panel; edits are reported
+    // through `search-changed`.
+    in property <{
+        open: bool,
+        count: int,
+        current: int,
+    }> search;
+    in property <string> font-family: "JetBrains Mono";
+    in property <length> font-size: 13px;
+
+    // Monospace metrics: one measured glyph run of 10 chars.
+    out property <length> char-width: measure.preferred-width / 10;
+    // CodeMirror theme uses line-height 1.6.
+    out property <length> line-height: root.font-size * 1.6;
+    out property <bool> has-focus: ime.has-focus;
+    out property <int> visible-lines: floor(list.visible-height / root.line-height);
+    out property <string> preedit: ime.preedit-text;
+
+    // Rust returns true when it handled the key.
+    callback key(text: string, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool;
+    // IME commit or clipboard paste.
+    callback text-committed(text: string);
+    // kind: 0 press, 1 drag, 2 double-click.
+    callback pointer(line: int, col: int, kind: int, shift: bool);
+    // Everything else the user does in the widget's own UI, by name (see `EditorWidget::command`):
+    // "completion-click" (arg: row in the popup), "completion-scroll" (arg: rows, +down).
+    // "search-next", "search-prev", "search-replace", "search-replace-all", "search-close",
+    // "menu-cut", "menu-copy", "menu-paste", "menu-select-all", "menu-run", "menu-run-selection",
+    // "menu-explain", "menu-format".
+    callback command(name: string, arg: int);
+    // The search panel's fields or toggles changed.
+    callback search-changed(text: string, replace: string, case-sensitive: bool, whole-word: bool);
+
+    // UI strings, for the host to translate (bind them on the `CodeEditor` element).
+    in property <string> label-find: "Find";
+    in property <string> label-replace: "Replace";
+    in property <string> label-replace-all: "Replace all";
+    in property <string> label-match-case: "Aa";
+    in property <string> label-whole-word: "W";
+    in property <string> label-cut: "Cut";
+    in property <string> label-copy: "Copy";
+    in property <string> label-paste: "Paste";
+    in property <string> label-select-all: "Select all";
+    in property <string> label-run: "Run";
+    in property <string> label-run-selection: "Run selection";
+    in property <string> label-explain: "Explain";
+    in property <string> label-format: "Format";
+    // Show Run / Run selection / Explain / Format in the context menu (QueryTab's editor).
+    in property <bool> show-host-commands: false;
+
+    // Caret blink phase (CodeMirror `cursorBlinkRate` 1200 ms: 600 ms on, 600 ms off). Steady
+    // while the caret moves; read-only editors do not blink.
+    out property <bool> caret-on: true;
+    property <bool> blink-hold;
+
+    property <length> gutter-width: max(2, ("" + root.view.line-count).character-count) * root.char-width + 20px;
+    property <length> text-left: root.gutter-width + 6px;
+
+    public function focus-editor() {
+        ime.focus();
+    }
+
+    // Opens/focuses the search panel (Rust sets `search.open`); `text` prefills the query.
+    public function open-search(text: string, replace: bool) {
+        find-field.text = text;
+        if (replace && !root.view.read-only) {
+            replace-field.focus-field();
+        } else {
+            find-field.focus-field();
+        }
+    }
+
+    function emit-search() {
+        root.search-changed(find-field.text, replace-field.text, case-toggle.checked, word-toggle.checked);
+    }
+
+    // Clipboard through the hidden TextInput: Slint 1.19 has no public clipboard API for
+    // arbitrary text, but TextInput.copy()/paste() use the platform clipboard.
+    public function copy-text(text: string) {
+        ime.text = text;
+        ime.select-all();
+        ime.copy();
+        ime.text = "";
+    }
+
+    public function paste-text() {
+        // Lands in `edited` → `text-committed`.
+        ime.paste();
+    }
+
+    public function scroll-to-caret() {
+        let top = root.view.caret-line * root.line-height;
+        if (top + list.content-y < 0) {
+            list.content-y = -top;
+        } else if (top + root.line-height + list.content-y > list.visible-height) {
+            list.content-y = list.visible-height - top - root.line-height;
+        }
+        // Horizontally: keep the caret between the gutter and the right edge (2 chars margin).
+        let left = root.view.caret-col * root.char-width;
+        let room = list.visible-width - root.text-left - 2 * root.char-width;
+        if (left + list.content-x < 0) {
+            list.content-x = min(0, -left + 4 * root.char-width);
+        } else if (left + list.content-x > room) {
+            list.content-x = room - left;
+        }
+    }
+
+    background: root.view.read-only ? root.chrome.field-bg : root.colors.bg;
+    clip: true;
+
+    changed view => {
+        root.caret-on = true;
+        root.blink-hold = true;
+    }
+
+    blink := Timer {
+        interval: 600ms;
+        running: ime.has-focus && !root.view.read-only;
+        triggered => {
+            if (root.blink-hold) {
+                root.blink-hold = false;
+            } else {
+                root.caret-on = !root.caret-on;
+            }
+        }
+    }
+
+    measure := Text {
+        visible: false;
+        text: "0000000000";
+        font-family: root.font-family;
+        font-size: root.font-size;
+    }
+
+    menu-area := ContextMenuArea {
+        width: 100%;
+        height: root.height - search-panel.height;
+        Menu {
+            MenuItem {
+                title: root.label-cut;
+                enabled: root.view.has-selection && !root.view.read-only;
+                activated => {
+                    root.command("menu-cut", 0);
+                }
+            }
+            MenuItem {
+                title: root.label-copy;
+                enabled: root.view.has-selection;
+                activated => {
+                    root.command("menu-copy", 0);
+                }
+            }
+            MenuItem {
+                title: root.label-paste;
+                enabled: !root.view.read-only;
+                activated => {
+                    root.command("menu-paste", 0);
+                }
+            }
+            MenuItem {
+                title: root.label-select-all;
+                activated => {
+                    root.command("menu-select-all", 0);
+                }
+            }
+            if root.show-host-commands: MenuSeparator { }
+            if root.show-host-commands: MenuItem {
+                title: root.label-run;
+                activated => {
+                    root.command("menu-run", 0);
+                }
+            }
+            if root.show-host-commands: MenuItem {
+                title: root.label-run-selection;
+                enabled: root.view.has-selection;
+                activated => {
+                    root.command("menu-run-selection", 0);
+                }
+            }
+            if root.show-host-commands: MenuItem {
+                title: root.label-explain;
+                activated => {
+                    root.command("menu-explain", 0);
+                }
+            }
+            if root.show-host-commands: MenuItem {
+                title: root.label-format;
+                enabled: !root.view.read-only;
+                activated => {
+                    root.command("menu-format", 0);
+                }
+            }
+        }
+
+    list := ListView {
+        width: 100%;
+        height: 100%;
+        // Dragging must select text, not pan the view.
+        mouse-drag-pan-enabled: false;
+        // No wrapping (like the legacy editor's default): long lines scroll horizontally.
+        content-width: max(root.width, root.text-left + (root.view.max-line-len + 2) * root.char-width);
+
+        for line[index] in root.lines: Rectangle {
+            height: root.line-height;
+
+            // Selection under the text.
+            if line.sel-end > line.sel-start: Rectangle {
+                x: root.text-left + line.sel-start * root.char-width;
+                width: (line.sel-end - line.sel-start) * root.char-width;
+                background: root.colors.selection;
+            }
+            for m in line.marks: Rectangle {
+                x: root.text-left + m.col * root.char-width;
+                width: m.len * root.char-width;
+                background: m.current ? root.colors.match-current : root.colors.match;
+            }
+            if line.bracket-a >= 0: Rectangle {
+                x: root.text-left + line.bracket-a * root.char-width;
+                width: root.char-width;
+                background: root.colors.bracket;
+            }
+            if line.bracket-b >= 0: Rectangle {
+                x: root.text-left + line.bracket-b * root.char-width;
+                width: root.char-width;
+                background: root.colors.bracket;
+            }
+
+            for run in line.runs: Text {
+                x: root.text-left + run.col * root.char-width;
+                height: parent.height;
+                vertical-alignment: center;
+                text: run.text;
+                color: run.color;
+                font-family: root.font-family;
+                font-size: root.font-size;
+            }
+
+            if line.caret >= 0 && ime.has-focus && root.caret-on: Rectangle {
+                x: root.text-left + line.caret * root.char-width;
+                width: 1.5px;
+                background: root.colors.fg;
+            }
+
+            // Gutter (drawn over the text, pinned to the left edge when scrolled horizontally).
+            Rectangle {
+                x: -list.content-x;
+                width: root.gutter-width;
+                background: root.colors.bg;
+                Text {
+                    x: 0;
+                    width: parent.width - 10px;
+                    height: parent.height;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    text: line.number;
+                    color: root.colors.gutter-fg;
+                    font-family: root.font-family;
+                    font-size: root.font-size;
+                }
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: root.colors.gutter-border;
+                }
+            }
+
+
+            TouchArea {
+                mouse-cursor: text;
+                property <int> hit-col: max(0, round((self.mouse-x - root.text-left) / root.char-width));
+                property <int> hit-row: index + floor(self.mouse-y / root.line-height);
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        root.focus-editor();
+                        root.pointer(self.hit-row, self.hit-col, 0, e.modifiers.shift);
+                    }
+                }
+                moved => {
+                    if (self.pressed) {
+                        root.pointer(self.hit-row, self.hit-col, 1, true);
+                    }
+                }
+                double-clicked => {
+                    root.pointer(self.hit-row, self.hit-col, 2, false);
+                }
+            }
+        }
+    }
+
+    }
+
+    // Search / replace panel at the bottom (CodeMirror's default placement).
+    search-panel := Rectangle {
+        property <length> row-h: max(24px, root.font-size * 1.9);
+        y: root.height - self.height;
+        height: !root.search.open ? 0px : root.view.read-only ? self.row-h + 12px : 2 * self.row-h + 16px;
+        visible: root.search.open;
+        background: root.chrome.panel;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: root.chrome.border;
+        }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 4px;
+                height: search-panel.row-h;
+                find-field := SearchField {
+                    horizontal-stretch: 1;
+                    placeholder: root.label-find;
+                    background: root.chrome.field-bg;
+                    border-color: self.field-focused ? root.chrome.accent : root.chrome.field-border;
+                    fg: root.colors.fg;
+                    muted: root.chrome.muted;
+                    font-family: root.font-family;
+                    font-size: root.font-size;
+                    edited => {
+                        root.emit-search();
+                    }
+                    enter(shift) => {
+                        root.command(shift ? "search-prev" : "search-next", 0);
+                    }
+                    escape => {
+                        root.command("search-close", 0);
+                    }
+                }
+                PanelButton {
+                    label: "↓";
+                    fg: root.colors.fg;
+                    border: root.chrome.field-border;
+                    hover-bg: root.chrome.menu-hover;
+                    clicked => {
+                        root.command("search-next", 0);
+                    }
+                }
+                PanelButton {
+                    label: "↑";
+                    fg: root.colors.fg;
+                    border: root.chrome.field-border;
+                    hover-bg: root.chrome.menu-hover;
+                    clicked => {
+                        root.command("search-prev", 0);
+                    }
+                }
+                case-toggle := PanelButton {
+                    property <bool> on;
+                    label: root.label-match-case;
+                    checked: self.on;
+                    fg: root.colors.fg;
+                    border: root.chrome.field-border;
+                    hover-bg: root.chrome.menu-hover;
+                    checked-bg: root.colors.selection;
+                    clicked => {
+                        self.on = !self.on;
+                        root.emit-search();
+                    }
+                }
+                word-toggle := PanelButton {
+                    property <bool> on;
+                    label: root.label-whole-word;
+                    checked: self.on;
+                    fg: root.colors.fg;
+                    border: root.chrome.field-border;
+                    hover-bg: root.chrome.menu-hover;
+                    checked-bg: root.colors.selection;
+                    clicked => {
+                        self.on = !self.on;
+                        root.emit-search();
+                    }
+                }
+                Text {
+                    min-width: 48px;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                    color: root.chrome.muted;
+                    text: root.search.current > 0 ? root.search.current + "/" + root.search.count
+                        : find-field.text == "" ? "" : root.search.count;
+                }
+                PanelButton {
+                    label: "×";
+                    fg: root.chrome.muted;
+                    border: transparent;
+                    hover-bg: root.chrome.menu-hover;
+                    clicked => {
+                        root.command("search-close", 0);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                height: root.view.read-only ? 0px : search-panel.row-h;
+                visible: !root.view.read-only;
+                replace-field := SearchField {
+                    horizontal-stretch: 1;
+                    placeholder: root.label-replace;
+                    background: root.chrome.field-bg;
+                    border-color: self.field-focused ? root.chrome.accent : root.chrome.field-border;
+                    fg: root.colors.fg;
+                    muted: root.chrome.muted;
+                    font-family: root.font-family;
+                    font-size: root.font-size;
+                    edited => {
+                        root.emit-search();
+                    }
+                    enter(shift) => {
+                        root.command("search-replace", 0);
+                    }
+                    escape => {
+                        root.command("search-close", 0);
+                    }
+                }
+                PanelButton {
+                    label: root.label-replace;
+                    fg: root.colors.fg;
+                    border: root.chrome.field-border;
+                    hover-bg: root.chrome.menu-hover;
+                    clicked => {
+                        root.command("search-replace", 0);
+                    }
+                }
+                PanelButton {
+                    label: root.label-replace-all;
+                    fg: root.colors.fg;
+                    border: root.chrome.field-border;
+                    hover-bg: root.chrome.menu-hover;
+                    clicked => {
+                        root.command("search-replace-all", 0);
+                    }
+                }
+            }
+        }
+    }
+
+    // Completion popup: under the completed word, above it when there is no room below.
+    if root.completion.open: Rectangle {
+        property <length> row-h: root.line-height;
+        property <length> below: (root.completion.line + 1) * root.line-height + list.content-y;
+        x: max(0px, min(root.width - self.width, root.text-left + root.completion.col * root.char-width + list.content-x - 4px));
+        y: self.below + self.height <= root.height ? self.below : max(0px, self.below - root.line-height - self.height);
+        width: min(root.width, 360px);
+        height: root.completion.items.length * self.row-h + 2px;
+        background: root.chrome.panel;
+        border-width: 1px;
+        border-color: root.chrome.border;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #00000030;
+
+        TouchArea {
+            scroll-event(e) => {
+                root.command("completion-scroll", e.delta-y < 0 ? 3 : -3);
+                accept
+            }
+        }
+        for item[i] in root.completion.items: Rectangle {
+            x: 1px;
+            y: 1px + i * parent.row-h;
+            width: parent.width - 2px;
+            height: parent.row-h;
+            background: i == root.completion.selected ? root.chrome.menu-hover : transparent;
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: parent.height;
+                vertical-alignment: center;
+                overflow: elide;
+                text: item.label;
+                color: root.colors.fg;
+                font-family: root.font-family;
+                font-size: root.font-size;
+            }
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: parent.height;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                text: item.detail;
+                color: root.chrome.muted;
+                font-family: root.font-family;
+                font-size: root.font-size * 0.9;
+                font-italic: true;
+            }
+            TouchArea {
+                clicked => {
+                    root.command("completion-click", i);
+                }
+            }
+        }
+    }
+
+    // Opaque box behind the preedit so it does not mix with the text after the caret.
+    Rectangle {
+        x: ime.x;
+        y: ime.y;
+        width: ime.preedit-text == "" ? 0 : ime.preferred-width;
+        height: root.line-height;
+        background: root.colors.bg;
+    }
+
+    ime := TextInput {
+        x: root.text-left + root.view.caret-col * root.char-width + list.content-x;
+        y: root.view.caret-line * root.line-height + list.content-y;
+        width: max(2px, self.preferred-width);
+        height: root.line-height;
+        // Multi-line so pasted/copied text keeps its line breaks (single-line turns them into spaces).
+        single-line: false;
+        vertical-alignment: center;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        color: root.colors.fg;
+        // Our own caret is drawn in the rows; hide TextInput's.
+        text-cursor-width: 0px;
+        key-pressed(e) => {
+            if (root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta)) {
+                return accept;
+            }
+            reject
+        }
+        edited => {
+            if (self.text != "") {
+                root.text-committed(self.text);
+                self.text = "";
+            }
+        }
+    }
+}

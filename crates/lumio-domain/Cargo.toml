@@ -1,0 +1,18 @@
+[package]
+name = "lumio-domain"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "LumioNG pure display/domain logic (no UI toolkit, no async runtime)"
+
+[dependencies]
+# preserve_order: documents keep the server's field order (column order). The workspace already
+# enables it through bson; this makes `cargo test -p lumio-domain` behave the same.
+serde_json = { version = "1", features = ["preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+regex = "1.13.1"
+base64 = "0.23"
+# NFD for the command palette's diacritic-insensitive matching (JS `normalize("NFD")`). Already in
+# Cargo.lock through the MongoDB driver (stringprep, SCRAM auth), so no new download.
+unicode-normalization = "0.1.25"

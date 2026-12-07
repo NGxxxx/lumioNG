@@ -1,0 +1,174 @@
+// Users and Roles sections of the Host tab (port of UsersRolesPanel / UserList / RoleList /
+// EntityCrudList / EntityEditModal). JSON fields are plain multi-line text fields.
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages, Msg } from "../../messages.slint";
+import { Modal } from "../../components/modal.slint";
+import { TableRow, ServerTable, ErrorStrip } from "table.slint";
+
+export global UsersUi {
+    in property <bool> read-only;
+    in property <[TableRow]> users;
+    in property <bool> users-loading;
+    in property <Msg> users-error;
+    in property <[TableRow]> roles;
+    in property <bool> roles-loading;
+    in property <Msg> roles-error;
+    in-out property <string> roles-db: "admin";
+    callback load-roles(string);
+    // (row, action): users 0 change password, 1 edit roles, 2 drop; roles 0 edit, 1 drop.
+    callback user-action(int, int);
+    callback role-action(int, int);
+    callback create-user();
+    callback create-role();
+
+    // ---- create / edit form (one modal) ----
+    // "" | "create-user" | "edit-roles" | "password" | "create-role" | "edit-role".
+    in property <string> form-mode;
+    // User / role being edited (title suffix).
+    in property <string> form-target;
+    in-out property <string> form-db;
+    in-out property <string> form-name;
+    in-out property <string> form-password;
+    // Roles (users) or privileges (roles).
+    in-out property <string> form-json1;
+    // Inherited roles (roles).
+    in-out property <string> form-json2;
+    in property <Msg> form-error;
+    in property <bool> form-busy;
+    callback submit-form();
+    callback cancel-form();
+}
+
+component Toolbar inherits HorizontalLayout {
+    spacing: 0.625 * Theme.rem;
+    alignment: start;
+}
+
+export component UsersPane inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.625 * Theme.rem;
+    Toolbar {
+        Button {
+            text: @tr("user_list_create" => "＋ Create user");
+            enabled: !UsersUi.read-only;
+            clicked => { UsersUi.create-user(); }
+        }
+        if UsersUi.users-loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+    }
+    if UsersUi.users-error.key + UsersUi.users-error.arg != "": ErrorStrip { text: Messages.text(UsersUi.users-error); }
+    ServerTable {
+        vertical-stretch: 1;
+        accessible-name: @tr("users_roles_toggle_users" => "Users");
+        columns: [@tr("user_list_col_username" => "Username"), @tr("user_list_col_db" => "Auth DB"), @tr("user_list_col_roles" => "Roles")];
+        widths: [12, 8, 0];
+        rows: UsersUi.users;
+        actions: [@tr("user_list_change_password" => "Change password"), @tr("user_list_edit_roles" => "Edit roles"), @tr("user_list_drop" => "Drop")];
+        danger-action: 2;
+        actions-width: 20 * Theme.rem;
+        action(r, k) => { UsersUi.user-action(r, k); }
+    }
+}
+
+export component RolesPane inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.625 * Theme.rem;
+    Toolbar {
+        Text { text: @tr("role_list_db_label" => "Database"); color: Theme.muted; vertical-alignment: center; }
+        LineEdit {
+            width: 10 * Theme.rem;
+            text <=> UsersUi.roles-db;
+            accessible-label: @tr("role_list_db_label" => "Database");
+            accepted => { UsersUi.load-roles(UsersUi.roles-db); }
+        }
+        Button {
+            text: @tr("role_list_refresh" => "Refresh");
+            clicked => { UsersUi.load-roles(UsersUi.roles-db); }
+        }
+        Button {
+            text: @tr("role_list_create" => "＋ Create role");
+            enabled: !UsersUi.read-only;
+            clicked => { UsersUi.create-role(); }
+        }
+        if UsersUi.roles-loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+    }
+    if UsersUi.roles-error.key + UsersUi.roles-error.arg != "": ErrorStrip { text: Messages.text(UsersUi.roles-error); }
+    ServerTable {
+        vertical-stretch: 1;
+        accessible-name: @tr("users_roles_toggle_roles" => "Roles");
+        columns: [@tr("role_list_col_role" => "Role"), @tr("role_list_col_db" => "Database"), @tr("role_list_col_builtin" => "Built-in"), @tr("role_list_col_privileges" => "Privileges")];
+        widths: [0, 10, 6, 6];
+        rows: UsersUi.roles;
+        actions: [@tr("role_list_edit" => "Edit"), @tr("role_list_drop" => "Drop")];
+        danger-action: 1;
+        actions-width: 9 * Theme.rem;
+        action(r, k) => { UsersUi.role-action(r, k); }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+    spacing: 0.25 * Theme.rem;
+    Text { text: root.label; color: Theme.muted; }
+    @children
+}
+
+// The create / edit modal (EntityEditModal + the inline create forms of 0.6.0).
+export component UserForm inherits Modal {
+    property <string> mode: UsersUi.form-mode;
+    card-width: 32 * Theme.rem;
+    title: mode == "create-user" ? @tr("user_list_create" => "＋ Create user")
+        : mode == "edit-roles" ? @tr("user_list_edit_roles" => "Edit roles") + " — " + UsersUi.form-target
+        : mode == "password" ? @tr("user_password_modal_title" => "Change password") + " — " + UsersUi.form-target
+        : mode == "create-role" ? @tr("role_list_create" => "＋ Create role")
+        : @tr("role_list_edit" => "Edit") + " — " + UsersUi.form-target;
+    dismiss => { UsersUi.cancel-form(); }
+
+    if mode == "create-user" || mode == "create-role": Field {
+        label: @tr("user_create_db_label" => "Database");
+        LineEdit { text <=> UsersUi.form-db; accessible-label: @tr("user_create_db_label" => "Database"); }
+    }
+    if mode == "create-user": Field {
+        label: @tr("user_create_username_label" => "Username");
+        LineEdit { text <=> UsersUi.form-name; accessible-label: @tr("user_create_username_label" => "Username"); }
+    }
+    if mode == "create-role": Field {
+        label: @tr("role_create_name_label" => "Role name");
+        LineEdit { text <=> UsersUi.form-name; accessible-label: @tr("role_create_name_label" => "Role name"); }
+    }
+    if mode == "create-user": Field {
+        label: @tr("user_create_password_label" => "Password");
+        LineEdit { input-type: password; text <=> UsersUi.form-password; accessible-label: @tr("user_create_password_label" => "Password"); }
+    }
+    if mode == "password": Field {
+        label: @tr("user_password_modal_label" => "New password");
+        LineEdit { input-type: password; text <=> UsersUi.form-password; accessible-label: @tr("user_password_modal_label" => "New password"); }
+    }
+    if mode == "create-user" || mode == "edit-roles": Field {
+        label: @tr("user_create_roles_label" => "Roles (JSON array)");
+        TextEdit { height: 6 * Theme.rem; text <=> UsersUi.form-json1; accessible-label: @tr("user_create_roles_label" => "Roles (JSON array)"); }
+    }
+    if mode == "create-role" || mode == "edit-role": Field {
+        label: @tr("role_create_privileges_label" => "Privileges (JSON array)");
+        TextEdit { height: 7 * Theme.rem; text <=> UsersUi.form-json1; accessible-label: @tr("role_create_privileges_label" => "Privileges (JSON array)"); }
+    }
+    if mode == "create-role" || mode == "edit-role": Field {
+        label: @tr("role_create_roles_label" => "Inherited roles (JSON array)");
+        TextEdit { height: 5 * Theme.rem; text <=> UsersUi.form-json2; accessible-label: @tr("role_create_roles_label" => "Inherited roles (JSON array)"); }
+    }
+    if UsersUi.form-error.key + UsersUi.form-error.arg != "": ErrorStrip { text: Messages.text(UsersUi.form-error); }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { UsersUi.cancel-form(); }
+        }
+        Button {
+            text: mode == "create-user" || mode == "create-role" ? @tr("common_create" => "Create") : @tr("common_save" => "Save");
+            primary: true;
+            enabled: !UsersUi.form-busy;
+            clicked => { UsersUi.submit-form(); }
+        }
+    }
+}

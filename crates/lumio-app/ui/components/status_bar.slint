@@ -1,0 +1,47 @@
+// Bottom status line: the last status message, a loading hint, and the connection state.
+import { Theme } from "../theme.slint";
+import { Messages, Msg } from "../messages.slint";
+import { HostStatusText } from "../screens/server/server_view.slint";
+
+export component StatusBar inherits Rectangle {
+    in property <Msg> status;
+    in property <bool> busy;
+    in property <bool> connected;
+
+    height: 1.75 * Theme.rem;
+    background: Theme.app-bg;
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    HorizontalLayout {
+        padding-left: 0.75 * Theme.rem;
+        padding-right: 0.75 * Theme.rem;
+        spacing: Theme.rem;
+
+        Text {
+            text: Messages.text(root.status);
+            color: Theme.muted;
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+
+        HostStatusText { }
+
+        if root.busy: Text {
+            text: @tr("status_bar_loading" => "Loading…");
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.connected ? @tr("namespace_panel_status_connected" => "Connected") : @tr("status_bar_disconnected" => "Disconnected");
+            color: root.connected ? Theme.ok-fg : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+}

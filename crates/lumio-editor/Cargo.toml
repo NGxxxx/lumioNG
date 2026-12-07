@@ -1,0 +1,24 @@
+[package]
+name = "lumio-editor"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "LumioNG code editor: rope buffer, tree-sitter highlighting, keymap, completion, search, Slint widget"
+# Lets dependents' build scripts read the widget's .slint directory as DEP_LUMIO_EDITOR_UI_DIR.
+links = "lumio_editor"
+
+[dependencies]
+ropey = { version = "1.6", default-features = false, features = ["simd"] }  # LF-only lines = tree-sitter rows
+tree-sitter = "0.25"
+tree-sitter-javascript = "0.25"
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+# Headless widget tests: the testing backend, plus i-slint-core (same 1.19 instance slint uses)
+# only to inject IME composition events the way the winit backend does.
+i-slint-backend-testing = "1.19"
+i-slint-core = "1.19"

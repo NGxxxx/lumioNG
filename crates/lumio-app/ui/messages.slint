@@ -1,0 +1,504 @@
+// Messages produced by Rust (status line, toasts, form errors, dialogs). Rust has no translation API
+// for bundled translations, so it sends a message key + up to two arguments (src/msg.rs) and the
+// text is translated here with @tr. An empty key shows `arg` as is (raw text, e.g. a driver error).
+// Every @tr uses the message key as context (checked by i18n::po_gen tests); every key Rust sends
+// must be handled below (checked by msg::tests).
+// GENERATED list of keys: keep one `if m.key == "…"` per key.
+
+export struct Msg {
+    key: string,
+    arg: string,
+    arg2: string,
+}
+
+export global Messages {
+    public pure function text(m: Msg) -> string {
+        if m.key == "session_manager_btn_connecting" {
+            return @tr("session_manager_btn_connecting" => "Connecting…");
+        }
+        if m.key == "namespace_panel_status_connected" {
+            return @tr("namespace_panel_status_connected" => "Connected");
+        }
+        if m.key == "session_manager_test_fail_mongo" {
+            return @tr("session_manager_test_fail_mongo" => "MongoDB connection failed: {0}", m.arg);
+        }
+        if m.key == "session_manager_test_fail_ssh" {
+            return @tr("session_manager_test_fail_ssh" => "SSH tunnel failed: {0}", m.arg);
+        }
+        if m.key == "session_manager_test_ok" {
+            return @tr("session_manager_test_ok" => "✓ Connected");
+        }
+        if m.key == "session_manager_connect_failed" {
+            return @tr("session_manager_connect_failed" => "Connection failed. Check your connection settings and try again.");
+        }
+        if m.key == "session_manager_saved" {
+            return @tr("session_manager_saved" => "Saved “{0}”", m.arg);
+        }
+        if m.key == "session_manager_last_never" {
+            return @tr("session_manager_last_never" => "Never connected");
+        }
+        if m.key == "app_saved_load_failed" {
+            return @tr("app_saved_load_failed" => "Could not read saved connections: {0}", m.arg);
+        }
+        if m.key == "app_query_failed" {
+            return @tr("app_query_failed" => "Query failed: {0}", m.arg);
+        }
+        if m.key == "err_conn_unreachable" {
+            return @tr("err_conn_unreachable" => "Can't reach the server. The connection may have dropped or the cluster is unreachable — check your network and try reconnecting.");
+        }
+        if m.key == "err_conn_atlas_unreachable" {
+            return @tr("err_conn_atlas_unreachable" => "Can't reach the Atlas cluster. Make sure your current IP address is on the cluster's Network Access list, then reconnect.");
+        }
+        if m.key == "err_conn_refused" {
+            return @tr("err_conn_refused" => "Nothing is accepting connections at that host and port. Check that mongod is running and the port is correct.");
+        }
+        if m.key == "err_conn_tls" {
+            return @tr("err_conn_tls" => "The TLS/SSL handshake failed. Check whether the server requires TLS and that your certificate settings match.");
+        }
+        if m.key == "err_auth_failed" {
+            return @tr("err_auth_failed" => "Authentication failed. Check the username, password and authentication database (authSource), then reconnect.");
+        }
+        if m.key == "err_conn_dns" {
+            return @tr("err_conn_dns" => "Couldn't resolve the server address. Check the host name in the connection and your network.");
+        }
+        if m.key == "err_not_authorized" {
+            return @tr("err_not_authorized" => "Your user isn't allowed to do this on database \"{0}\" (missing privilege).", m.arg);
+        }
+        if m.key == "err_dup_key_index" {
+            return @tr("err_dup_key_index" => "A document with this value already exists (duplicate key on index \"{0}\").", m.arg);
+        }
+        if m.key == "err_dup_key" {
+            return @tr("err_dup_key" => "A document with this value already exists (duplicate key).");
+        }
+        if m.key == "err_validation_failed" {
+            return @tr("err_validation_failed" => "This document doesn't satisfy the collection's validation rules.");
+        }
+        if m.key == "err_csfle_plaintext_required" {
+            return @tr("err_csfle_plaintext_required" => "Encrypted field(s) {0} cannot be changed here. Open the document editor and use \"Encrypt with key…\", or confirm saving them as plain text.", m.arg);
+        }
+        if m.key == "vault_saved_without_password" {
+            return @tr("vault_saved_without_password" => "Connection saved without its password. Enter it each time you connect.");
+        }
+        if m.key == "vault_save_refused" {
+            return @tr("vault_save_refused" => "The password was not saved: this computer has no system keychain, so saved passwords need a master password first.");
+        }
+        if m.key == "vault_reset_done" {
+            return @tr("vault_reset_done" => "Saved passwords erased. Enter them again when you connect.");
+        }
+        if m.key == "vault_migration_reenter" {
+            return @tr("vault_migration_reenter" => "Passwords of old-format connections could not be kept (no master password yet): {0}. Set up the vault, then enter them again.", m.arg);
+        }
+        if m.key == "vault_wrong_password" {
+            return @tr("vault_wrong_password" => "Wrong master password.");
+        }
+        if m.key == "vault_password_empty" {
+            return @tr("vault_password_empty" => "Enter a master password.");
+        }
+        if m.key == "vault_password_short" {
+            return @tr("vault_password_short" => "Use at least 8 characters.");
+        }
+        if m.key == "vault_password_mismatch" {
+            return @tr("vault_password_mismatch" => "The two passwords do not match.");
+        }
+        if m.key == "session_degraded_toast" {
+            return @tr("session_degraded_toast" => "Lost contact with {0}. Retrying in the background.", m.arg);
+        }
+        if m.key == "session_degraded_ssh_toast" {
+            return @tr("session_degraded_ssh_toast" => "Lost contact with {0}: the SSH tunnel to {1} is down.", m.arg, m.arg2);
+        }
+        if m.key == "conn_uri_copied" {
+            return @tr("conn_uri_copied" => "Connection string copied");
+        }
+        if m.key == "welcome_paste_invalid" {
+            return @tr("welcome_paste_invalid" => "That doesn't look like a mongodb:// or mongodb+srv:// connection string.");
+        }
+        if m.key == "conn_aws_needs_key_id" {
+            return @tr("conn_aws_needs_key_id" => "An AWS secret or session token needs an access key ID. Fill the access key ID, or clear all three fields to use the environment credentials.");
+        }
+        if m.key == "conn_aws_needs_secret" {
+            return @tr("conn_aws_needs_secret" => "An AWS access key ID needs its secret access key. Fill the secret, or clear all three fields to use the environment credentials.");
+        }
+        if m.key == "conn_secret_unreadable" {
+            return @tr("conn_secret_unreadable" => "A saved secret of this connection cannot be read ({0}). Enter it again and save.", m.arg);
+        }
+        if m.key == "conn_val_name_empty" {
+            return @tr("conn_val_name_empty" => "Connection name must not be empty.");
+        }
+        if m.key == "conn_val_host_empty" {
+            return @tr("conn_val_host_empty" => "Host must not be empty.");
+        }
+        if m.key == "conn_val_port_range" {
+            return @tr("conn_val_port_range" => "Port must be between 1 and 65535.");
+        }
+        if m.key == "conn_val_user_required" {
+            return @tr("conn_val_user_required" => "User is required for this authentication method.");
+        }
+        if m.key == "conn_val_x509_cert" {
+            return @tr("conn_val_x509_cert" => "Client certificate file is required for X.509 authentication.");
+        }
+        if m.key == "conn_val_kerberos_principal" {
+            return @tr("conn_val_kerberos_principal" => "Kerberos principal (user@REALM) is required.");
+        }
+        if m.key == "conn_val_oidc_env" {
+            return @tr("conn_val_oidc_env" => "Choose the environment (Azure, GCP or Kubernetes) the workload runs in.");
+        }
+        if m.key == "conn_val_oidc_resource" {
+            return @tr("conn_val_oidc_resource" => "The token resource (audience) is required for this environment.");
+        }
+        if m.key == "conn_val_ssh_proxy_conflict" {
+            return @tr("conn_val_ssh_proxy_conflict" => "An SSH tunnel and a proxy cannot be used together.");
+        }
+        if m.key == "conn_val_proxy_host_empty" {
+            return @tr("conn_val_proxy_host_empty" => "Proxy host must not be empty.");
+        }
+        if m.key == "conn_val_proxy_port_range" {
+            return @tr("conn_val_proxy_port_range" => "Proxy port must be between 1 and 65535.");
+        }
+        if m.key == "conn_val_http_proxy_single_host" {
+            return @tr("conn_val_http_proxy_single_host" => "An HTTP proxy needs a single direct host (no mongodb+srv, no replica set seed list); use SOCKS5 instead.");
+        }
+        if m.key == "conn_val_ssh_host_empty" {
+            return @tr("conn_val_ssh_host_empty" => "SSH host must not be empty.");
+        }
+        if m.key == "conn_val_ssh_port_range" {
+            return @tr("conn_val_ssh_port_range" => "SSH port must be between 1 and 65535.");
+        }
+        if m.key == "conn_val_local_port_range" {
+            return @tr("conn_val_local_port_range" => "Local port must be between 1 and 65535 (or empty for automatic).");
+        }
+        if m.key == "conn_val_ssh_user_required" {
+            return @tr("conn_val_ssh_user_required" => "SSH user is required.");
+        }
+        if m.key == "conn_val_ssh_key_required" {
+            return @tr("conn_val_ssh_key_required" => "Private key file is required for key-based SSH auth.");
+        }
+        if m.key == "diag_step_parse" {
+            return @tr("diag_step_parse" => "Connection URI");
+        }
+        if m.key == "diag_step_srv" {
+            return @tr("diag_step_srv" => "SRV / TXT lookup");
+        }
+        if m.key == "diag_step_ssh" {
+            return @tr("diag_step_ssh" => "SSH tunnel");
+        }
+        if m.key == "diag_step_dns" {
+            return @tr("diag_step_dns" => "DNS lookup");
+        }
+        if m.key == "diag_step_tcp" {
+            return @tr("diag_step_tcp" => "TCP connection");
+        }
+        if m.key == "diag_step_tls" {
+            return @tr("diag_step_tls" => "TLS handshake");
+        }
+        if m.key == "diag_step_hello" {
+            return @tr("diag_step_hello" => "Server handshake");
+        }
+        if m.key == "diag_step_auth" {
+            return @tr("diag_step_auth" => "Authentication");
+        }
+        if m.key == "diag_step_proxy" {
+            return @tr("diag_step_proxy" => "Proxy");
+        }
+        if m.key == "app_rel_now" {
+            return @tr("app_rel_now" => "just now");
+        }
+        if m.key == "app_rel_minutes" {
+            return @tr("app_rel_minutes" => "{0} min ago", m.arg);
+        }
+        if m.key == "app_rel_hours" {
+            return @tr("app_rel_hours" => "{0} h ago", m.arg);
+        }
+        if m.key == "app_rel_days" {
+            return @tr("app_rel_days" => "{0} d ago", m.arg);
+        }
+        if m.key == "app_rel_months" {
+            return @tr("app_rel_months" => "{0} mo ago", m.arg);
+        }
+        if m.key == "app_rel_years" {
+            return @tr("app_rel_years" => "{0} yr ago", m.arg);
+        }
+        if m.key == "app_conn_copy_label" {
+            return @tr("app_conn_copy_label" => "{0} (copy)", m.arg);
+        }
+        if m.key == "cmd_close_tab" {
+            return @tr("cmd_close_tab" => "Close tab");
+        }
+        if m.key == "cmd_editor_clear" {
+            return @tr("cmd_editor_clear" => "Clear editor");
+        }
+        if m.key == "cmd_editor_find" {
+            return @tr("cmd_editor_find" => "Find");
+        }
+        if m.key == "cmd_editor_find_next" {
+            return @tr("cmd_editor_find_next" => "Find next");
+        }
+        if m.key == "cmd_editor_format" {
+            return @tr("cmd_editor_format" => "Format");
+        }
+        if m.key == "cmd_editor_replace" {
+            return @tr("cmd_editor_replace" => "Replace");
+        }
+        if m.key == "cmd_editor_toggle_comment" {
+            return @tr("cmd_editor_toggle_comment" => "Toggle comment");
+        }
+        if m.key == "cmd_grid_cancel_edit" {
+            return @tr("cmd_grid_cancel_edit" => "Cancel cell edit");
+        }
+        if m.key == "cmd_grid_clear_or_close" {
+            return @tr("cmd_grid_clear_or_close" => "Close quick look / clear selection");
+        }
+        if m.key == "cmd_grid_commit_edit" {
+            return @tr("cmd_grid_commit_edit" => "Commit cell edit");
+        }
+        if m.key == "cmd_grid_copy_selected" {
+            return @tr("cmd_grid_copy_selected" => "Copy selected as JSON");
+        }
+        if m.key == "cmd_grid_cursor_down" {
+            return @tr("cmd_grid_cursor_down" => "Move down");
+        }
+        if m.key == "cmd_grid_cursor_up" {
+            return @tr("cmd_grid_cursor_up" => "Move up");
+        }
+        if m.key == "cmd_grid_duplicate" {
+            return @tr("cmd_grid_duplicate" => "Duplicate document");
+        }
+        if m.key == "cmd_grid_extend_down" {
+            return @tr("cmd_grid_extend_down" => "Extend selection down");
+        }
+        if m.key == "cmd_grid_extend_up" {
+            return @tr("cmd_grid_extend_up" => "Extend selection up");
+        }
+        if m.key == "cmd_grid_first" {
+            return @tr("cmd_grid_first" => "First row");
+        }
+        if m.key == "cmd_grid_follow_ref" {
+            return @tr("cmd_grid_follow_ref" => "Open the referenced document");
+        }
+        if m.key == "cmd_grid_invert_selection" {
+            return @tr("cmd_grid_invert_selection" => "Invert selection");
+        }
+        if m.key == "cmd_grid_last" {
+            return @tr("cmd_grid_last" => "Last row");
+        }
+        if m.key == "cmd_grid_next_page" {
+            return @tr("cmd_grid_next_page" => "Next page");
+        }
+        if m.key == "cmd_grid_page_down" {
+            return @tr("cmd_grid_page_down" => "Down one screen");
+        }
+        if m.key == "cmd_grid_page_up" {
+            return @tr("cmd_grid_page_up" => "Up one screen");
+        }
+        if m.key == "cmd_grid_peek_edit" {
+            return @tr("cmd_grid_peek_edit" => "Edit in quick look");
+        }
+        if m.key == "cmd_grid_prev_page" {
+            return @tr("cmd_grid_prev_page" => "Previous page");
+        }
+        if m.key == "cmd_grid_select_all" {
+            return @tr("cmd_grid_select_all" => "Select all rows");
+        }
+        if m.key == "cmd_grid_toggle_row" {
+            return @tr("cmd_grid_toggle_row" => "Toggle row selection");
+        }
+        if m.key == "cmd_query_history" {
+            return @tr("cmd_query_history" => "Query history");
+        }
+        if m.key == "menu_about" {
+            return @tr("menu_about" => "About");
+        }
+        if m.key == "menu_aggregate" {
+            return @tr("menu_aggregate" => "Aggregate");
+        }
+        if m.key == "menu_explain" {
+            return @tr("menu_explain" => "Explain");
+        }
+        if m.key == "menu_export" {
+            return @tr("menu_export" => "Export…");
+        }
+        if m.key == "menu_import" {
+            return @tr("menu_import" => "Import…");
+        }
+        if m.key == "menu_new_document" {
+            return @tr("menu_new_document" => "New document");
+        }
+        if m.key == "menu_next_tab" {
+            return @tr("menu_next_tab" => "Next tab");
+        }
+        if m.key == "menu_previous_tab" {
+            return @tr("menu_previous_tab" => "Previous tab");
+        }
+        if m.key == "menu_quit" {
+            return @tr("menu_quit" => "Quit");
+        }
+        if m.key == "menu_refresh" {
+            return @tr("menu_refresh" => "Refresh");
+        }
+        if m.key == "menu_run_query" {
+            return @tr("menu_run_query" => "Run query");
+        }
+        if m.key == "menu_run_selection" {
+            return @tr("menu_run_selection" => "Run selection");
+        }
+        if m.key == "menu_save_query" {
+            return @tr("menu_save_query" => "Save query");
+        }
+        if m.key == "menu_session_manager" {
+            return @tr("menu_session_manager" => "Session manager");
+        }
+        if m.key == "menu_stop" {
+            return @tr("menu_stop" => "Stop");
+        }
+        if m.key == "menu_watch_changes" {
+            return @tr("menu_watch_changes" => "Watch changes");
+        }
+        if m.key == "nav_overview" {
+            return @tr("nav_overview" => "Overview");
+        }
+        if m.key == "palette_group_databases" {
+            return @tr("palette_group_databases" => "Databases");
+        }
+        if m.key == "palette_title" {
+            return @tr("palette_title" => "Command palette");
+        }
+        if m.key == "peek_quick_look" {
+            return @tr("peek_quick_look" => "Quick look");
+        }
+        if m.key == "shortcuts_title" {
+            return @tr("shortcuts_title" => "Keyboard shortcuts");
+        }
+        if m.key == "tab_bar_new_query" {
+            return @tr("tab_bar_new_query" => "New aggregate query");
+        }
+        if m.key == "toolbar_delete_document" {
+            return @tr("toolbar_delete_document" => "Delete document");
+        }
+        if m.key == "toolbar_edit_document" {
+            return @tr("toolbar_edit_document" => "Edit document");
+        }
+        if m.key == "toolbar_find_title" {
+            return @tr("toolbar_find_title" => "Find / filter");
+        }
+        if m.key == "undo_last" {
+            return @tr("undo_last" => "Undo last change");
+        }
+        if m.key == "view_data" {
+            return @tr("view_data" => "Data");
+        }
+        if m.key == "view_schema" {
+            return @tr("view_schema" => "Schema");
+        }
+        if m.key == "palette_group_actions" {
+            return @tr("palette_group_actions" => "Actions");
+        }
+        if m.key == "palette_group_collections" {
+            return @tr("palette_group_collections" => "Collections");
+        }
+        if m.key == "shortcuts_group_general" {
+            return @tr("shortcuts_group_general" => "General");
+        }
+        if m.key == "shortcuts_group_navigation" {
+            return @tr("shortcuts_group_navigation" => "Navigation");
+        }
+        if m.key == "shortcuts_group_grid" {
+            return @tr("shortcuts_group_grid" => "Grid");
+        }
+        if m.key == "shortcuts_group_editor" {
+            return @tr("shortcuts_group_editor" => "Editor");
+        }
+        // ---- server / admin screens (controllers/server) ----
+        if m.key == "health_stable" {
+            return @tr("health_stable" => "Stable · {0} ops/s · {1} connections", m.arg, m.arg2);
+        }
+        if m.key == "health_slow_ops" {
+            return @tr("health_slow_ops" => "{0} operations running ≥ {1}s", m.arg, m.arg2);
+        }
+        if m.key == "health_slow_ops_one" {
+            return @tr("health_slow_ops_one" => "1 operation running ≥ {0}s", m.arg);
+        }
+        if m.key == "health_conn_high" {
+            return @tr("health_conn_high" => "Connections at {0}% of the limit", m.arg);
+        }
+        if m.key == "health_not_permitted" {
+            return @tr("health_not_permitted" => "Server metrics unavailable — not permitted");
+        }
+        if m.key == "health_lost" {
+            return @tr("health_lost" => "Connection lost — retrying in {0}s", m.arg);
+        }
+        if m.key == "destructive_title_killOp" {
+            return @tr("destructive_title_killOp" => "Kill operation");
+        }
+        if m.key == "destructive_irreversible" {
+            return @tr("destructive_irreversible" => "This cannot be undone.");
+        }
+        if m.key == "destructive_action_killOp" {
+            return @tr("destructive_action_killOp" => "Kill operation");
+        }
+        if m.key == "current_ops_kill_title" {
+            return @tr("current_ops_kill_title" => "Kill operation?");
+        }
+        if m.key == "current_ops_kill_message" {
+            return @tr("current_ops_kill_message" => "This will terminate operation {0}. This cannot be undone.", m.arg);
+        }
+        if m.key == "current_ops_kill" {
+            return @tr("current_ops_kill" => "Kill");
+        }
+        if m.key == "user_list_drop_title" {
+            return @tr("user_list_drop_title" => "Drop user?");
+        }
+        if m.key == "user_list_drop" {
+            return @tr("user_list_drop" => "Drop");
+        }
+        if m.key == "role_list_drop_title" {
+            return @tr("role_list_drop_title" => "Drop role?");
+        }
+        if m.key == "role_list_drop" {
+            return @tr("role_list_drop" => "Drop");
+        }
+        if m.key == "err_db_name_empty" {
+            return @tr("err_db_name_empty" => "Database name cannot be empty.");
+        }
+        if m.key == "err_db_name_invalid_chars" {
+            return @tr("err_db_name_invalid_chars" => "Database name contains invalid characters (/ \\ . \" $ * < > : | ? or space).");
+        }
+        if m.key == "err_db_name_too_long" {
+            return @tr("err_db_name_too_long" => "Database name is too long (max 63 bytes).");
+        }
+        if m.key == "err_username_empty" {
+            return @tr("err_username_empty" => "Username cannot be empty.");
+        }
+        if m.key == "err_role_name_empty" {
+            return @tr("err_role_name_empty" => "Role name cannot be empty.");
+        }
+        if m.key == "err_roles_invalid_json" {
+            return @tr("err_roles_invalid_json" => "Roles is not valid JSON.");
+        }
+        if m.key == "err_roles_not_array" {
+            return @tr("err_roles_not_array" => "Roles must be a JSON array.");
+        }
+        if m.key == "err_privileges_invalid_json" {
+            return @tr("err_privileges_invalid_json" => "Privileges is not valid JSON.");
+        }
+        if m.key == "err_privileges_not_array" {
+            return @tr("err_privileges_not_array" => "Privileges must be a JSON array.");
+        }
+        // Composed like 0.6.0: prefix + "name" + suffix.
+        if m.key == "user_list_drop_body" {
+            return @tr("user_list_drop_body_prefix" => "Drop user") + " \"" + m.arg + "\"" + @tr("user_list_drop_body_suffix" => "? This cannot be undone.");
+        }
+        // Composed like 0.6.0: prefix + "name" + suffix.
+        if m.key == "role_list_drop_body" {
+            return @tr("role_list_drop_body_prefix" => "Drop role") + " \"" + m.arg + "\"" + @tr("role_list_drop_body_suffix" => "? This cannot be undone.");
+        }
+        if m.key == "gridfs_download_done" {
+            return @tr("gridfs_download_done" => "Downloaded to {0}", m.arg);
+        }
+        if m.key == "gridfs_download_cancelled" {
+            return @tr("gridfs_download_cancelled" => "Download cancelled");
+        }
+        if m.key == "gridfs_download_error" {
+            return @tr("gridfs_download_error" => "Download failed: {0}", m.arg);
+        }
+        return m.arg;
+    }
+}

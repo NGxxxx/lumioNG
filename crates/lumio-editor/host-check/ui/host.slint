@@ -1,0 +1,59 @@
+// A host window with its own generated types, embedding the editor through the library path.
+
+import { CodeEditor } from "@lumio-editor/code_editor.slint";
+
+// A host-owned named struct: generated as `HostThing` in THIS crate only.
+export struct HostThing {
+    name: string,
+}
+
+export component HostWindow inherits Window {
+    preferred-width: 600px;
+    preferred-height: 400px;
+    in property <HostThing> thing;
+
+    // ---- the `editor-` interface (copied from lumio-editor's demo/editor_demo.slint) ----
+    in property editor-lines <=> editor.lines;
+    in property editor-view <=> editor.view;
+    in property editor-colors <=> editor.colors;
+    in property editor-chrome <=> editor.chrome;
+    in property editor-completion <=> editor.completion;
+    in property editor-search <=> editor.search;
+    out property editor-visible-lines <=> editor.visible-lines;
+    callback editor-key <=> editor.key;
+    callback editor-text-committed <=> editor.text-committed;
+    callback editor-pointer <=> editor.pointer;
+    callback editor-command <=> editor.command;
+    callback editor-search-changed <=> editor.search-changed;
+    public function editor-focus() { editor.focus-editor(); }
+    public function editor-copy-text(text: string) { editor.copy-text(text); }
+    public function editor-paste-text() { editor.paste-text(); }
+    public function editor-scroll-to-caret() { editor.scroll-to-caret(); }
+    public function editor-open-search(text: string, replace: bool) { editor.open-search(text, replace); }
+    // ---- end of the `editor-` interface ----
+
+    // Probes: Slint-side reads of what Rust pushed, proving the tuple field order of the
+    // anonymous structs (`widget::*Row`) matches the .slint field names.
+    out property <int> probe-number: editor-lines[1].number;
+    out property <int> probe-caret: editor-lines[1].caret;
+    out property <int> probe-sel-start: editor-lines[0].sel-start;
+    out property <int> probe-sel-end: editor-lines[0].sel-end;
+    out property <int> probe-bracket-a: editor-lines[1].bracket-a;
+    out property <int> probe-bracket-b: editor-lines[1].bracket-b;
+    out property <string> probe-run-text: editor-lines[0].runs[0].text;
+    out property <int> probe-run-col: editor-lines[0].runs[1].col;
+    out property <int> probe-caret-line: editor-view.caret-line;
+    out property <int> probe-caret-col: editor-view.caret-col;
+    out property <int> probe-line-count: editor-view.line-count;
+    out property <bool> probe-has-selection: editor-view.has-selection;
+    out property <color> probe-bg: editor-colors.bg;
+    out property <color> probe-fg: editor-colors.fg;
+    out property <color> probe-selection: editor-colors.selection;
+    out property <color> probe-panel: editor-chrome.panel;
+    out property <color> probe-accent: editor-chrome.accent;
+
+    VerticalLayout {
+        Text { text: root.thing.name; }
+        editor := CodeEditor { }
+    }
+}

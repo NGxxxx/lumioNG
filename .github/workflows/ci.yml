@@ -1,0 +1,59 @@
+# Tests and lints the Rust workspace on every push to main and every pull request.
+# Same gate as CLAUDE.md "Workflow & testing", plus the lumio-editor host-check crate (its own workspace).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Versions match (Cargo.toml workspace, Packager.toml)
+        run: scripts/check-version.sh
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            crates/lumio-editor/host-check -> target
+
+      # Same list as docs/BUILDING.md (Linux).
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libclang-dev libkrb5-dev libfontconfig-dev \
+            libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # The host-check crate is run offline (as documented in its Cargo.toml); fetch its locked
+      # dependencies first because the runner starts with an empty registry.
+      - name: Fetch host-check dependencies
+        run: cargo fetch --locked --manifest-path crates/lumio-editor/host-check/Cargo.toml
+
+      - name: Editor host-check
+        run: cargo test --offline --manifest-path crates/lumio-editor/host-check/Cargo.toml

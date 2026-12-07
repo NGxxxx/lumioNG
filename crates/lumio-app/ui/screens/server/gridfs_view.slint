@@ -1,0 +1,186 @@
+// GridFS bucket tab (port of GridFsFilesPanel / GridFsPreviewPanel / gridfsDownload): searchable,
+// paged file list; preview (image, text) in a modal; download to a typed path with progress.
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages, Msg } from "../../messages.slint";
+import { Modal } from "../../components/modal.slint";
+import { TableRow, ServerTable, ErrorStrip } from "table.slint";
+
+export global GridfsUi {
+    in property <string> bucket;
+    in property <int> count;
+    in-out property <string> search;
+    in property <[TableRow]> rows;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <bool> loading;
+    in property <Msg> error;
+    callback search-changed(string);
+    callback prev-page();
+    callback next-page();
+    // (row, action): 0 preview, 1 download.
+    callback row-action(int, int);
+
+    // ---- preview ----
+    in property <bool> preview-open;
+    in property <string> preview-name;
+    // "image" | "text" | "cap" (over 5 MB) | "unsupported".
+    in property <string> preview-kind;
+    in property <bool> preview-loading;
+    in property <Msg> preview-error;
+    in property <string> preview-text;
+    in property <image> preview-image;
+    callback close-preview();
+    callback download-previewed();
+
+    // ---- download ----
+    in property <bool> download-open;
+    in property <string> download-name;
+    in-out property <string> download-path;
+    callback start-download();
+    callback close-download();
+    in property <bool> download-active;
+    in property <string> download-done;
+    in property <string> download-total;
+    callback cancel-download();
+
+    out property <bool> overlay-open: preview-open || download-open;
+}
+
+export component GridfsView inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.625 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.75 * Theme.rem;
+        Text { text: GridfsUi.bucket; color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+        Text { text: @tr("gridfs_file_count" => "{0} files", GridfsUi.count); color: Theme.muted; vertical-alignment: center; }
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> GridfsUi.search;
+            placeholder-text: @tr("gridfs_search_placeholder" => "Search filename…");
+            accessible-label: @tr("gridfs_search_placeholder" => "Search filename…");
+            edited(t) => { GridfsUi.search-changed(t); }
+        }
+        if GridfsUi.loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+    }
+    if GridfsUi.error.key + GridfsUi.error.arg != "": ErrorStrip { text: Messages.text(GridfsUi.error); }
+    if GridfsUi.download-active: Rectangle {
+        background: Theme.app-bg;
+        border-radius: Theme.radius-sm;
+        HorizontalLayout {
+            padding: 0.375 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            Text {
+                horizontal-stretch: 1;
+                text: GridfsUi.download-name + " — " + (GridfsUi.download-total == ""
+                    ? @tr("gridfs_download_progress_indeterminate" => "{0} bytes downloaded…", GridfsUi.download-done)
+                    : @tr("gridfs_download_progress" => "{0} / {1}", GridfsUi.download-done, GridfsUi.download-total));
+                color: Theme.fg;
+                vertical-alignment: center;
+            }
+            Button {
+                text: @tr("gridfs_download_cancel" => "Cancel");
+                clicked => { GridfsUi.cancel-download(); }
+            }
+        }
+    }
+    ServerTable {
+        vertical-stretch: 1;
+        accessible-name: GridfsUi.bucket;
+        columns: [@tr("gridfs_col_filename" => "Filename"), @tr("gridfs_col_length" => "Size"), @tr("gridfs_col_content_type" => "Type"), @tr("gridfs_col_upload_date" => "Uploaded")];
+        widths: [0, 7, 10, 11];
+        rows: GridfsUi.rows;
+        actions: [@tr("gridfs_preview_button" => "Preview"), @tr("gridfs_download_button" => "Download")];
+        actions-width: 11 * Theme.rem;
+        action(r, k) => { GridfsUi.row-action(r, k); }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: "‹";
+            accessible-label: @tr("cmd_grid_prev_page" => "Previous page");
+            enabled: GridfsUi.page > 1;
+            clicked => { GridfsUi.prev-page(); }
+        }
+        Text { text: GridfsUi.page + " / " + GridfsUi.pages; color: Theme.fg; vertical-alignment: center; }
+        Button {
+            text: "›";
+            accessible-label: @tr("cmd_grid_next_page" => "Next page");
+            enabled: GridfsUi.page < GridfsUi.pages;
+            clicked => { GridfsUi.next-page(); }
+        }
+    }
+}
+
+export component GridfsPreview inherits Modal {
+    card-width: 48 * Theme.rem;
+    title: GridfsUi.preview-name;
+    dismiss => { GridfsUi.close-preview(); }
+
+    if GridfsUi.preview-loading: Text { text: @tr("gridfs_preview_loading" => "Loading preview…"); color: Theme.muted; }
+    if GridfsUi.preview-error.key + GridfsUi.preview-error.arg != "": ErrorStrip {
+        text: @tr("gridfs_preview_error" => "Preview failed: {0}", Messages.text(GridfsUi.preview-error));
+    }
+    if GridfsUi.preview-kind == "cap": Text { text: @tr("gridfs_preview_cap_message" => "File exceeds the 5MB preview limit — download it to view."); color: Theme.muted; wrap: word-wrap; }
+    if GridfsUi.preview-kind == "unsupported": Text { text: @tr("gridfs_preview_unsupported" => "This file type can't be previewed."); color: Theme.muted; wrap: word-wrap; }
+    if GridfsUi.preview-kind == "image" && !GridfsUi.preview-loading: Image {
+        source: GridfsUi.preview-image;
+        height: min(28 * Theme.rem, self.source.height * 1px);
+        image-fit: contain;
+        accessible-role: image;
+        accessible-label: GridfsUi.preview-name;
+    }
+    if GridfsUi.preview-kind == "text" && !GridfsUi.preview-loading: ScrollView {
+        height: 24 * Theme.rem;
+        Text {
+            text: GridfsUi.preview-text;
+            color: Theme.fg;
+            font-family: "monospace";
+            wrap: word-wrap;
+            accessible-role: text;
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("gridfs_download_button" => "Download");
+            clicked => { GridfsUi.download-previewed(); }
+        }
+        Button {
+            text: @tr("common_close" => "Close");
+            primary: true;
+            clicked => { GridfsUi.close-preview(); }
+        }
+    }
+}
+
+export component GridfsDownload inherits Modal {
+    title: @tr("gridfs_download_button" => "Download") + " — " + GridfsUi.download-name;
+    dismiss => { GridfsUi.close-download(); }
+    enter => { GridfsUi.start-download(); }
+    VerticalLayout {
+        spacing: 0.25 * Theme.rem;
+        Text { text: @tr("gridfs_download_path" => "Save to"); color: Theme.muted; }
+        LineEdit {
+            text <=> GridfsUi.download-path;
+            accessible-label: @tr("gridfs_download_path" => "Save to");
+            accepted => { GridfsUi.start-download(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { GridfsUi.close-download(); }
+        }
+        Button {
+            text: @tr("gridfs_download_button" => "Download");
+            primary: true;
+            enabled: GridfsUi.download-path != "" && !GridfsUi.download-active;
+            clicked => { GridfsUi.start-download(); }
+        }
+    }
+}

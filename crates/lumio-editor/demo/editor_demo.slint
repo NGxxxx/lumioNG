@@ -1,0 +1,53 @@
+// Demo window for the example binary and the headless tests. It is also a reference HOST: it
+// imports the widget through the library path (like the app will) and forwards the editor
+// interface with the `editor-` prefix that `lumio_editor::attach_code_editor!` expects.
+
+import { CodeEditor } from "@lumio-editor/code_editor.slint";
+
+export component EditorDemo inherits Window {
+    title: "lumio-editor demo";
+    preferred-width: 900px;
+    preferred-height: 600px;
+
+    // ---- the `editor-` interface (copy this block into a host) ----
+    in property editor-lines <=> editor.lines;
+    in property editor-view <=> editor.view;
+    in property editor-colors <=> editor.colors;
+    in property editor-chrome <=> editor.chrome;
+    in property editor-completion <=> editor.completion;
+    in property editor-search <=> editor.search;
+    out property editor-visible-lines <=> editor.visible-lines;
+    callback editor-key <=> editor.key;
+    callback editor-text-committed <=> editor.text-committed;
+    callback editor-pointer <=> editor.pointer;
+    callback editor-command <=> editor.command;
+    callback editor-search-changed <=> editor.search-changed;
+    public function editor-focus() { editor.focus-editor(); }
+    public function editor-copy-text(text: string) { editor.copy-text(text); }
+    public function editor-paste-text() { editor.paste-text(); }
+    public function editor-scroll-to-caret() { editor.scroll-to-caret(); }
+    public function editor-open-search(text: string, replace: bool) { editor.open-search(text, replace); }
+    // ---- end of the `editor-` interface ----
+
+    in property <string> font-family <=> editor.font-family;
+    in property <string> status;
+    out property <length> char-width: editor.char-width;
+    out property <string> preedit: editor.preedit;
+    out property <bool> caret-on: editor.caret-on;
+
+    VerticalLayout {
+        editor := CodeEditor {
+            show-host-commands: true;
+        }
+        Rectangle {
+            height: 22px;
+            background: editor.colors.gutter-border;
+            Text {
+                x: 8px;
+                text: root.status;
+                color: editor.colors.fg;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

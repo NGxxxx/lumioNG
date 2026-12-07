@@ -1,0 +1,48 @@
+// One collection tab: pager + Slint's StandardTableView (the custom virtualized grid is Phase 4).
+import { Button, StandardTableView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export struct PageInfo {
+    ns: string,
+    from: int,
+    to: int,
+    ms: int,
+}
+
+export component CollectionView inherits VerticalLayout {
+    in property <[TableColumn]> columns;
+    in property <[[StandardListViewItem]]> rows;
+    in property <PageInfo> page;
+    in property <bool> busy;
+    callback prev-page();
+    callback next-page();
+
+    padding: 0.5 * Theme.rem;
+    spacing: 0.5 * Theme.rem;
+
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        alignment: start;
+        Button {
+            text: "‹ " + @tr("cmd_grid_prev_page" => "Previous page");
+            enabled: !root.busy;
+            clicked => { root.prev-page(); }
+        }
+        Button {
+            text: @tr("cmd_grid_next_page" => "Next page") + " ›";
+            enabled: !root.busy;
+            clicked => { root.next-page(); }
+        }
+        Text {
+            text: root.page.ns == "" ? "" : @tr("app_page_info" => "{0} — rows {1}–{2} · {3} ms", root.page.ns, root.page.from, root.page.to, root.page.ms);
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+
+    StandardTableView {
+        vertical-stretch: 1;
+        columns: root.columns;
+        rows: root.rows;
+    }
+}

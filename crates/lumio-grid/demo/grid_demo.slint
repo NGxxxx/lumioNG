@@ -1,0 +1,98 @@
+// Stand-in HOST window: imports the grid through the `@lumio-grid` library path exactly like
+// lumio-app will, and re-exposes the grid's models/callbacks with `<=>` (no types repeated).
+// Used by `examples/grid_demo.rs` and the headless tests.
+
+import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
+import { Button } from "std-widgets.slint";
+
+export component GridDemo inherits Window {
+    title: "lumio-grid demo";
+    preferred-width: 1100px;
+    preferred-height: 700px;
+
+    in-out property <int> view: 0;
+    in property <string> status;
+
+    in property table-header <=> table.header;
+    in property table-rows <=> table.rows;
+    in property table-selected <=> table.selected;
+    in property table-state <=> table.state;
+    callback table-event <=> table.event;
+    out property table-scroll-left <=> table.scroll-left;
+
+    in property tree-rows <=> tree.rows;
+    in property tree-selected <=> tree.selected;
+    in property tree-state <=> tree.state;
+    callback tree-event <=> tree.event;
+
+    in property json-rows <=> json.rows;
+    in property json-selected <=> json.selected;
+    in property json-state <=> json.state;
+    callback json-event <=> json.event;
+
+    callback view-changed(int);
+
+    public function focus-table() {
+        table.focus-grid();
+    }
+    public function focus-tree() {
+        tree.focus-grid();
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 4px;
+            spacing: 4px;
+            Button {
+                text: "Table";
+                checkable: true;
+                checked: root.view == 0;
+                clicked => {
+                    root.view = 0;
+                    root.view-changed(0);
+                }
+            }
+            Button {
+                text: "Tree";
+                checkable: true;
+                checked: root.view == 1;
+                clicked => {
+                    root.view = 1;
+                    root.view-changed(1);
+                }
+            }
+            Button {
+                text: "JSON";
+                checkable: true;
+                checked: root.view == 2;
+                clicked => {
+                    root.view = 2;
+                    root.view-changed(2);
+                }
+            }
+            Rectangle { }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            table := DataTable {
+                visible: root.view == 0;
+            }
+            tree := DataTree {
+                visible: root.view == 1;
+            }
+            json := DataJson {
+                visible: root.view == 2;
+            }
+        }
+        Rectangle {
+            height: 22px;
+            background: #111214;
+            Text {
+                x: 8px;
+                text: root.status;
+                color: #a4a9b2;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

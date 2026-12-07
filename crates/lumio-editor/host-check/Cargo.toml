@@ -1,0 +1,22 @@
+# Dev-only HOST crate: proves that another crate, with its own build-time .slint and its own
+# generated types, can embed `CodeEditor` through the documented recipe (see lumio-editor's crate
+# docs). It is its own workspace (the empty [workspace] table) so the root workspace is untouched.
+#
+#   cargo test --manifest-path crates/lumio-editor/host-check/Cargo.toml
+[package]
+name = "lumio-editor-host-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+lumio-editor = { path = ".." }
+slint = "1.19"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+i-slint-backend-testing = "1.19"

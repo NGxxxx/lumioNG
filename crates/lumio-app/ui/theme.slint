@@ -1,0 +1,44 @@
+// Design tokens, set from Rust (controllers/appearance.rs) out of lumio_domain::theme::Tokens and
+// lumio_domain::ui_size. Names follow the app tokens of the 0.6.0 app.css (--bg → bg, --app-bg → app-bg…).
+// The defaults below are the dark theme at the default UI size, so a component previewed without Rust
+// still looks right; Rust overwrites every value at start-up.
+
+export global Theme {
+    in property <bool> dark: true;
+
+    // UI size: `rem` is the root font-size of the preset (14/16/18/20px), `font-size` the body text.
+    in property <length> rem: 16px;
+    in property <length> font-size: 13px;
+    out property <length> radius-sm: root.rem * 0.25;
+    out property <length> radius: root.rem * 0.375;
+    out property <length> radius-lg: root.rem * 0.5;
+    out property <length> radius-xl: root.rem * 0.625;
+
+    in property <color> bg: #0b0c0e;
+    in property <color> panel: #111214;
+    in property <color> app-bg: #0b0c0e;
+    in property <color> border: #1f2125;
+    in property <color> fg: #edeef0;
+    in property <color> muted: #a4a9b2;
+    in property <color> accent: #8b8ff8;
+    in property <color> on-accent: #0b0c0e;
+    in property <color> popover: #16171a;
+    in property <color> hover: #1c1d1f;
+    in property <color> selected: #20212f;
+    in property <color> row-hover: #1a1b1d;
+    in property <color> menu-hover: #1e1f21;
+    in property <color> tab-active-border: #8b8ff8;
+    in property <color> tab-inactive-bg: #070809;
+    in property <color> th-fg: #a4a9b2;
+    in property <color> cell-border: #1c1d21;
+    in property <color> link: #8b8ff8;
+    in property <color> error: #eb6a6a;
+    in property <color> error-bg: #271b1d;
+    in property <color> ok-fg: #4fc28f;
+    in property <color> ok-bg: #1a2b25;
+    in property <color> warn-fg: #e6c87e;
+    in property <color> warn-bg: #2a2519;
+    in property <color> focus-ring: #8b8ff8;
+    in property <color> placeholder: #64686f;
+    in property <color> backdrop: #0506089e;
+}

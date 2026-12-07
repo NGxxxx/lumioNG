@@ -1,0 +1,70 @@
+# cargo-packager (0.11.x) config for the LumioNG desktop app. Replaces the Tauri bundler
+# (`tauri.conf.json` "bundle" section at tag v0.6.0-tauri-final). Field reference:
+# https://docs.rs/cargo-packager/0.11.8/cargo_packager/config/struct.Config.html
+#
+# Build first, then package from the repo root (cargo-packager does not build the app):
+#   cargo build --release -p lumio-app
+#   cargo packager --config Packager.toml --formats deb,appimage   # Linux
+#   cargo packager --config Packager.toml --formats nsis,wix        # Windows
+#   cargo packager --config Packager.toml --formats app,dmg         # macOS
+# Always pass `--config Packager.toml`: without it cargo-packager globs `**/packager.toml` and would also
+# pick up copies under `.claude/worktrees/` or `target/`. Relative paths below are relative to this file.
+# The binary is read from `target/release/`: if you build with CARGO_TARGET_DIR elsewhere, see
+# docs/BUILDING.md ("Packaging").
+#
+# `version` cannot be inherited from the workspace in a standalone config file: keep it equal to
+# `[workspace.package] version` in Cargo.toml. CI (`ci.yml`) and the release workflow fail on a mismatch.
+
+name = "lumio-ng"
+productName = "LumioNG"
+version = "0.6.0"
+# Same identifier as the Tauri builds. The config/data folders are resolved by
+# `Paths::for_identifier("LumioNG")` in lumio-core, not from this value, but keep both equal.
+identifier = "LumioNG"
+publisher = "NG"
+authors = ["NG", "LumioNG contributors"]
+homepage = "https://github.com/NGxxxx/lumioNG"
+description = "Fast, table-first MongoDB GUI"
+longDescription = "LumioNG is a free, open-source MongoDB GUI client: a virtualized data grid, visual aggregation pipeline builder, query console, live server dashboard, change-stream viewer, import/export and a built-in MCP server for AI assistants."
+copyright = "Copyright (C) 2025-2026 NG and LumioNG contributors"
+licenseFile = "LICENSE"
+category = "DeveloperTool"
+binariesDir = "target/release"
+outDir = "target/packages"
+# PNGs feed the Linux hicolor theme (deb/AppImage), .icns the macOS bundle, .ico the Windows installers.
+# 128x128@2x.png is left out on purpose: cargo-packager would install it into a non-standard
+# `256x256@2` hicolor folder.
+icons = [
+  "assets/icons/32x32.png",
+  "assets/icons/128x128.png",
+  "assets/icons/icon.png",
+  "assets/icons/icon.icns",
+  "assets/icons/icon.ico",
+]
+
+[[binaries]]
+path = "lumio-ng"
+main = true
+
+[deb]
+# Same package name as the 0.6.0 Tauri .deb so installing this one upgrades it in place.
+packageName = "lumio-ng"
+section = "database"
+# Shared libraries the binary links besides libc/libm/libgcc (readelf -d + dpkg -S, 2026-12-07). X11/Wayland,
+# xkbcommon and GL are loaded at run time by winit/Slint and are present on every desktop install.
+depends = ["libgssapi-krb5-2", "libfontconfig1"]
+# License and third-party notices (Debian puts the license in /usr/share/doc/<package>/copyright).
+files = { "LICENSE" = "/usr/share/doc/lumio-ng/copyright", "NOTICE" = "/usr/share/doc/lumio-ng/NOTICE" }
+
+[macos]
+# Same minimum as 0.6.0 (README / release notes said 10.13+). Not verified on a 10.13 machine.
+minimumSystemVersion = "10.13"
+
+[windows]
+# Signing is used only when a certificate thumbprint is set; the release workflow adds it from secrets.
+digestAlgorithm = "sha256"
+timestampUrl = "http://timestamp.digicert.com"
+
+[nsis]
+# Per-user install, like the Tauri NSIS installer (no administrator prompt).
+installMode = "currentUser"

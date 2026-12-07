@@ -1,0 +1,183 @@
+// Connection dialogs: confirm (delete / disconnect), test connection + diagnosis, master-password vault.
+import { Button, LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { ConnUi, VaultUi } from "../conn_ui.slint";
+import { Modal } from "modal.slint";
+import { LinkButton, ErrorText } from "../widgets.slint";
+
+// Yes / no question (port of ConfirmDialog.svelte). Enter confirms, Escape cancels.
+export component ConfirmDialog inherits Modal {
+    in property <string> message;
+    in property <string> confirm-label;
+    in property <bool> danger;
+    callback confirm();
+
+    enter => { root.confirm(); }
+
+    Text {
+        text: root.message;
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { root.dismiss(); }
+        }
+        Button {
+            text: root.confirm-label;
+            primary: true;
+            clicked => { root.confirm(); }
+        }
+    }
+}
+
+// Result of "Test" in the session manager, with the step-by-step diagnosis (TestConnectionDialog.svelte).
+export component TestConnectionDialog inherits Modal {
+    title: @tr("session_manager_test_result_title" => "Test Connection");
+    dismiss => { ConnUi.test-open = false; }
+    enter => { ConnUi.test-open = false; }
+
+    Text {
+        text: Messages.text(ConnUi.test-message);
+        color: ConnUi.test-ok ? Theme.ok-fg : Theme.error;
+        wrap: word-wrap;
+    }
+    if ConnUi.diag-running: Text {
+        text: @tr("diag_running" => "Checking each step…");
+        color: Theme.muted;
+    }
+    if !ConnUi.diag-running && (ConnUi.diag-error.key != "" || ConnUi.diag-error.arg != ""): ErrorText {
+        text: Messages.text(ConnUi.diag-error);
+    }
+    if !ConnUi.diag-running && ConnUi.diag-finished: VerticalLayout {
+        spacing: 0.375 * Theme.rem;
+        accessible-role: list;
+        accessible-label: @tr("diag_title" => "Connection diagnosis");
+        for s in ConnUi.diag-steps: VerticalLayout {
+            spacing: 0.125 * Theme.rem;
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { text: s.ok ? "✓" : "✗"; color: s.ok ? Theme.ok-fg : Theme.error; }
+                Text { text: Messages.text(s.name); color: Theme.fg; horizontal-stretch: 1; }
+                Text { text: s.ms + " ms"; color: Theme.muted; }
+            }
+            if s.text.key != "" || s.text.arg != "": Text {
+                text: Messages.text(s.text);
+                color: s.ok ? Theme.muted : Theme.error;
+                wrap: word-wrap;
+                font-size: Theme.font-size * 0.92;
+            }
+            if s.raw != "": Text {
+                text: s.raw;
+                color: Theme.muted;
+                wrap: word-wrap;
+                font-size: Theme.font-size * 0.85;
+            }
+        }
+        if ConnUi.diag-all-passed: Text {
+            text: @tr("diag_all_passed" => "Every step passed. The problem may be intermittent; try connecting again.");
+            color: Theme.ok-fg;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        if ConnUi.can-diagnose: Button {
+            text: @tr("diag_button" => "Diagnose");
+            enabled: !ConnUi.diag-running;
+            clicked => { ConnUi.diagnose(); }
+        }
+        Button {
+            text: @tr("common_ok" => "OK");
+            primary: true;
+            clicked => { ConnUi.test-open = false; }
+        }
+    }
+}
+
+// Master password for saved secrets when the OS has no keychain (VaultUnlockDialog.svelte).
+export component VaultDialog inherits Modal {
+    property <string> password;
+    property <string> confirm;
+    property <bool> unlock: VaultUi.dialog == "unlock";
+
+    card-width: 28 * Theme.rem;
+    title: root.unlock ? @tr("vault_unlock_title" => "Unlock saved passwords") : @tr("vault_setup_title" => "Protect saved passwords");
+    dismiss => {
+        if !VaultUi.busy {
+            root.password = "";
+            root.confirm = "";
+            VaultUi.dismiss();
+        }
+    }
+    enter => { root.submit(); }
+
+    function submit() {
+        if VaultUi.busy { return; }
+        if root.unlock {
+            VaultUi.unlock(root.password);
+        } else {
+            VaultUi.setup(root.password, root.confirm);
+        }
+    }
+
+    Text {
+        text: root.unlock
+            ? @tr("vault_unlock_message" => "This computer has no system keychain, so LumioNG keeps your saved connection passwords encrypted under a master password. Enter it to connect to connections that have a saved password.")
+            : @tr("vault_setup_message" => "This computer has no system keychain, so your saved connection passwords are only lightly obfuscated on disk. Choose a master password to encrypt them (AES-256). You will enter it each time you start LumioNG.");
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    Text { text: @tr("vault_password_label" => "Master password"); color: Theme.muted; }
+    pw := LineEdit {
+        text <=> root.password;
+        input-type: InputType.password;
+        enabled: !VaultUi.busy;
+        accessible-label: @tr("vault_password_label" => "Master password");
+        accepted => { root.submit(); }
+    }
+    if !root.unlock: Text { text: @tr("vault_confirm_label" => "Repeat master password"); color: Theme.muted; }
+    if !root.unlock: LineEdit {
+        text <=> root.confirm;
+        input-type: InputType.password;
+        enabled: !VaultUi.busy;
+        accessible-label: @tr("vault_confirm_label" => "Repeat master password");
+        accepted => { root.submit(); }
+    }
+    if !root.unlock: Text {
+        text: @tr("vault_no_recovery" => "There is no way to recover a forgotten master password. If you lose it, saved passwords must be erased and typed in again.");
+        color: Theme.warn-fg;
+        wrap: word-wrap;
+    }
+    if VaultUi.error.key != "" || VaultUi.error.arg != "": ErrorText { text: Messages.text(VaultUi.error); }
+    if root.unlock: HorizontalLayout {
+        alignment: start;
+        LinkButton {
+            text: @tr("vault_forgot" => "Forgot master password?");
+            enabled: !VaultUi.busy;
+            clicked => { VaultUi.ask-reset(); }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("vault_not_now" => "Not now");
+            enabled: !VaultUi.busy;
+            clicked => { root.dismiss(); }
+        }
+        Button {
+            text: root.unlock ? @tr("vault_unlock_button" => "Unlock") : @tr("vault_setup_button" => "Encrypt passwords");
+            primary: true;
+            enabled: !VaultUi.busy;
+            clicked => { root.submit(); }
+        }
+    }
+
+    init => { pw.focus(); }
+}

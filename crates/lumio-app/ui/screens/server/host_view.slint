@@ -1,0 +1,422 @@
+// Host tab (port of HostTab.svelte + overview/*.svelte, CurrentOpsPanel.svelte, TopologyPanel.svelte):
+// a section switcher, then the Overview dashboard (health sentence, four live tiles with sparklines,
+// slow ops, profiler, details), the current operations with Kill, or the topology.
+import { Button, ScrollView } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages } from "../../messages.slint";
+import { HostUi, KeyValue } from "server_ui.slint";
+import { ServerTable, Segmented, ErrorStrip } from "table.slint";
+import { UsersPane, RolesPane } from "users_view.slint";
+
+component Sparkline inherits Rectangle {
+    in property <string> path;
+    in property <string> label;
+    height: 2.5 * Theme.rem;
+    accessible-role: image;
+    accessible-label: root.label;
+    if root.path != "": Path {
+        width: parent.width;
+        height: parent.height;
+        commands: root.path;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.accent;
+        stroke-width: 1.5px;
+    }
+}
+
+component MetricTile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> sub;
+    in property <float> meter: -1;
+    in property <string> path;
+    in property <bool> dim;
+    in property <bool> denied;
+    in property <int> samples;
+    horizontal-stretch: 1;
+    min-width: 9 * Theme.rem;
+    background: Theme.app-bg;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    opacity: root.dim ? 0.55 : 1;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    VerticalLayout {
+        padding: 0.75 * Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        Text { text: root.label; color: Theme.muted; }
+        if root.denied: Text { text: @tr("overview_not_permitted" => "Not permitted"); color: Theme.muted; }
+        if !root.denied: Text {
+            text: root.value;
+            color: Theme.fg;
+            font-size: Theme.font-size * 1.6;
+            font-weight: 600;
+            accessible-role: text;
+            accessible-label: root.label + ": " + root.value;
+        }
+        if !root.denied && root.sub != "": Text { text: root.sub; color: Theme.muted; font-size: Theme.font-size * 0.9; overflow: elide; }
+        if !root.denied && root.meter >= 0: Rectangle {
+            height: 0.25 * Theme.rem;
+            border-radius: self.height / 2;
+            background: Theme.border;
+            Rectangle {
+                x: 0;
+                width: parent.width * min(1, root.meter);
+                border-radius: parent.border-radius;
+                background: root.meter >= 0.8 ? Theme.warn-fg : Theme.ok-fg;
+            }
+        }
+        if !root.denied: Sparkline {
+            path: root.path;
+            label: @tr("overview_chart_label" => "{0}, last {1} samples", root.label, root.samples);
+        }
+    }
+}
+
+component Section inherits Rectangle {
+    in property <string> title;
+    background: Theme.app-bg;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    VerticalLayout {
+        padding: 0.75 * Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        @children
+    }
+}
+
+component KvTable inherits VerticalLayout {
+    in property <[KeyValue]> rows;
+    spacing: 0;
+    for r in root.rows: HorizontalLayout {
+        spacing: Theme.rem;
+        Text { width: 14 * Theme.rem; text: r.k; color: Theme.muted; }
+        Text { text: r.v; color: Theme.fg; horizontal-stretch: 1; overflow: elide; }
+    }
+}
+
+component OverviewPane inherits ScrollView {
+    property <bool> details-open;
+    property <string> snippet: "db.setProfilingLevel(1, { slowms: 100 })";
+    VerticalLayout {
+        padding: Theme.rem;
+        spacing: 0.75 * Theme.rem;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: Theme.rem;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                Text { text: HostUi.title; color: Theme.fg; font-weight: 600; font-size: Theme.font-size * 1.15; overflow: elide; }
+                Text { text: HostUi.uri; color: Theme.muted; overflow: elide; }
+            }
+            Text { text: @tr("overview_refresh" => "Refresh every"); color: Theme.muted; vertical-alignment: center; }
+            Segmented {
+                accessible-name: @tr("overview_refresh" => "Refresh every");
+                labels: ["2s", "5s", "10s", @tr("overview_pause" => "Pause")];
+                current: HostUi.interval == 2000 ? 0 : HostUi.interval == 5000 ? 1 : HostUi.interval == 10000 ? 2 : 3;
+                choose(i) => { HostUi.set-interval(i == 0 ? 2000 : i == 1 ? 5000 : i == 2 ? 10000 : 0); }
+            }
+        }
+
+        Rectangle {
+            background: HostUi.tone == 0 ? Theme.ok-bg : HostUi.tone == 1 ? Theme.warn-bg : Theme.error-bg;
+            border-radius: Theme.radius;
+            accessible-role: text;
+            accessible-label: health-text.text;
+            HorizontalLayout {
+                padding: 0.5 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+                Rectangle {
+                    width: 0.625 * Theme.rem;
+                    height: self.width;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.width / 2;
+                    background: HostUi.tone == 0 ? Theme.ok-fg : HostUi.tone == 1 ? Theme.warn-fg : Theme.error;
+                }
+                health-text := Text {
+                    text: (HostUi.tone == 0 ? "" : "⚠ ") + Messages.text(HostUi.health)
+                        + (HostUi.interval == 0 ? " · " + @tr("overview_paused" => "Paused") : "");
+                    color: Theme.fg;
+                    vertical-alignment: center;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                    text: HostUi.facts + (HostUi.uptime == "" ? "" : (HostUi.facts == "" ? "" : " · ") + @tr("overview_uptime" => "up {0}", HostUi.uptime));
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 0.75 * Theme.rem;
+            MetricTile {
+                label: @tr("overview_tile_ops" => "Ops/s");
+                value: HostUi.ops-value;
+                path: HostUi.ops-path;
+                dim: HostUi.stale;
+                denied: HostUi.denied;
+                samples: HostUi.samples;
+            }
+            MetricTile {
+                label: @tr("overview_tile_conns" => "Connections");
+                value: HostUi.conns-value;
+                sub: HostUi.conns-limit == "" ? "" : @tr("overview_conns_sub" => "of {0} · {1}%", HostUi.conns-limit, HostUi.conns-pct);
+                meter: HostUi.conns-meter;
+                path: HostUi.conns-path;
+                dim: HostUi.stale;
+                denied: HostUi.denied;
+                samples: HostUi.samples;
+            }
+            MetricTile {
+                label: @tr("overview_tile_net" => "Network");
+                value: HostUi.net-value;
+                sub: HostUi.net-in == "" ? "" : @tr("overview_net_value" => "{0}/s in · {1}/s out", HostUi.net-in, HostUi.net-out);
+                path: HostUi.net-path;
+                dim: HostUi.stale;
+                denied: HostUi.denied;
+                samples: HostUi.samples;
+            }
+            MetricTile {
+                label: @tr("overview_tile_mem" => "Memory");
+                value: HostUi.mem-value;
+                path: HostUi.mem-path;
+                dim: HostUi.stale;
+                denied: HostUi.denied;
+                samples: HostUi.samples;
+            }
+        }
+
+        Section {
+            title: @tr("overview_slow_title" => "Running slow");
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { text: @tr("overview_slow_title" => "Running slow"); color: Theme.fg; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                Text { text: @tr("overview_slow_threshold" => "Longer than"); color: Theme.muted; vertical-alignment: center; }
+                Segmented {
+                    accessible-name: @tr("overview_slow_threshold" => "Longer than");
+                    labels: ["1s", "5s", "30s"];
+                    current: HostUi.threshold == 1 ? 0 : HostUi.threshold == 5 ? 1 : 2;
+                    choose(i) => { HostUi.set-threshold(i == 0 ? 1 : i == 1 ? 5 : 30); }
+                }
+            }
+            if HostUi.slow.length == 0: Text {
+                text: @tr("overview_slow_empty" => "Nothing running longer than {0}s", HostUi.threshold);
+                color: Theme.muted;
+            }
+            for o[i] in HostUi.slow: HorizontalLayout {
+                spacing: 0.75 * Theme.rem;
+                accessible-role: list-item;
+                accessible-label: o.opid;
+                Text { width: 3.5 * Theme.rem; text: o.secs + "s"; color: Theme.warn-fg; }
+                Text { width: 5 * Theme.rem; text: o.op; color: Theme.fg; }
+                Text { horizontal-stretch: 1; text: o.ns == "" ? "—" : o.ns; color: Theme.fg; overflow: elide; }
+                Text { width: 10 * Theme.rem; text: o.who == "" ? "—" : o.who; color: Theme.muted; overflow: elide; }
+                if !HostUi.read-only: Button {
+                    text: @tr("current_ops_kill" => "Kill");
+                    clicked => { HostUi.kill-slow(i); }
+                }
+            }
+        }
+
+        if HostUi.profiler-shown: Section {
+            title: @tr("overview_profiler_title" => "Recent slow queries (profiler)");
+            Text { text: @tr("overview_profiler_title" => "Recent slow queries (profiler)"); color: Theme.fg; font-weight: 600; }
+            if HostUi.profiler-off: VerticalLayout {
+                spacing: 0.375 * Theme.rem;
+                Text { text: @tr("overview_profiler_off" => "Profiler is off — only running operations are shown."); color: Theme.muted; wrap: word-wrap; }
+                Text { text: @tr("overview_profiler_hint" => "To record finished slow queries, run in the database:"); color: Theme.muted; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    Text { text: root.snippet; color: Theme.fg; vertical-alignment: center; }
+                    Button {
+                        text: @tr("overview_profiler_copy" => "Copy");
+                        clicked => {
+                            clip.text = root.snippet;
+                            clip.select-all();
+                            clip.copy();
+                            clip.text = "";
+                        }
+                    }
+                }
+            }
+            if !HostUi.profiler-off && HostUi.profiler.length == 0: Text {
+                text: @tr("overview_profiler_empty" => "No slow queries recorded yet");
+                color: Theme.muted;
+            }
+            for e in HostUi.profiler: HorizontalLayout {
+                spacing: 0.75 * Theme.rem;
+                Text { width: 5 * Theme.rem; text: e.ms + " ms"; color: Theme.warn-fg; }
+                Text { width: 5 * Theme.rem; text: e.op; color: Theme.fg; }
+                Text { horizontal-stretch: 1; text: e.ns; color: Theme.fg; overflow: elide; }
+                Text { width: 10 * Theme.rem; text: e.plan; color: Theme.muted; overflow: elide; }
+                Text { width: 6 * Theme.rem; text: e.at; color: Theme.muted; }
+            }
+        }
+
+        Section {
+            title: @tr("overview_details" => "Details");
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    accessible-role: button;
+                    accessible-label: @tr("overview_details" => "Details");
+                    accessible-expandable: true;
+                    accessible-expanded: root.details-open;
+                    accessible-action-default => { root.details-open = !root.details-open; }
+                    HorizontalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        Text { text: root.details-open ? "▾" : "▸"; color: Theme.muted; }
+                        Text { text: @tr("overview_details" => "Details"); color: Theme.fg; font-weight: 600; horizontal-stretch: 1; }
+                    }
+                    TouchArea { clicked => { root.details-open = !root.details-open; } }
+                }
+                if root.details-open: Button {
+                    text: @tr("topology_refresh" => "Refresh");
+                    enabled: !HostUi.details-loading;
+                    clicked => { HostUi.refresh-details(); }
+                }
+            }
+            if root.details-open && HostUi.details-error.key + HostUi.details-error.arg != "": ErrorStrip { text: Messages.text(HostUi.details-error); }
+            if root.details-open && HostUi.details-loading && HostUi.details.length == 0: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
+            if root.details-open: KvTable { rows: HostUi.details; }
+            if root.details-open && HostUi.opcounters.length > 0: Text { text: @tr("host_tab_opcounters" => "opcounters"); color: Theme.muted; font-weight: 600; }
+            if root.details-open: KvTable { rows: HostUi.opcounters; }
+        }
+    }
+
+    // Clipboard helper (no clipboard API in Rust): never shown.
+    clip := TextInput { width: 0; height: 0; visible: false; }
+}
+
+component OpsPane inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.625 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.625 * Theme.rem;
+        alignment: start;
+        Button {
+            text: @tr("current_ops_refresh" => "Refresh");
+            enabled: !HostUi.ops-loading;
+            clicked => { HostUi.refresh-ops(); }
+        }
+        if HostUi.ops-loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+    }
+    if HostUi.ops-error.key + HostUi.ops-error.arg != "": ErrorStrip { text: Messages.text(HostUi.ops-error); }
+    if HostUi.ops-loaded && HostUi.ops.length == 0 && !HostUi.ops-loading && HostUi.ops-error.key + HostUi.ops-error.arg == "": Text {
+        text: @tr("current_ops_empty" => "No active operations.");
+        color: Theme.muted;
+    }
+    ServerTable {
+        vertical-stretch: 1;
+        accessible-name: @tr("host_tab_current_ops" => "Current Operations");
+        columns: [
+            @tr("current_ops_col_opid" => "opid"),
+            @tr("current_ops_col_secs" => "secs running"),
+            @tr("current_ops_col_op" => "op"),
+            @tr("current_ops_col_ns" => "ns"),
+            @tr("current_ops_col_client" => "client"),
+            @tr("current_ops_col_app" => "app"),
+        ];
+        widths: [7, 6, 6, 0, 10, 10];
+        rows: HostUi.ops;
+        badge-text: @tr("current_ops_you" => "you");
+        badge-column: 5;
+        actions: [@tr("current_ops_kill" => "Kill")];
+        danger-action: 0;
+        action(i, k) => { HostUi.kill-op(i); }
+    }
+}
+
+component TopologyPane inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.625 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.625 * Theme.rem;
+        alignment: start;
+        Button {
+            text: @tr("topology_refresh" => "Refresh");
+            enabled: !HostUi.topo-loading;
+            clicked => { HostUi.refresh-topology(); }
+        }
+        if HostUi.topo-loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+    }
+    if HostUi.topo-error.key + HostUi.topo-error.arg != "": ErrorStrip { text: Messages.text(HostUi.topo-error); }
+    if HostUi.topo-kind == "standalone": Text {
+        text: @tr("topology_standalone" => "Standalone server (not part of a replica set or sharded cluster).");
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    if HostUi.topo-kind == "replicaSet": Text {
+        text: @tr("topology_replset_name" => "Replica set: {0}", HostUi.topo-name);
+        color: Theme.fg;
+        font-weight: 600;
+    }
+    if HostUi.topo-kind == "mongos": Text {
+        text: HostUi.topo-balancer == "" ? @tr("topology_balancer_unknown" => "Balancer status unavailable.") : @tr("topology_balancer_mode" => "Balancer: {0}", HostUi.topo-balancer);
+        color: Theme.muted;
+    }
+    if HostUi.topo-kind == "replicaSet": ServerTable {
+        vertical-stretch: 1;
+        accessible-name: @tr("host_tab_topology" => "Topology");
+        columns: [
+            @tr("topology_col_member" => "member"),
+            @tr("topology_col_state" => "state"),
+            @tr("topology_col_health" => "health"),
+            @tr("topology_col_uptime" => "uptime (s)"),
+            @tr("topology_col_optime" => "optime"),
+            @tr("topology_col_ping" => "ping (ms)"),
+        ];
+        widths: [0, 7, 5, 6, 12, 5];
+        rows: HostUi.topo-rows;
+        badge-text: @tr("topology_self" => "you");
+    }
+    if HostUi.topo-kind == "mongos": ServerTable {
+        vertical-stretch: 1;
+        accessible-name: @tr("host_tab_topology" => "Topology");
+        columns: [@tr("topology_col_shard" => "shard"), @tr("topology_col_host" => "host"), @tr("topology_col_draining" => "draining")];
+        widths: [10, 0, 6];
+        rows: HostUi.topo-rows;
+    }
+    if HostUi.topo-kind != "replicaSet" && HostUi.topo-kind != "mongos": Rectangle { vertical-stretch: 1; }
+}
+
+export component HostView inherits VerticalLayout {
+    Rectangle {
+        height: 2.5 * Theme.rem;
+        background: Theme.app-bg;
+        HorizontalLayout {
+            padding-left: Theme.rem;
+            padding-top: 0.5 * Theme.rem;
+            padding-bottom: 0.5 * Theme.rem;
+            alignment: start;
+            Segmented {
+                accessible-name: @tr("nav_overview" => "Overview");
+                labels: [
+                    @tr("host_view_overview" => "Overview"),
+                    @tr("host_tab_current_ops" => "Current Operations"),
+                    @tr("host_tab_topology" => "Topology"),
+                    @tr("users_roles_toggle_users" => "Users"),
+                    @tr("users_roles_toggle_roles" => "Roles"),
+                ];
+                current: HostUi.section == "ops" ? 1 : HostUi.section == "topology" ? 2 : HostUi.section == "users" ? 3 : HostUi.section == "roles" ? 4 : 0;
+                choose(i) => { HostUi.set-section(i == 1 ? "ops" : i == 2 ? "topology" : i == 3 ? "users" : i == 4 ? "roles" : "overview"); }
+            }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    }
+    if HostUi.section == "overview": OverviewPane { vertical-stretch: 1; }
+    if HostUi.section == "ops": OpsPane { vertical-stretch: 1; }
+    if HostUi.section == "topology": TopologyPane { vertical-stretch: 1; }
+    if HostUi.section == "users": UsersPane { vertical-stretch: 1; }
+    if HostUi.section == "roles": RolesPane { vertical-stretch: 1; }
+}
