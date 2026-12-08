@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use crate::doc::Doc;
 use crate::doc_diff::{diff_docs, ChangeKind, DocChange};
 use crate::extjson::{date_iso_from_ext, num_from_ext};
-use crate::js_compat::{js_string, parse_iso_ms, stringify};
+use crate::js::{js_string, parse_iso_ms, stringify};
 use crate::local_time::{local_fields, OffsetFn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

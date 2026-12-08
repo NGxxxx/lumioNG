@@ -2,7 +2,7 @@
 //! Port of `bsonnum.ts`.
 use serde_json::{json, Value};
 
-use crate::js_compat::{js_number_value, js_to_number};
+use crate::js::{js_number_value, js_to_number};
 
 /// New value, or a message key (`err_number_int32`…) on invalid input. (`RebuildResult` in `celledit.ts`.)
 pub type RebuildResult = Result<Value, &'static str>;

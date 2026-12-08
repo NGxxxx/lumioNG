@@ -7,12 +7,13 @@
 //!
 //! File map: `count/limitSkip/sample/fieldRef/sort/unwind/lookup.ts` → `simple.rs`;
 //! `catalog/nextSteps/templates/warnings.ts` → `assist.rs`.
-//! NOT YET PORTED: the `$match` codec (`match.ts`) — it is built on `filterChips`/`chipText`,
-//! which are ported on another branch; until merged, `$match` has no form (JSON editor).
+//! `match.ts` → `match_form.rs` (chips; it needs the clock and time zone, so it is not a
+//! [`StageForm`]).
 
 pub mod assist;
 pub mod deep_equal_ordered;
 pub mod group;
+pub mod match_form;
 pub mod project;
 pub mod simple;
 

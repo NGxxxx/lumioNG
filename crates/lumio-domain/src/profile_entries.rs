@@ -2,12 +2,12 @@
 //! and the mongosh statement to re-run one. Port of `profileEntries.ts`.
 use std::collections::HashSet;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::doc::Doc;
-use crate::extjson::{date_iso_from_ext, num_from_ext};
-use crate::js_compat::{clip_utf16, js_num_str, js_string, longer_than_utf16, parse_iso_ms, stringify};
-use crate::json_util::{js_round, str_of, to_fixed};
+use crate::extjson::date_iso_from_ext;
+use crate::js::{clip_utf16, js_num_str, js_string, longer_than_utf16, parse_iso_ms, stringify};
+use crate::json_util::{js_round, num, str_of, to_fixed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QueryKind {
@@ -61,10 +61,6 @@ const WRITES: [&str; 5] = ["insert", "update", "delete", "findAndModify", "bulkW
 /// Fields drivers add to every command that say nothing about the query itself.
 const PLUMBING: [&str; 10] =
     ["lsid", "$clusterTime", "$db", "$readPreference", "txnNumber", "autocommit", "startTransaction", "apiVersion", "$audit", "signature"];
-
-fn num(o: &Map<String, Value>, k: &str) -> Option<f64> {
-    o.get(k).and_then(num_from_ext)
-}
 
 fn as_doc(v: Option<&Value>) -> Option<&Doc> {
     v.and_then(Value::as_object)

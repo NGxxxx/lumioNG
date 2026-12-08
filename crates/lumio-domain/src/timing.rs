@@ -1,7 +1,7 @@
 //! Debounce for "type to filter/search" inputs and short duration text. Port of `timing.ts`.
 //! The debouncer is a pure state machine driven by the caller's clock (the UI polls it from a
 //! timer), instead of owning a `setTimeout`.
-use crate::js_compat::js_num_str;
+use crate::js::js_num_str;
 use crate::json_util::{js_round, to_fixed};
 
 /// Shared by grid quick-search, namespace filter and tree find-field.

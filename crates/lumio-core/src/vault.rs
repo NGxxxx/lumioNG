@@ -175,19 +175,19 @@ pub fn read_file(path: &Path) -> Result<Option<VaultFile>, AppError> {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map(Some).map_err(|_| vault_err("vault file is corrupted")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(AppError::Io(e.to_string())),
+        Err(e) => Err(AppError::io(e)),
     }
 }
 
 pub fn write_file(path: &Path, file: &VaultFile) -> Result<(), AppError> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| AppError::Io(e.to_string()))?;
+        std::fs::create_dir_all(dir).map_err(AppError::io)?;
     }
     let s = serde_json::to_string_pretty(file).map_err(|e| AppError::Serialize(e.to_string()))?;
     crate::registry::write_atomic(path, s.as_bytes())
 }
 
-/// The unlocked vault, if any, shared as Tauri managed state. Empty means locked (or not set up).
+/// The unlocked vault, if any, shared as `Core` managed state. Empty means locked (or not set up).
 #[derive(Default)]
 pub struct VaultSession(Mutex<Option<Vault>>);
 

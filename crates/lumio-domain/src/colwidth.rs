@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::doc::Doc;
 use crate::extjson::describe_value;
-use crate::js_compat::{longer_than_utf16, utf16_len};
+use crate::js::{longer_than_utf16, utf16_len};
 use crate::schema::{get_by_segments, ColumnField};
 
 /// Approximate px per character at the grid font size.

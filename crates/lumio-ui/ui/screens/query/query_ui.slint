@@ -1,0 +1,412 @@
+// State + callbacks of the Query tabs (controllers/query). Rust pushes the state of the shown query
+// tab only; the screens read these globals.
+import { SuggestItem } from "../../components/suggest_input.slint";
+import { Msg } from "../../messages.slint";
+import { PeekData } from "../../coll_ui.slint";
+
+// One query tab in the strip ("Query #<seq>" is translated by the strip).
+export struct QueryTabItem {
+    seq: int,
+    // Session label (and the saved query's name, if any).
+    title: string,
+    color: color,
+    running: bool,
+}
+
+// One line of the console (ConsolePane).
+export struct ConsoleRow {
+    text: string,
+    error: bool,
+    // Longer than 1,500 characters: collapsed with Show more / Show less.
+    long: bool,
+    expanded: bool,
+}
+
+// One step of the explain flow (ExplainPane).
+export struct FlowRow {
+    name: string,
+    slowest: bool,
+    keys: string,
+    docs: string,
+    returned: string,
+    ms: string,
+    // 0..1 of the widest step.
+    width: float,
+}
+
+// History panel row: a day header or an entry.
+export struct HistoryRow {
+    header: bool,
+    // Header: "history_today" | "history_yesterday" | "history_week" | "history_older".
+    group: string,
+    id: string,
+    first-line: string,
+    script: string,
+    db: string,
+    ms: string,
+    outcome: Msg,
+    error: bool,
+    runs: string,
+    expanded: bool,
+}
+
+// Saved-queries panel row (visible rows of the library tree).
+export struct SavedQueryRow {
+    id: int,
+    depth: int,
+    folder: bool,
+    name: string,
+    expanded: bool,
+}
+
+// One stage card of the pipeline builder.
+export struct StageRow {
+    name: string,
+    // Index of `name` in QueryUi.stage-names (the card's operator picker), -1 = not listed.
+    pick: int,
+    enabled: bool,
+    summary: string,
+    // The stage body as JSON text (the card's editor).
+    body: string,
+    invalid: bool,
+    // "" = no form; "number" (limit / skip / sample), "text" (count / sortByCount / replaceRoot /
+    // unset, comma list), "match" (filter chips).
+    form: string,
+    form-text: string,
+    show-form: bool,
+    // Document count of the card ("…" while counting, empty = none).
+    count: Msg,
+    count-error: bool,
+    // No form for this body: JSON only.
+    advanced: bool,
+    warning: Msg,
+}
+
+// One row of the selected card's structured form (controllers/query/builder_forms.rs): kind "by",
+// "acc", "sort", "proj", "kv" (lookup / unwind field named by `a`), "unset".
+export struct FormRow {
+    kind: string,
+    a: string,
+    b: string,
+    c: string,
+    // ComboBox index: group operator, sort direction, project mode.
+    idx: int,
+    removable: bool,
+}
+
+// One question of a template (TemplatePicker): kind "field" | "number" | "text" | "coll".
+export struct TplQuestion {
+    key: string,
+    kind: string,
+    value: string,
+}
+
+// One chip of a $match stage form.
+export struct MatchChipRow {
+    field: string,
+    op: string,
+    value: string,
+}
+
+export global QueryUi {
+    in property <[QueryTabItem]> tabs;
+    // Index of the shown query tab; -1 = none (collection / server / Welcome content shows).
+    in property <int> active: -1;
+    callback select(int);
+    callback close(int);
+    // Another tab kind was shown.
+    callback deactivate();
+    // Menu bar / palette: "new" | "history" | "save" | "compat".
+    callback command(string);
+    // Sidebar "New aggregate…" on row i.
+    callback sidebar-new(int);
+
+    // ---- the shown tab ----
+    in property <int> seq;
+    in property <string> session-label;
+    in property <color> session-color;
+    in property <bool> read-only;
+    in property <bool> session-live: true;
+    in property <[string]> dbs;
+    in property <string> db;
+    callback set-db(string);
+    in property <bool> running;
+    in property <bool> has-selection;
+    callback run();
+    callback run-selection();
+    callback run-statement();
+    callback cancel();
+    callback explain();
+    callback save();
+    callback format();
+    // "Insert template" (index into lumio_domain::query_templates; labels are listed in the view).
+    callback insert-template(int);
+    // "script" | "builder".
+    in property <string> mode: "script";
+    in property <bool> can-builder;
+    callback set-mode(string);
+
+    // Editor height (0 = 34 % of the tab); dragged on the divider, saved as `query-editor-height-px`.
+    in-out property <length> editor-height: 0px;
+    callback editor-height-changed(length);
+
+    // ---- result area ----
+    // "grid" | "tree" | "json" | "console" | "explain".
+    in property <string> view: "grid";
+    callback set-view(string);
+    // "docs" | "value" | "ack" | "none".
+    in property <string> display: "none";
+    in property <string> value-text;
+    in property <Msg> error;
+    in property <bool> capped;
+    in property <int> cap;
+    in property <string> elapsed;
+    in property <bool> stale;
+    // Builder preview through stage `preview-stage` of `preview-of` (0 = none).
+    in property <int> preview-stage;
+    in property <int> preview-of;
+    callback preview-back();
+    // Paged cursor results (pure find / aggregate): pager.
+    in property <bool> paged;
+    in property <int> page: 1;
+    in property <int> page-count: 1;
+    in property <int> total;
+    callback page-to(int);
+    in-out property <string> search;
+    in property <bool> search-invalid;
+    callback search-changed(string);
+    in property <int> search-focus-seq;
+
+    // DocPeek drawer of the results (controllers/query/results.rs; action ids as in edit_dialogs.slint).
+    in property <PeekData> peek;
+    in-out property <string> peek-draft;
+    callback peek-action(string);
+    callback peek-toggle(int);
+    callback peek-follow(int, length, length);
+    callback peek-draft-edited(string);
+    callback peek-resize(length);
+
+    // lumio-grid models of the shown tab's result (same anonymous structs as the grid widgets).
+    in property <[{badge: string, col: int, pinned: bool, sort: int, sort-rank: int, title: string, w: length, x: length}]> table-header;
+    in property <[[{col: int, follow: bool, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}]]> table-rows;
+    in property <[bool]> table-selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> table-state;
+    callback table-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+    in property <[{depth: int, expandable: bool, key: string, kind: int, meta: string, open: bool, text: string}]> tree-rows;
+    in property <[bool]> tree-selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> tree-state;
+    callback tree-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+    in property <[{index: int, lines: int, text: string}]> json-rows;
+    in property <[bool]> json-selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> json-state;
+    callback json-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+
+    // ---- console ----
+    in property <[ConsoleRow]> console;
+    callback console-clear();
+    callback console-copy(int);
+    callback console-toggle(int);
+
+    // ---- explain ----
+    in property <bool> explain-loading;
+    in property <Msg> explain-error;
+    in property <bool> has-explain;
+    // "collscan" | "ixscan" | "ixscan-inefficient" | "other" | "unrecognized".
+    in property <string> verdict;
+    in property <Msg> verdict-text;
+    in property <string> total-time;
+    // Efficiency line: examined, returned, percent ("" = unknown).
+    in property <string> eff-examined;
+    in property <string> eff-returned;
+    in property <string> eff-pct;
+    in property <[FlowRow]> flow;
+    in property <[Msg]> advice;
+    in property <bool> advice-move;
+    callback move-match-first();
+    in property <string> suggestion;
+    callback copy-suggestion();
+    callback create-index();
+    in property <bool> has-prev;
+    in property <string> prev-verdict;
+    in property <Msg> prev-verdict-text;
+    in property <Msg> improvement;
+    in property <string> raw-explain;
+    callback refresh-explain();
+
+    // ---- run settings (QuerySettingsPopover; prefs keys of 0.6.0) ----
+    in-out property <bool> settings-open;
+    in-out property <string> timeout-text;
+    in-out property <string> cap-text;
+    in-out property <bool> cap-unlimited;
+    in-out property <bool> record-history;
+    callback settings-changed();
+
+    // ---- dialogs ----
+    // "" | "destructive" | "critical" | "save" | "compat" | "replace" | "create-index" | "name" | "delete-saved".
+    in property <string> dialog;
+    in property <string> dialog-text;
+    in property <string> dialog-text2;
+    in property <bool> dialog-prod;
+    in-out property <string> dialog-input;
+    callback dialog-confirm();
+    callback dialog-cancel();
+    callback dialog-dont-ask();
+    // Save query: folder choice (labels, index).
+    in property <[string]> folder-labels;
+    in-out property <int> save-folder;
+    in property <bool> save-blocked;
+    // "rename" | "new-folder" (the name dialog).
+    in property <string> name-mode;
+    in property <string> compat-text;
+
+    // ---- history panel ----
+    in property <bool> history-open;
+    in property <[HistoryRow]> history;
+    in property <bool> history-any;
+    in-out property <string> history-query;
+    in-out property <bool> history-this-tab;
+    in-out property <bool> history-errors;
+    callback history-changed();
+    callback history-toggle(string);
+    callback history-load(string);
+    callback history-open-tab(string);
+    callback history-clear();
+    callback history-close();
+
+    // ---- saved queries panel ----
+    in property <bool> saved-open;
+    in property <[SavedQueryRow]> saved;
+    // Drag-and-drop: saved node id dropped on row index (a folder = into it; anything else = root).
+    callback saved-move(int, int);
+    in property <Msg> saved-error;
+    callback saved-click(int);
+    // Row menu: "open" | "rename" | "delete" | "new-folder"; id -1 = the library root.
+    callback saved-action(int, string);
+    callback saved-close();
+
+    // ---- pipeline builder ----
+    in property <[StageRow]> stages;
+    in property <bool> builder-parse-error;
+    in property <int> builder-discarded;
+    in property <int> selected-stage: -1;
+    in property <[string]> stage-names;
+    callback stage-select(int);
+    callback stage-add(string);
+    callback stage-action(int, string);
+    callback stage-body-edited(int, string);
+    callback stage-form-edited(int, string);
+    callback stage-template(int);
+    callback builder-dismiss();
+    // The card's operator picker: another stage operator (its body becomes that operator's default).
+    callback stage-rename(int, string);
+    // "Next?" chips after the last enabled stage; a click appends that stage.
+    in property <[string]> next-steps;
+    callback next-step(int);
+    in property <[MatchChipRow]> match-chips;
+    in property <int> match-stage: -1;
+    in property <[string]> chip-ops;
+    callback match-chip-edited(int, string, string, string);
+    callback match-chip-add();
+    callback match-chip-remove(int);
+    // Collection of the pipeline, "Copy pipeline" feedback, a stage on the clipboard.
+    in property <string> builder-coll;
+    in property <bool> pipeline-copied;
+    in property <bool> has-stage-clipboard;
+    callback copy-pipeline();
+    // Structured form of the selected card (form-stage = its index, -1 = none).
+    in property <int> form-stage: -1;
+    in property <[FormRow]> form-rows;
+    // Group "All documents" / unwind "keep empty".
+    in property <bool> form-check;
+    // (row, "a" | "c" | "idx" | "check", value)
+    callback form-edit(int, string, string);
+    callback form-add(string);
+    callback form-remove(int);
+    // FieldPicker suggestions (fields entering the selected card / the end) and collections.
+    in property <[SuggestItem]> stage-fields;
+    in property <[SuggestItem]> builder-collections;
+    // Template being answered (-1 = none).
+    in property <int> tpl-picked: -1;
+    in property <[TplQuestion]> tpl-questions;
+    in property <bool> tpl-ready;
+    callback tpl-edit(int, string);
+    callback tpl-apply();
+    callback tpl-cancel();
+}
+
+// The code editor of the shown query tab (lumio-editor CodeEditor, driven by one
+// `lumio_editor::widget::EditorWidget` per tab; only the shown tab's widget pushes here).
+export global QueryEditorUi {
+    in property <[{
+        number: int,
+        runs: [{text: string, col: int, color: color}],
+        marks: [{col: int, len: int, current: bool}],
+        sel-start: int,
+        sel-end: int,
+        caret: int,
+        bracket-a: int,
+        bracket-b: int,
+    }]> lines;
+    in property <{
+        caret-line: int,
+        caret-col: int,
+        line-count: int,
+        max-line-len: int,
+        has-selection: bool,
+        read-only: bool,
+    }> view: { line-count: 1 };
+    in property <{
+        bg: color,
+        fg: color,
+        gutter-fg: color,
+        gutter-border: color,
+        selection: color,
+        bracket: color,
+        match: color,
+        match-current: color,
+    }> colors: {
+        bg: #ffffff, fg: #1a1b1e, gutter-fg: #6b6e75, gutter-border: #ebebee, selection: #d4d5f7,
+        bracket: #328c8252, match: #ffd70066, match-current: #ff990088,
+    };
+    in property <{
+        panel: color,
+        border: color,
+        menu-hover: color,
+        field-bg: color,
+        field-border: color,
+        accent: color,
+        muted: color,
+    }> chrome: {
+        panel: #ffffff, border: #ebebee, menu-hover: #f0f0f1, field-bg: #f6f6f7, field-border: #e0e1e5,
+        accent: #5b5fe0, muted: #6b6e75,
+    };
+    in property <{
+        open: bool,
+        line: int,
+        col: int,
+        selected: int,
+        items: [{label: string, detail: string}],
+    }> completion;
+    in property <{
+        open: bool,
+        count: int,
+        current: int,
+    }> search;
+    // Written by the hosting component.
+    in-out property <int> visible-lines: 20;
+    // Requests to the widget instance (a global cannot call into an element): bump the counter.
+    in property <int> focus-seq;
+    in property <int> copy-seq;
+    in property <string> copy-text;
+    in property <int> paste-seq;
+    in property <int> scroll-seq;
+    in property <int> search-seq;
+    in property <string> search-text;
+    in property <bool> search-replace;
+
+    callback key(string, bool, bool, bool, bool) -> bool;
+    callback text-committed(string);
+    callback pointer(int, int, int, bool);
+    callback command(string, int);
+    callback search-changed(string, string, bool, bool);
+}

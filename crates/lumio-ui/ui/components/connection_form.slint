@@ -1,0 +1,663 @@
+// Right column of the session manager: the connection form with General / SSH Tunnel / Proxy tabs
+// (+ Encryption in CSFLE builds, csfle_settings.slint)
+// (port of ConnectionForm.svelte). Values are two-way bound to ConnUi.form; Rust validates on
+// Save / Test / Open (conn_form.rs). File pickers are plain path fields for now.
+import { LineEdit, CheckBox, ScrollView, Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { ConnUi } from "../conn_ui.slint";
+import { Select, LinkButton, FormRow, Notice, ErrorText } from "../widgets.slint";
+import { CsfleSettings, CsfleFormUi } from "csfle_settings.slint";
+
+component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    min-width: t.preferred-width;
+    height: 2.125 * Theme.rem;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    t := Text {
+        text: root.text;
+        color: root.active || area.has-hover ? Theme.fg : Theme.muted;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.active ? Theme.accent : transparent;
+    }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+// One environment segment.
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <string> env;
+    callback clicked();
+    height: 1.5 * Theme.rem;
+    min-width: t.preferred-width + 1.25 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    background: !root.on ? transparent : env == "prod" ? Theme.error-bg : env == "staging" ? Theme.warn-bg : env == "dev" ? Theme.ok-bg : Theme.menu-hover;
+    accessible-role: radio-button;
+    accessible-checked: root.on;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    t := Text {
+        text: root.text;
+        font-size: Theme.font-size * 0.85;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        color: !root.on ? (area.has-hover ? Theme.fg : Theme.muted) : env == "prod" ? Theme.error : env == "staging" ? Theme.warn-fg : env == "dev" ? Theme.ok-fg : Theme.fg;
+    }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Swatch inherits Rectangle {
+    in property <color> swatch;
+    in property <bool> on;
+    in property <bool> auto;
+    in property <string> label;
+    callback clicked();
+    width: 1.25 * Theme.rem;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: root.auto ? Theme.bg : root.swatch;
+    border-width: root.on ? 2px : 1px;
+    border-color: root.on ? Theme.accent : Theme.border;
+    accessible-role: radio-button;
+    accessible-checked: root.on;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    if root.auto: Text {
+        text: "A";
+        font-size: Theme.font-size * 0.7;
+        font-weight: 600;
+        color: Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component ConnectionForm inherits VerticalLayout {
+    // 0 General, 1 SSH Tunnel, 2 Proxy.
+    property <int> tab: 0;
+    // Once the user picks an environment themselves, stop suggesting one.
+    property <bool> env-picked;
+    property <string> uri-text;
+    // Length of the URI field before the last edit: a jump of several characters is a paste.
+    property <int> uri-len;
+    property <string> suggestion: !env-picked && ConnUi.form.environment == "" ? ConnUi.suggest-env(ConnUi.form.label, ConnUi.form.host) : "";
+    property <string> auth: ConnUi.form.auth-method;
+    property <bool> tunneled: ConnUi.form.ssh-enabled || ConnUi.form.proxy-type == "http";
+    property <bool> external-auth: auth == "ldap" || auth == "aws" || auth == "kerberos" || auth == "oidc";
+    property <bool> tls-forced: auth == "x509" || auth == "ldap";
+    property <string> secret-note: ConnUi.secret-storage == "keychain" ? @tr("conn_secret_keychain" => "🔒 Saved passwords are kept in the system keychain")
+        : ConnUi.secret-storage == "file" ? @tr("conn_secret_file" => "System keychain unavailable — saved passwords are kept obfuscated in the settings file") : "";
+
+    function copy-uri(with-password: bool) {
+        clip.text = ConnUi.form-uri(with-password);
+        clip.select-all();
+        clip.copy();
+        clip.text = "";
+        ConnUi.uri-copied();
+    }
+
+    function apply-uri() {
+        if uri-text != "" {
+            ConnUi.apply-uri(uri-text);
+        }
+    }
+
+    padding-left: 1.5 * Theme.rem;
+    padding-right: 1.5 * Theme.rem;
+    padding-bottom: Theme.rem;
+    spacing: 0;
+
+    // Another connection in the form: suggestions apply again, the URI box empties.
+    property <int> generation: ConnUi.form-generation;
+    changed generation => {
+        env-picked = false;
+        uri-text = "";
+        uri-len = 0;
+    }
+    // A successful paste empties the box (Rust reports how many fields it filled).
+    property <int> filled: ConnUi.filled;
+    changed filled => {
+        if filled >= 0 {
+            uri-text = "";
+            uri-len = 0;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 1.125 * Theme.rem;
+        alignment: start;
+        padding-top: 0.75 * Theme.rem;
+        TabButton { text: @tr("session_manager_tab_general" => "General"); active: root.tab == 0; clicked => { root.tab = 0; } }
+        TabButton { text: @tr("session_manager_tab_ssh" => "SSH Tunnel"); active: root.tab == 1; clicked => { root.tab = 1; } }
+        TabButton { text: @tr("session_manager_tab_proxy" => "Proxy"); active: root.tab == 2; clicked => { root.tab = 2; } }
+        if CsfleFormUi.available: TabButton { text: @tr("csfle_tab" => "Encryption"); active: root.tab == 3; clicked => { root.tab = 3; } }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    Rectangle { height: 1.125 * Theme.rem; }
+
+    sv := ScrollView {
+        vertical-stretch: 1;
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
+
+        body := VerticalLayout {
+            width: sv.visible-width;
+            spacing: 0.625 * Theme.rem;
+            alignment: start;
+
+            // ================= General =================
+            if root.tab == 0: VerticalLayout {
+                spacing: 0.625 * Theme.rem;
+
+                FormRow {
+                    label: @tr("conn_uri_label" => "Connection string") + ":";
+                    VerticalLayout {
+                        spacing: 0.3125 * Theme.rem;
+                        uri-edit := LineEdit {
+                            text <=> root.uri-text;
+                            placeholder-text: @tr("conn_uri_placeholder" => "Paste a mongodb:// or mongodb+srv:// URI");
+                            accessible-label: @tr("conn_uri_label" => "Connection string");
+                            edited(t) => {
+                                // A paste inserts several characters at once: apply it right away (legacy onpaste).
+                                if t.character-count >= root.uri-len + 8 && t.character-count > 10 {
+                                    root.uri-len = t.character-count;
+                                    root.apply-uri();
+                                } else {
+                                    root.uri-len = t.character-count;
+                                }
+                            }
+                            accepted => { root.apply-uri(); }
+                            changed has-focus => {
+                                if !self.has-focus { root.apply-uri(); }
+                            }
+                        }
+                        if ConnUi.uri-error: ErrorText {
+                            text: @tr("conn_uri_invalid" => "Not a valid connection string");
+                            font-size: Theme.font-size * 0.92;
+                        }
+                        if ConnUi.filled >= 0: HorizontalLayout {
+                            spacing: 0.25 * Theme.rem;
+                            alignment: start;
+                            Text {
+                                text: @tr("conn_uri_filled" => "Filled {0} fields from the URI", ConnUi.filled) + " ·";
+                                color: Theme.muted;
+                                font-size: Theme.font-size * 0.92;
+                            }
+                            LinkButton {
+                                text: @tr("conn_uri_undo" => "Undo");
+                                font-size: Theme.font-size * 0.92;
+                                clicked => { ConnUi.undo-fill(); }
+                            }
+                        }
+                        if ConnUi.editing-id >= 0: HorizontalLayout {
+                            spacing: 0.875 * Theme.rem;
+                            alignment: start;
+                            LinkButton {
+                                text: @tr("conn_copy_uri" => "Copy URI");
+                                font-size: Theme.font-size * 0.92;
+                                clicked => { root.copy-uri(false); }
+                            }
+                            if ConnUi.form.password != "": LinkButton {
+                                text: @tr("conn_copy_uri_password" => "Copy URI with password");
+                                font-size: Theme.font-size * 0.92;
+                                clicked => { root.copy-uri(true); }
+                            }
+                        }
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_session_name" => "Session name:");
+                    LineEdit {
+                        text <=> ConnUi.form.label;
+                        placeholder-text: @tr("connection_form_name_placeholder" => "e.g. Local Dev");
+                        accessible-label: @tr("session_manager_col_name" => "Session name");
+                    }
+                }
+
+                FormRow {
+                    label: @tr("env_label" => "Environment") + ":";
+                    VerticalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        alignment: start;
+                        HorizontalLayout {
+                            alignment: start;
+                            Rectangle {
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                border-radius: Theme.radius;
+                                background: Theme.bg;
+                                accessible-role: list;
+                                accessible-label: @tr("env_label" => "Environment");
+                                HorizontalLayout {
+                                    padding: 0.125 * Theme.rem;
+                                    spacing: 0.125 * Theme.rem;
+                                    Segment { text: @tr("env_none" => "None"); env: ""; on: ConnUi.form.environment == ""; clicked => { root.env-picked = true; ConnUi.form.environment = ""; } }
+                                    Segment { text: "DEV"; env: "dev"; on: ConnUi.form.environment == "dev"; clicked => { root.env-picked = true; ConnUi.form.environment = "dev"; } }
+                                    Segment { text: "STAGING"; env: "staging"; on: ConnUi.form.environment == "staging"; clicked => { root.env-picked = true; ConnUi.form.environment = "staging"; } }
+                                    Segment {
+                                        text: "PROD";
+                                        env: "prod";
+                                        on: ConnUi.form.environment == "prod";
+                                        clicked => {
+                                            root.env-picked = true;
+                                            ConnUi.form.environment = "prod";
+                                            // A PROD connection can never be shared for writes.
+                                            if ConnUi.form.mcp-access == "write" { ConnUi.form.mcp-access = "read"; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.suggestion != "": LinkButton {
+                            font-size: Theme.font-size * 0.92;
+                            text: root.suggestion == "prod" ? @tr("env_suggest_prod" => "Looks like production — mark as PROD?") : root.suggestion == "staging" ? @tr("env_suggest_staging" => "Looks like staging — mark as STAGING?") : @tr("env_suggest_dev" => "Looks like a dev server — mark as DEV?");
+                            clicked => {
+                                root.env-picked = true;
+                                ConnUi.form.environment = root.suggestion;
+                                if ConnUi.form.environment == "prod" && ConnUi.form.mcp-access == "write" { ConnUi.form.mcp-access = "read"; }
+                            }
+                        }
+                        if ConnUi.form.environment == "prod" && !ConnUi.form.read-only: Text {
+                            text: @tr("env_prod_readonly_hint" => "Consider enabling read-only for production.");
+                            color: Theme.warn-fg;
+                            font-size: Theme.font-size * 0.92;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                FormRow {
+                    label: @tr("conn_mcp_access" => "MCP access") + ":";
+                    VerticalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        Select {
+                            values: ConnUi.form.environment == "prod" ? ["off", "read"] : ["off", "read", "write"];
+                            labels: ConnUi.form.environment == "prod"
+                                ? [@tr("conn_mcp_access_off" => "Not shared"), @tr("conn_mcp_access_read" => "Read only")]
+                                : [@tr("conn_mcp_access_off" => "Not shared"), @tr("conn_mcp_access_read" => "Read only"), @tr("conn_mcp_access_write" => "Read and write")];
+                            value <=> ConnUi.form.mcp-access;
+                            accessible-label: @tr("conn_mcp_access" => "MCP access");
+                        }
+                        if ConnUi.form.environment == "prod": Text {
+                            text: @tr("conn_mcp_access_prod_hint" => "Production connections can never be written to through MCP.");
+                            color: Theme.warn-fg;
+                            font-size: Theme.font-size * 0.92;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                FormRow {
+                    label: @tr("color_label" => "Color") + ":";
+                    HorizontalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        alignment: start;
+                        Swatch { auto: true; label: @tr("color_auto" => "Automatic"); on: ConnUi.form.color == ""; clicked => { ConnUi.form.color = ""; } }
+                        Swatch { swatch: #3b82f6; label: "#3b82f6"; on: ConnUi.form.color == "#3b82f6"; clicked => { ConnUi.form.color = "#3b82f6"; } }
+                        Swatch { swatch: #22c55e; label: "#22c55e"; on: ConnUi.form.color == "#22c55e"; clicked => { ConnUi.form.color = "#22c55e"; } }
+                        Swatch { swatch: #f59e0b; label: "#f59e0b"; on: ConnUi.form.color == "#f59e0b"; clicked => { ConnUi.form.color = "#f59e0b"; } }
+                        Swatch { swatch: #ef4444; label: "#ef4444"; on: ConnUi.form.color == "#ef4444"; clicked => { ConnUi.form.color = "#ef4444"; } }
+                        Swatch { swatch: #a855f7; label: "#a855f7"; on: ConnUi.form.color == "#a855f7"; clicked => { ConnUi.form.color = "#a855f7"; } }
+                        Swatch { swatch: #06b6d4; label: "#06b6d4"; on: ConnUi.form.color == "#06b6d4"; clicked => { ConnUi.form.color = "#06b6d4"; } }
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_conn_type" => "Connection type:");
+                    Select {
+                        values: root.tunneled ? ["mongodb"] : ["mongodb", "mongodb+srv"];
+                        labels: root.tunneled ? [@tr("session_manager_conn_direct" => "Direct connection (mongodb://)")] : [@tr("session_manager_conn_direct" => "Direct connection (mongodb://)"), @tr("session_manager_conn_srv" => "DNS Seed List (mongodb+srv://)")];
+                        value <=> ConnUi.form.scheme;
+                        accessible-label: @tr("session_manager_label_conn_type" => "Connection type:");
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_hostname" => "Hostname / IP:");
+                    LineEdit {
+                        text <=> ConnUi.form.host;
+                        placeholder-text: "localhost";
+                        accessible-label: @tr("session_manager_label_hostname" => "Hostname / IP:");
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_port" => "Port:");
+                    HorizontalLayout {
+                        alignment: start;
+                        LineEdit {
+                            width: 6.5 * Theme.rem;
+                            text <=> ConnUi.form.port;
+                            enabled: ConnUi.form.scheme != "mongodb+srv";
+                            placeholder-text: "27017";
+                            accessible-label: @tr("session_manager_label_port" => "Port:");
+                        }
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_auth" => "Authentication:");
+                    Select {
+                        values: ["none", "password", "x509", "ldap", "aws", "kerberos", "oidc"];
+                        labels: [
+                            @tr("session_manager_auth_none" => "None"),
+                            @tr("session_manager_auth_password" => "Username & Password"),
+                            @tr("session_manager_auth_x509" => "X.509 Certificate"),
+                            @tr("session_manager_auth_ldap" => "LDAP"),
+                            @tr("session_manager_auth_aws" => "AWS IAM (MONGODB-AWS)"),
+                            @tr("session_manager_auth_kerberos" => "Kerberos (GSSAPI)"),
+                            @tr("session_manager_auth_oidc" => "OpenID Connect (MONGODB-OIDC)"),
+                        ];
+                        value <=> ConnUi.form.auth-method;
+                        accessible-label: @tr("session_manager_label_auth" => "Authentication:");
+                    }
+                }
+
+                // ---- AWS ----
+                if root.auth == "aws": VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow { label: ""; Notice { text: @tr("conn_aws_hint" => "Leave all three empty to use the AWS environment variables, instance profile, ECS or EKS credentials."); } }
+                    FormRow {
+                        label: @tr("conn_aws_access_key" => "Access key ID:");
+                        LineEdit { text <=> ConnUi.form.user; accessible-label: @tr("conn_aws_access_key" => "Access key ID:"); }
+                    }
+                    FormRow {
+                        label: @tr("conn_aws_secret_key" => "Secret access key:");
+                        LineEdit { text <=> ConnUi.form.password; input-type: InputType.password; accessible-label: @tr("conn_aws_secret_key" => "Secret access key:"); }
+                    }
+                    FormRow {
+                        label: @tr("conn_aws_session_token" => "Session token:");
+                        LineEdit { text <=> ConnUi.form.aws-session-token; input-type: InputType.password; accessible-label: @tr("conn_aws_session_token" => "Session token:"); }
+                    }
+                    if root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                }
+
+                // ---- OIDC ----
+                if root.auth == "oidc": VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow {
+                        label: @tr("conn_oidc_mode" => "OIDC mode:");
+                        Select {
+                            values: ["workforce", "workload"];
+                            labels: [@tr("conn_oidc_mode_workforce" => "Workforce (sign in with a browser)"), @tr("conn_oidc_mode_workload" => "Workload (machine identity)")];
+                            value <=> ConnUi.form.oidc-mode;
+                            accessible-label: @tr("conn_oidc_mode" => "OIDC mode:");
+                        }
+                    }
+                    FormRow {
+                        label: "";
+                        Notice { text: ConnUi.form.oidc-mode == "workload" ? @tr("conn_oidc_hint_workload" => "Uses the identity of the machine this app runs on. Nothing is stored.") : @tr("conn_oidc_hint_workforce" => "Opens your browser to sign in at the identity provider. Register http://localhost:27097/redirect as a redirect URI there. The refresh token is kept in the OS keychain (or sealed by the master password); without either it lasts only for this session."); }
+                    }
+                    if ConnUi.form.oidc-mode == "workload": VerticalLayout {
+                        spacing: 0.625 * Theme.rem;
+                        FormRow {
+                            label: @tr("conn_oidc_environment" => "Environment:");
+                            Select {
+                                values: ["azure", "gcp", "k8s"];
+                                labels: [@tr("conn_oidc_env_azure" => "Azure"), @tr("conn_oidc_env_gcp" => "Google Cloud"), @tr("conn_oidc_env_k8s" => "Kubernetes")];
+                                value <=> ConnUi.form.oidc-environment;
+                                accessible-label: @tr("conn_oidc_environment" => "Environment:");
+                            }
+                        }
+                        if ConnUi.form.oidc-environment == "azure": FormRow {
+                            label: @tr("conn_oidc_azure_client_id" => "Managed identity client ID (optional):");
+                            LineEdit { text <=> ConnUi.form.user; accessible-label: @tr("conn_oidc_azure_client_id" => "Managed identity client ID (optional):"); }
+                        }
+                        if ConnUi.form.oidc-environment != "k8s": FormRow {
+                            label: @tr("conn_oidc_token_resource" => "Token resource (audience):");
+                            LineEdit { text <=> ConnUi.form.oidc-token-resource; accessible-label: @tr("conn_oidc_token_resource" => "Token resource (audience):"); }
+                        }
+                    }
+                    if ConnUi.form.oidc-mode != "workload": FormRow {
+                        label: @tr("conn_oidc_username_hint" => "Username (optional hint):");
+                        LineEdit { text <=> ConnUi.form.user; accessible-label: @tr("conn_oidc_username_hint" => "Username (optional hint):"); }
+                    }
+                }
+
+                // ---- Kerberos ----
+                if root.auth == "kerberos": VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow { label: ""; Notice { text: @tr("conn_kerberos_hint" => "Uses the ticket already held by your operating system (kinit on Linux and macOS, your Windows sign-in). No password is stored."); } }
+                    FormRow {
+                        label: @tr("conn_kerberos_principal" => "Principal:");
+                        LineEdit { text <=> ConnUi.form.user; placeholder-text: "user@EXAMPLE.COM"; accessible-label: @tr("conn_kerberos_principal" => "Principal:"); }
+                    }
+                    FormRow {
+                        label: @tr("conn_kerberos_service_name" => "Service name:");
+                        LineEdit { text <=> ConnUi.form.gssapi-service-name; placeholder-text: "mongodb"; accessible-label: @tr("conn_kerberos_service_name" => "Service name:"); }
+                    }
+                    FormRow {
+                        label: @tr("conn_kerberos_service_realm" => "Service realm:");
+                        LineEdit { text <=> ConnUi.form.gssapi-service-realm; placeholder-text: @tr("connection_form_optional" => "(optional)"); accessible-label: @tr("conn_kerberos_service_realm" => "Service realm:"); }
+                    }
+                    FormRow {
+                        label: @tr("conn_kerberos_canonicalize" => "Canonicalize host name:");
+                        Select {
+                            values: ["", "none", "forward", "forwardAndReverse"];
+                            labels: [@tr("conn_kerberos_canon_default" => "Driver default"), "none", "forward", "forwardAndReverse"];
+                            value <=> ConnUi.form.gssapi-canonicalize;
+                            accessible-label: @tr("conn_kerberos_canonicalize" => "Canonicalize host name:");
+                        }
+                    }
+                }
+
+                // ---- none / password / LDAP ----
+                if root.auth == "none" || root.auth == "password" || root.auth == "ldap": VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow {
+                        label: @tr("session_manager_label_user" => "User:");
+                        LineEdit { text <=> ConnUi.form.user; enabled: root.auth != "none"; accessible-label: @tr("session_manager_label_user" => "User:"); }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_password" => "Password:");
+                        LineEdit { text <=> ConnUi.form.password; input-type: InputType.password; enabled: root.auth != "none"; accessible-label: @tr("session_manager_label_password" => "Password:"); }
+                    }
+                    if root.auth != "none" && root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                }
+
+                // ---- X.509 ----
+                if root.auth == "x509": VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow {
+                        label: @tr("session_manager_label_cert_file" => "Client certificate (PEM):");
+                        LineEdit { text <=> ConnUi.form.tls-cert-file; placeholder-text: @tr("app_cert_path_placeholder" => "Path to the PEM file"); accessible-label: @tr("session_manager_label_cert_file" => "Client certificate (PEM):"); }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_cert_passphrase" => "Certificate passphrase:");
+                        LineEdit { text <=> ConnUi.form.tls-cert-password; input-type: InputType.password; accessible-label: @tr("session_manager_label_cert_passphrase" => "Certificate passphrase:"); }
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_auth_db" => "Auth database:");
+                    // External mechanisms always authenticate against $external.
+                    if root.external-auth: LineEdit { text: "$external"; enabled: false; accessible-label: @tr("session_manager_label_auth_db" => "Auth database:"); }
+                    if !root.external-auth: LineEdit {
+                        text <=> ConnUi.form.auth-source;
+                        enabled: root.auth != "x509";
+                        placeholder-text: "admin";
+                        accessible-label: @tr("session_manager_label_auth_db" => "Auth database:");
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_replica_set" => "Replica set:");
+                    LineEdit {
+                        text <=> ConnUi.form.replica-set;
+                        enabled: !root.tunneled;
+                        placeholder-text: root.tunneled ? @tr("session_manager_tooltip_ssh_lock" => "Disabled while SSH Tunnel is enabled (single-host only)") : @tr("connection_form_optional" => "(optional)");
+                        accessible-label: @tr("session_manager_label_replica_set" => "Replica set:");
+                    }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_tls" => "TLS / SSL:");
+                    if root.tls-forced: CheckBox { text: @tr("session_manager_tls_enable" => "Enable TLS"); checked: true; enabled: false; }
+                    if !root.tls-forced: CheckBox { text: @tr("session_manager_tls_enable" => "Enable TLS"); checked <=> ConnUi.form.tls; }
+                }
+                if (ConnUi.form.tls || root.tls-forced) && root.tunneled: FormRow {
+                    label: "";
+                    Notice { text: @tr("conn_tls_tunnel_hostname_hint" => "TLS is on while the connection goes through an SSH tunnel or HTTP proxy: the server is reached as 127.0.0.1, so certificate hostname verification fails unless you add tlsAllowInvalidHostnames=true to the extra options."); }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_readonly" => "Read-only:");
+                    CheckBox { text: @tr("session_manager_readonly_enable" => "Reject all writes on this connection"); checked <=> ConnUi.form.read-only; }
+                }
+
+                FormRow {
+                    label: @tr("session_manager_label_extra" => "Extra options:");
+                    LineEdit { text <=> ConnUi.form.extra-options; placeholder-text: "readPreference=secondary&appName=x"; accessible-label: @tr("session_manager_label_extra" => "Extra options:"); }
+                }
+            }
+
+            // ================= SSH Tunnel =================
+            if root.tab == 1: VerticalLayout {
+                spacing: 0.625 * Theme.rem;
+                FormRow {
+                    label: @tr("session_manager_ssh_enable" => "Use SSH Tunnel");
+                    CheckBox { text: @tr("session_manager_ssh_enable" => "Use SSH Tunnel"); checked <=> ConnUi.form.ssh-enabled; }
+                }
+                if ConnUi.form.ssh-enabled: VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow { label: ""; Notice { text: @tr("session_manager_ssh_notice" => "SSH Tunnel restricts this connection to a single host — SRV and Replica Set are disabled."); } }
+                    FormRow {
+                        label: @tr("session_manager_label_ssh_host" => "SSH Host:");
+                        LineEdit { text <=> ConnUi.form.ssh-host; accessible-label: @tr("session_manager_label_ssh_host" => "SSH Host:"); }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_ssh_port" => "SSH Port:");
+                        HorizontalLayout { alignment: start; LineEdit { width: 6.5 * Theme.rem; text <=> ConnUi.form.ssh-port; placeholder-text: "22"; accessible-label: @tr("session_manager_label_ssh_port" => "SSH Port:"); } }
+                    }
+                    FormRow {
+                        label: "";
+                        HorizontalLayout {
+                            spacing: 0.375 * Theme.rem;
+                            alignment: start;
+                            Button {
+                                text: @tr("session_manager_ssh_forget_host_key" => "Forget host key");
+                                enabled: ConnUi.form.ssh-host != "";
+                                clicked => { ConnUi.forget-host-key(); }
+                            }
+                            if ConnUi.forgot-host-key: Text {
+                                text: @tr("session_manager_ssh_forget_host_key_done" => "Forgotten — the next connect will trust whatever key the server presents.");
+                                color: Theme.fg;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_ssh_local_port" => "Local Port:");
+                        VerticalLayout {
+                            spacing: 0.25 * Theme.rem;
+                            HorizontalLayout { alignment: start; LineEdit { width: 6.5 * Theme.rem; text <=> ConnUi.form.ssh-local-port; placeholder-text: @tr("session_manager_ssh_local_port_placeholder" => "auto"); accessible-label: @tr("session_manager_label_ssh_local_port" => "Local Port:"); } }
+                            Text { text: @tr("session_manager_ssh_local_port_hint" => "Optional. Fixed port on 127.0.0.1 so other tools (mongosh, Compass…) can share this tunnel. Leave empty to pick a free port automatically."); color: Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; }
+                        }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_ssh_user" => "SSH User:");
+                        LineEdit { text <=> ConnUi.form.ssh-user; accessible-label: @tr("session_manager_label_ssh_user" => "SSH User:"); }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_ssh_auth" => "SSH Auth:");
+                        Select {
+                            values: ["password", "key"];
+                            labels: [@tr("session_manager_ssh_auth_password" => "Password"), @tr("session_manager_ssh_auth_key" => "Private key")];
+                            value <=> ConnUi.form.ssh-auth-method;
+                            accessible-label: @tr("session_manager_label_ssh_auth" => "SSH Auth:");
+                        }
+                    }
+                    if ConnUi.form.ssh-auth-method == "password": VerticalLayout {
+                        spacing: 0.625 * Theme.rem;
+                        FormRow {
+                            label: @tr("session_manager_label_ssh_password" => "SSH Password:");
+                            LineEdit { text <=> ConnUi.form.ssh-password; input-type: InputType.password; accessible-label: @tr("session_manager_label_ssh_password" => "SSH Password:"); }
+                        }
+                        if root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                    }
+                    if ConnUi.form.ssh-auth-method == "key": VerticalLayout {
+                        spacing: 0.625 * Theme.rem;
+                        FormRow {
+                            label: @tr("session_manager_label_ssh_key_file" => "Private key file:");
+                            LineEdit { text <=> ConnUi.form.ssh-key-path; placeholder-text: @tr("app_key_path_placeholder" => "Path to the private key file"); accessible-label: @tr("session_manager_label_ssh_key_file" => "Private key file:"); }
+                        }
+                        FormRow {
+                            label: @tr("session_manager_label_ssh_passphrase" => "Key passphrase:");
+                            LineEdit { text <=> ConnUi.form.ssh-passphrase; input-type: InputType.password; accessible-label: @tr("session_manager_label_ssh_passphrase" => "Key passphrase:"); }
+                        }
+                    }
+                }
+            }
+
+            // ================= Proxy =================
+            if root.tab == 2: VerticalLayout {
+                spacing: 0.625 * Theme.rem;
+                FormRow {
+                    label: @tr("session_manager_proxy_type" => "Proxy:");
+                    Select {
+                        values: ["none", "socks5", "http"];
+                        labels: [@tr("session_manager_proxy_none" => "No proxy"), "SOCKS5", @tr("session_manager_proxy_http" => "HTTP (CONNECT)")];
+                        value <=> ConnUi.form.proxy-type;
+                        accessible-label: @tr("session_manager_proxy_type" => "Proxy:");
+                    }
+                }
+                if ConnUi.form.proxy-type != "none": VerticalLayout {
+                    spacing: 0.625 * Theme.rem;
+                    FormRow {
+                        label: "";
+                        Notice { text: ConnUi.form.proxy-type == "http" ? @tr("session_manager_proxy_http_notice" => "An HTTP proxy tunnels a single host — SRV and Replica Set are disabled. SSH Tunnel cannot be combined with a proxy.") : @tr("session_manager_proxy_socks_notice" => "SOCKS5 is applied to every host of the connection, including replica set members and SRV."); }
+                    }
+                    if ConnUi.form.ssh-enabled: FormRow { label: ""; ErrorText { text: @tr("session_manager_proxy_ssh_conflict" => "SSH Tunnel is enabled: turn it off or choose no proxy."); } }
+                    FormRow {
+                        label: @tr("session_manager_label_proxy_host" => "Proxy host:");
+                        LineEdit { text <=> ConnUi.form.proxy-host; accessible-label: @tr("session_manager_label_proxy_host" => "Proxy host:"); }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_proxy_port" => "Proxy port:");
+                        HorizontalLayout { alignment: start; LineEdit { width: 6.5 * Theme.rem; text <=> ConnUi.form.proxy-port; placeholder-text: ConnUi.form.proxy-type == "http" ? "3128" : "1080"; accessible-label: @tr("session_manager_label_proxy_port" => "Proxy port:"); } }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_proxy_user" => "Proxy user:");
+                        LineEdit { text <=> ConnUi.form.proxy-user; placeholder-text: @tr("connection_form_optional" => "(optional)"); accessible-label: @tr("session_manager_label_proxy_user" => "Proxy user:"); }
+                    }
+                    FormRow {
+                        label: @tr("session_manager_label_proxy_password" => "Proxy password:");
+                        LineEdit { text <=> ConnUi.form.proxy-password; input-type: InputType.password; accessible-label: @tr("session_manager_label_proxy_password" => "Proxy password:"); }
+                    }
+                    if root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                }
+            }
+
+            // ================= Encryption (per saved connection; CSFLE builds only) =================
+            if root.tab == 3 && CsfleFormUi.available: CsfleSettings { }
+
+            if ConnUi.form-error.key != "" || ConnUi.form-error.arg != "": ErrorText { text: Messages.text(ConnUi.form-error); }
+            if ConnUi.error.key != "" || ConnUi.error.arg != "": ErrorText { text: Messages.text(ConnUi.error); }
+            if ConnUi.offer-save-without-password: HorizontalLayout {
+                alignment: start;
+                LinkButton { text: @tr("vault_save_without_password" => "Save without password"); clicked => { ConnUi.save-without-password(); } }
+            }
+            if ConnUi.connect-error.key != "" || ConnUi.connect-error.arg != "": ErrorText { text: Messages.text(ConnUi.connect-error); }
+        }
+    }
+
+    // Clipboard helper for "Copy URI" (Slint has no clipboard API in Rust): never shown.
+    clip := TextInput {
+        height: 0;
+        visible: false;
+    }
+}

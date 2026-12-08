@@ -242,7 +242,7 @@ mod tests {
     // groupByDay: local time is UTC+7 here (JS used the machine zone).
     const OFF: i32 = 7 * 60;
     fn local(y: i64, mo: u32, d: u32, h: i64, mi: i64, s: i64, ms: i64) -> i64 {
-        let days = crate::js_compat::parse_iso_ms(&format!("{y:04}-{mo:02}-{d:02}")).unwrap() as i64;
+        let days = crate::js::parse_iso_ms(&format!("{y:04}-{mo:02}-{d:02}")).unwrap() as i64;
         days + h * 3_600_000 + mi * 60_000 + s * 1000 + ms - i64::from(OFF) * 60_000
     }
     fn now() -> i64 {

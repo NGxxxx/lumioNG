@@ -1,0 +1,80 @@
+// Stack of transient notifications (bottom-right). Rust pushes and expires them
+// (controllers/toasts.rs); a click dismisses one early. Neutral card with a status dot
+// (success green, error red, warning amber, info accent) and an optional action button ("Undo").
+import { Theme } from "../theme.slint";
+import { Messages, Msg } from "../messages.slint";
+
+export enum ToastLevel { info, error, success, warning }
+
+export struct Toast {
+    id: int,
+    msg: Msg,
+    level: ToastLevel,
+    // Empty key = no action button.
+    action: Msg,
+}
+
+export component ToastHost inherits VerticalLayout {
+    in property <[Toast]> toasts;
+    callback dismiss(int);
+    callback action(int);
+
+    alignment: end;
+    spacing: 0.5 * Theme.rem;
+
+    for toast in root.toasts: Rectangle {
+        background: toast.level == ToastLevel.error ? Theme.error-bg : Theme.popover;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: toast.level == ToastLevel.error ? Theme.error : Theme.border;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #00000040;
+        accessible-role: text;
+        accessible-label: Messages.text(toast.msg);
+
+        TouchArea {
+            clicked => { root.dismiss(toast.id); }
+        }
+
+        HorizontalLayout {
+            padding: 0.625 * Theme.rem;
+            padding-left: 0.875 * Theme.rem;
+            spacing: 0.625 * Theme.rem;
+            Rectangle {
+                width: 0.4375 * Theme.rem;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.width / 2;
+                background: toast.level == ToastLevel.error ? Theme.error : toast.level == ToastLevel.success ? Theme.ok-fg : toast.level == ToastLevel.warning ? Theme.warn-fg : Theme.accent;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: Messages.text(toast.msg);
+                color: toast.level == ToastLevel.error ? Theme.error : Theme.fg;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if toast.action.key != "": Rectangle {
+                width: action-label.preferred-width + Theme.rem;
+                height: action-label.preferred-height + 0.25 * Theme.rem;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.radius-sm;
+                background: action-ta.has-hover ? Theme.selected : Theme.menu-hover;
+                accessible-role: button;
+                accessible-label: Messages.text(toast.action);
+                accessible-action-default => { root.action(toast.id); }
+                action-label := Text {
+                    text: Messages.text(toast.action);
+                    color: Theme.fg;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                action-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.action(toast.id); }
+                }
+            }
+        }
+    }
+}

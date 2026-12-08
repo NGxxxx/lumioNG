@@ -1,0 +1,128 @@
+// State + callbacks of the database screen (controllers/docs/db.rs): collections with stats and
+// bulk drop / truncate, unused-index check, relationship diagram; and the name dialogs.
+import { Msg } from "../../messages.slint";
+
+export struct DbCollRow {
+    name: string,
+    docs: string,
+    avg: string,
+    storage: string,
+    indexes: string,
+    index-size: string,
+    // "idle" | "loading" | "loaded" | "error".
+    state: string,
+    error: Msg,
+    checked: bool,
+}
+
+export struct DbIndexRow {
+    coll: string,
+    name: string,
+    keys: string,
+    size: string,
+    uses: string,
+    status: string,
+}
+
+export struct DiagramNodeData {
+    name: string,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    fields: [string],
+    more: int,
+}
+
+export struct DiagramEdgeData {
+    // SVG path commands of the line (diagram_layout::edge_geometry).
+    d: string,
+    label: string,
+    mid-x: length,
+    mid-y: length,
+    confirmed: bool,
+    selected: bool,
+}
+
+export global DbUi {
+    in property <string> db;
+    // "collections" | "indexcheck" | "diagram".
+    in-out property <string> tab: "collections";
+    in property <Msg> error;
+    // ---- collections ----
+    in property <[DbCollRow]> rows;
+    in property <string> sum-collections;
+    in property <string> sum-objects;
+    in property <string> sum-data;
+    in property <string> sum-storage;
+    in property <string> sort-col: "name";
+    in property <bool> sort-asc: true;
+    in property <int> selected;
+    in property <string> bulk-failed;
+    callback load-stats(int);
+    callback load-all();
+    callback sort(string);
+    callback toggle(int);
+    callback select-all(bool);
+    // "drop" | "truncate" | "export".
+    callback bulk(string);
+    callback open(int);
+    // ---- index check ----
+    in property <bool> check-running;
+    in property <bool> check-finished;
+    in property <int> check-done;
+    in property <int> check-total;
+    in property <int> check-low-days: -1;
+    in property <string> check-failed;
+    in property <[DbIndexRow]> check-rows;
+    callback check-start();
+    callback check-cancel();
+    callback check-open(int);
+    // ---- diagram ----
+    in property <bool> diag-running;
+    in property <bool> diag-finished;
+    in property <int> diag-done;
+    in property <int> diag-total;
+    in property <length> diag-width;
+    in property <length> diag-height;
+    in property <[DiagramNodeData]> nodes;
+    in property <[DiagramEdgeData]> edges;
+    in property <bool> diag-truncated;
+    in property <string> diag-failed;
+    // Selected edge details (-1 = none).
+    in property <int> edge-selected: -1;
+    in property <string> edge-from;
+    in property <string> edge-path;
+    in property <string> edge-to;
+    in property <bool> edge-many;
+    in property <bool> edge-confirmed;
+    in property <int> edge-percent;
+    in property <int> edge-hits;
+    in property <int> edge-sampled;
+    callback diag-start();
+    callback diag-cancel();
+    callback edge-click(int);
+    callback edge-confirm();
+    callback edge-remove();
+    callback edge-open();
+    // Removed edges ("from.path → to") with Restore; node drag; exports.
+    in property <[string]> removed;
+    callback edge-restore(int);
+    // (node index, new x, new y in canvas pixels)
+    callback node-moved(int, length, length);
+    callback export-svg();
+    callback export-png();
+    callback close();
+}
+
+// Name dialogs: new collection / rename / duplicate / new database.
+export global NameUi {
+    // "" (closed) | "new-coll" | "rename" | "duplicate" | "new-db".
+    in-out property <string> mode;
+    in-out property <string> value;
+    in-out property <string> value2;
+    in property <Msg> error;
+    in property <bool> busy;
+    callback submit();
+    callback cancel();
+}

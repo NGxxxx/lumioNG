@@ -2,7 +2,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::doc::Doc;
-use crate::js_compat::{js_string, js_to_number, stringify};
+use crate::js::{js_string, js_to_number, stringify};
 use crate::schema::get_by_path;
 
 /// An undoable write, tagged with where it happened.

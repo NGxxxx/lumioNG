@@ -1,0 +1,164 @@
+// State + callbacks of the import dialog and the export wizard (controllers/docs/import.rs,
+// controllers/docs/export.rs).
+import { Msg } from "../../messages.slint";
+import { SuggestItem } from "../../components/suggest_input.slint";
+
+export struct CsvColumnRow {
+    path: string,
+    type: string,
+    samples: string,
+}
+
+export struct SqlTableRow {
+    name: string,
+    rows: string,
+    cols: int,
+    columns: string,
+    checked: bool,
+}
+
+export struct BatchRow {
+    file: string,
+    target: string,
+    // "" (importable) | "sql" | "metadata" | "unsupported".
+    skip: string,
+    // "pending" | "running" | "done" | "failed" | "skipped" | "cancelled".
+    status: string,
+    inserted: string,
+    error: Msg,
+}
+
+export struct ImportResultRow {
+    // Table name (SQL) or "" (one file).
+    label: string,
+    inserted: string,
+    failed: string,
+    errors: [string],
+}
+
+export global ImportUi {
+    in property <string> db;
+    // "" = database-level import (several files / a folder allowed).
+    in property <string> coll;
+    in property <bool> has-picker;
+    // "setup" | "running" | "done".
+    in property <string> phase: "setup";
+    in-out property <string> path;
+    // "" (none) | "json" | "jsonl" | "bson" | "csv" | "sql" | "batch".
+    in property <string> format;
+    in property <string> size;
+    in property <bool> large;
+    in-out property <string> target;
+    // Existing collections of the database (TargetCollectionField suggestions).
+    in property <[SuggestItem]> collections;
+    in property <Msg> target-error;
+    // "" | "existing" | "new".
+    in property <string> target-notice;
+    in-out property <int> insert-mode;
+    in property <string> metadata-file;
+    in-out property <bool> restore-metadata: true;
+    // CSV
+    in-out property <int> csv-delimiter;
+    in-out property <bool> csv-parse-json: true;
+    in-out property <bool> csv-infer: true;
+    in property <bool> preview-loading;
+    in property <[CsvColumnRow]> csv-columns;
+    // SQL
+    in property <[SqlTableRow]> sql-tables;
+    in property <int> sql-selected;
+    in-out property <string> sql-target;
+    in property <Msg> sql-target-error;
+    // "" | "existing" | "new"; `sql-target-names` lists the new collections.
+    in property <string> sql-target-notice;
+    in property <string> sql-target-names;
+    // Batch (several files)
+    in property <[BatchRow]> batch;
+    in property <int> batch-importable;
+    in property <bool> batch-has-csv;
+    in property <int> batch-done;
+    // Run
+    in property <bool> can-start;
+    in property <bool> progress-known;
+    in property <int> progress-done;
+    in property <int> progress-total;
+    in property <string> current-table;
+    in property <[ImportResultRow]> results;
+    in property <bool> cancelled;
+    in property <Msg> error;
+    in property <Msg> metadata-error;
+    in property <bool> can-cancel;
+
+    callback path-entered(string);
+    callback browse();
+    callback browse-folder();
+    callback options-changed();
+    callback sql-toggle(int);
+    callback sql-select-all(bool);
+    callback batch-target-edited(int, string);
+    callback start();
+    callback cancel();
+    callback back();
+    callback another();
+    callback close();
+    // Hide the dialog; the run goes on, listed under background tasks (status bar).
+    callback background();
+}
+
+export struct PickRow {
+    // 0 database, 1 collection, 2 column (scoped export).
+    kind: int,
+    name: string,
+    checked: bool,
+    // Database rows: some but not all collections checked.
+    partial: bool,
+    // Database rows: "checked/total".
+    count: string,
+}
+
+export struct ExportRow {
+    name: string,
+    // "pending" | "running" | "done" | "error".
+    status: string,
+    error: Msg,
+    progress: string,
+}
+
+export global ExportUi {
+    // "pick" (collections to a folder) | "scoped" (one collection to a file).
+    in property <string> mode: "pick";
+    // Scoped export of rows already in memory (query results without a source collection, r222):
+    // no BSON, no metadata sidecar.
+    in property <bool> memory;
+    in property <string> ns;
+    in property <string> summary;
+    in property <bool> has-picker;
+    in-out property <string> format: "json";
+    in property <[PickRow]> items;
+    in property <int> selected;
+    in-out property <string> folder;
+    in-out property <string> file;
+    in-out property <bool> include-metadata: true;
+    // The session decrypts CSFLE fields: the exported file holds them as plain text.
+    in property <bool> csfle-notice;
+    in property <int> lossy-fields;
+    // "setup" | "running" | "done".
+    in property <string> phase: "setup";
+    in property <[ExportRow]> rows;
+    // -1 = indeterminate.
+    in property <int> percent: -1;
+    in property <int> ok-count;
+    in property <int> fail-count;
+    in property <Msg> error;
+
+    callback filter-changed(string);
+    callback toggle(int);
+    callback select-all(bool);
+    callback format-changed();
+    callback choose-folder();
+    callback choose-file();
+    callback start();
+    callback cancel();
+    callback close();
+    // Hide the dialog; the run goes on, listed under background tasks (status bar).
+    callback background();
+}

@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::js_compat::stringify;
+use crate::js::stringify;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectMode {

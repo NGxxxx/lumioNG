@@ -1,0 +1,156 @@
+// Help › About: logo, tagline, version, author, source link, licence, and the Slint attribution
+// (Slint is used under the GNU GPLv3; LumioNG is AGPL-3.0-only).
+import { AboutSlint, Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { ShellUi } from "shell_dialogs.slint";
+
+export component AboutDialog {
+    in property <string> version;
+    callback dismiss();
+
+    property <string> repo-url: "https://github.com/NGxxxx/lumioNG";
+
+    Modal {
+        width: root.width;
+        height: root.height;
+        title: @tr("menu_about" => "About");
+        dismiss => { root.dismiss(); }
+
+        VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            alignment: start;
+
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: @image-url("../../../../assets/icons/128x128.png");
+                    width: 5.5 * Theme.rem;
+                    height: 5.5 * Theme.rem;
+                    image-fit: contain;
+                    accessible-role: image;
+                    accessible-label: "LumioNG";
+                }
+            }
+
+            Text {
+                text: "LumioNG";
+                horizontal-alignment: center;
+                font-size: Theme.font-size * 2;
+                font-weight: 600;
+                color: Theme.fg;
+            }
+
+            Text {
+                text: @tr("about_dialog_tagline" => "MongoDB GUI — lightweight, fast, table-first");
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                color: Theme.muted;
+            }
+
+            Rectangle {
+                background: Theme.bg;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                GridLayout {
+                    padding: 0.875 * Theme.rem;
+                    spacing-horizontal: Theme.rem;
+                    spacing-vertical: 0.4375 * Theme.rem;
+
+                    Row {
+                        Text { text: @tr("about_dialog_label_version" => "Version"); color: Theme.muted; }
+                        Text { text: root.version; color: Theme.fg; }
+                    }
+                    Row {
+                        Text { text: @tr("about_dialog_label_build" => "Build"); color: Theme.muted; }
+                        Text { text: ShellUi.about-build; color: Theme.fg; font-family: "monospace"; }
+                    }
+                    Row {
+                        Text { text: @tr("about_dialog_label_platform" => "Platform"); color: Theme.muted; }
+                        Text { text: ShellUi.about-platform; color: Theme.fg; }
+                    }
+                    Row {
+                        // 0.6.0 showed the webview engine here; the UI toolkit replaces it (ruling 18).
+                        Text { text: "UI"; color: Theme.muted; }
+                        Text { text: ShellUi.about-ui; color: Theme.fg; }
+                    }
+                    Row {
+                        Text { text: @tr("about_dialog_label_author" => "Author"); color: Theme.muted; }
+                        Text { text: "NG"; color: Theme.fg; }
+                    }
+                    Row {
+                        Text { text: @tr("about_dialog_label_source" => "Source code"); color: Theme.muted; }
+                        Text {
+                            text: "github.com/NGxxxx/lumioNG";
+                            color: Theme.link;
+                            accessible-role: button;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Platform.open-url(root.repo-url); }
+                            }
+                        }
+                    }
+                    Row {
+                        Text { text: @tr("about_license" => "License"); color: Theme.muted; }
+                        Text { text: "AGPL-3.0-only"; color: Theme.fg; }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 0.375 * Theme.rem;
+                Text { text: "♥ " + @tr("about_dialog_sponsor" => "Support LumioNG:"); color: Theme.muted; }
+                Text {
+                    text: "Ko-fi";
+                    color: Theme.link;
+                    accessible-role: button;
+                    accessible-label: "Ko-fi";
+                    accessible-action-default => { Platform.open-url("https://ko-fi.com/ngxxxx"); }
+                    TouchArea { mouse-cursor: pointer; clicked => { Platform.open-url("https://ko-fi.com/ngxxxx"); } }
+                }
+                Text { text: "·"; color: Theme.muted; }
+                Text {
+                    text: "GitHub Sponsors";
+                    color: Theme.link;
+                    accessible-role: button;
+                    accessible-label: "GitHub Sponsors";
+                    accessible-action-default => { Platform.open-url("https://github.com/sponsors/NGxxxx"); }
+                    TouchArea { mouse-cursor: pointer; clicked => { Platform.open-url("https://github.com/sponsors/NGxxxx"); } }
+                }
+            }
+
+            Text {
+                text: @tr("about_slint_attribution" => "LumioNG is built with Slint, used under the GNU GPLv3.");
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                color: Theme.muted;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                AboutSlint {
+                    max-width: 18 * Theme.rem;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: 0.5 * Theme.rem;
+                // Copies the build facts for a bug report ("Copied" for 1.5 s).
+                Button {
+                    text: ShellUi.about-copied ? @tr("about_dialog_copied" => "Copied") : @tr("about_dialog_copy" => "Copy info");
+                    accessible-label: @tr("about_dialog_copy" => "Copy info");
+                    clicked => { ShellUi.about-copy(); }
+                }
+                Button {
+                    text: @tr("common_close" => "Close");
+                    primary: true;
+                    clicked => { root.dismiss(); }
+                }
+            }
+        }
+    }
+}

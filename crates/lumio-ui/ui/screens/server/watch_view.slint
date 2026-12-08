@@ -1,0 +1,644 @@
+// Watch tab (port of WatchTab / WatchChanges / WatchQueries / WatchNotice): "Data changes" follows a
+// change stream, "Queries" the database profiler. Both record while the tab is open (also in the
+// background) until paused or closed. State lives in controllers/server/watch.rs.
+import { Button, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages, Msg } from "../../messages.slint";
+import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";
+import { LinkButton } from "../../widgets.slint";
+import { Tooltip } from "../../components/tooltip.slint";
+
+export global WatchUi {
+    // "db.coll", "db" or "" (whole deployment).
+    in property <string> scope;
+    in property <string> db;
+    in property <string> coll;
+    // "changes" | "queries".
+    in property <string> mode: "changes";
+    callback set-mode(string);
+    in property <bool> changes-live;
+    in property <bool> queries-live;
+
+    // ---- data changes ----
+    // "starting" | "recording" | "paused" | "standalone" | "error" | "ended".
+    in property <string> status;
+    in property <Msg> error;
+    in property <bool> denied;
+    // Per operation (insert, update, replace, delete, other): count and shown.
+    in property <[int]> op-counts: [0, 0, 0, 0, 0];
+    in property <[bool]> op-on: [true, true, true, true, true];
+    callback toggle-op(int);
+    callback solo-op(int);
+    in-out property <string> search;
+    callback search-changed(string);
+    in property <[TableRow]> rows;
+    in property <int> total;
+    in property <int> dropped;
+    in-out property <int> selected: -1;
+    callback select(int);
+    callback toggle();
+    callback clear();
+    callback export();
+    // ---- selected event ----
+    in property <string> d-head;
+    in property <string> d-id;
+    // The selected event's document can be opened (not a delete); the document after an update.
+    in property <bool> d-can-open;
+    in property <string> d-after;
+    callback copy-id();
+    callback open-doc();
+    callback q-copy();
+    callback q-open();
+    // "changes" | "history" | "json".
+    in property <string> d-tab: "changes";
+    callback set-d-tab(string);
+    in property <Msg> d-caption;
+    in property <bool> d-caption-warn;
+    in property <[TableRow]> d-changes;
+    // Whole-document text (insert / delete / after) and the raw event JSON.
+    in property <string> d-doc;
+    in property <string> d-json;
+    in property <[TableRow]> d-history;
+
+    // ---- queries (profiler) ----
+    // "idle" | "starting" | "recording" | "paused" | "unavailable" | "error".
+    in property <string> q-status;
+    // "deployment" | "mongos" | "readOnly" | "denied" | "unsupported" (when unavailable).
+    in property <string> q-unavailable;
+    in property <string> q-unavailable-detail;
+    in property <Msg> q-error;
+    in-out property <bool> q-capture-all: true;
+    in-out property <string> q-slowms: "100";
+    callback q-start();
+    callback q-toggle();
+    callback q-clear();
+    callback q-export();
+    // read, write, other
+    in property <[int]> q-kind-counts: [0, 0, 0];
+    in property <[bool]> q-kind-on: [true, true, true];
+    callback q-toggle-kind(int);
+    callback q-solo-kind(int);
+    // Queries that would show the "missing index?" hint.
+    in property <int> q-needs-index-count;
+    in-out property <bool> q-needs-index;
+    callback q-needs-index-changed(bool);
+    in-out property <string> q-search;
+    callback q-search-changed(string);
+    in property <[TableRow]> q-rows;
+    in property <int> q-total;
+    in property <int> q-dropped;
+    in-out property <int> q-selected: -1;
+    callback q-select(int);
+    // Plan, docs read, keys read, returned, changed of the selected query (empty = none selected).
+    in property <[string]> q-metrics;
+    in property <Msg> q-hint;
+    in property <string> q-command;
+    in property <string> q-json;
+    // "command" | "json".
+    in property <string> q-tab: "command";
+    callback q-set-tab(string);
+}
+
+// A filter pill with a count; struck through (dimmed) when off.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <int> count;
+    in property <bool> on: true;
+    in property <color> dot: Theme.accent;
+    callback toggled();
+    callback solo();
+    // Hover hint.
+    in property <string> tip;
+    height: 1.5 * Theme.rem;
+    width: row.preferred-width + 1 * Theme.rem;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: area.has-hover ? Theme.hover : Theme.panel;
+    opacity: root.on ? 1 : 0.45;
+    accessible-role: checkbox;
+    accessible-checked: root.on;
+    accessible-label: root.text;
+    accessible-action-default => { root.toggled(); }
+    row := HorizontalLayout {
+        x: 0.5 * Theme.rem;
+        spacing: 0.3125 * Theme.rem;
+        Rectangle {
+            width: 0.4375 * Theme.rem;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: root.dot;
+        }
+        Text { text: root.text; color: Theme.fg; vertical-alignment: center; font-size: Theme.font-size * 0.9; }
+        Text { text: root.count; color: Theme.muted; vertical-alignment: center; font-size: Theme.font-size * 0.9; }
+    }
+    // Alt / Ctrl / Cmd + click shows only this one, like a double-click.
+    property <bool> modified;
+    area := TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.modified = e.modifiers.alt || e.modifiers.control || e.modifiers.meta;
+            }
+        }
+        clicked => {
+            if root.modified { root.solo(); } else { root.toggled(); }
+        }
+        double-clicked => { root.solo(); }
+    }
+    if root.tip != "": Tooltip { text: root.tip; shown: area.has-hover; below: true; host-width: root.width; host-height: root.height; }
+}
+
+// A live event table, newest row at the bottom: it follows new rows while
+// scrolled to the end; rows that arrive while the user reads further up (or after picking a row) are
+// counted on a "↓ N new" pill that jumps back to the newest.
+component FollowTable inherits Rectangle {
+    in property <[string]> columns;
+    in property <[float]> widths;
+    in property <[TableRow]> rows;
+    in property <string> accessible-name;
+    in-out property <int> selected: -1;
+    callback select(int);
+    property <length> row-h: 1.75 * Theme.rem;
+    property <bool> follow: true;
+    property <int> seen;
+    property <int> unseen: root.follow ? 0 : max(0, root.rows.length - root.seen);
+    property <length> end-y: min(0px, t.view-height - root.rows.length * root.row-h);
+    changed rows => {
+        if root.follow {
+            t.scroll-y = root.end-y;
+            root.seen = root.rows.length;
+        }
+    }
+    function jump() {
+        root.follow = true;
+        t.scroll-y = root.end-y;
+        root.seen = root.rows.length;
+    }
+    t := ServerTable {
+        width: 100%;
+        height: 100%;
+        accessible-name: root.accessible-name;
+        columns: root.columns;
+        widths: root.widths;
+        rows: root.rows;
+        selectable: true;
+        selected <=> root.selected;
+        activated(r) => { root.select(r); }
+        changed selected => {
+            // Picking a row holds the list where it is.
+            if self.selected >= 0 { root.follow = false; }
+            root.select(self.selected);
+        }
+        changed scroll-y => {
+            root.follow = self.scroll-y <= root.end-y + root.row-h;
+            if root.follow { root.seen = root.rows.length; }
+        }
+    }
+    if root.unseen > 0: Rectangle {
+        width: pill.preferred-width + 1.25 * Theme.rem;
+        height: 1.75 * Theme.rem;
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 0.75 * Theme.rem;
+        border-radius: self.height / 2;
+        background: pill-area.has-hover ? Theme.link : Theme.accent;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #00000040;
+        accessible-role: button;
+        accessible-label: pill.text;
+        accessible-action-default => { root.jump(); }
+        pill := Text {
+            text: "↓ " + @tr("watch_new_events" => "{0} new", root.unseen);
+            color: Theme.on-accent;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        pill-area := TouchArea { clicked => { root.jump(); } }
+    }
+}
+
+// Explains why a mode can't run here and what to do.
+component Notice inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <string> detail;
+    background: Theme.app-bg;
+    border-radius: Theme.radius;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    VerticalLayout {
+        padding: Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        Text { text: root.title; color: Theme.fg; font-weight: 600; wrap: word-wrap; }
+        Text { text: root.body; color: Theme.fg; wrap: word-wrap; }
+        if root.detail != "": Text { text: root.detail; color: Theme.muted; font-family: "monospace"; wrap: word-wrap; }
+        @children
+    }
+}
+
+component Mono inherits ScrollView {
+    in property <string> content;
+    Text {
+        text: root.content;
+        color: Theme.fg;
+        font-family: "monospace";
+        wrap: word-wrap;
+        accessible-role: text;
+    }
+}
+
+component Bar inherits HorizontalLayout {
+    padding-left: 0.625 * Theme.rem;
+    padding-right: 0.625 * Theme.rem;
+    padding-top: 0.375 * Theme.rem;
+    padding-bottom: 0.375 * Theme.rem;
+    spacing: 0.625 * Theme.rem;
+}
+
+component ModeSwitch inherits HorizontalLayout {
+    spacing: 0.625 * Theme.rem;
+    Segmented {
+        accessible-name: @tr("watch_mode_label" => "What to watch");
+        labels: [
+            @tr("watch_mode_changes" => "Data changes") + (WatchUi.changes-live ? " ●" : ""),
+            @tr("watch_mode_queries" => "Queries") + (WatchUi.queries-live ? " ●" : ""),
+        ];
+        current: WatchUi.mode == "queries" ? 1 : 0;
+        choose(i) => { WatchUi.set-mode(i == 1 ? "queries" : "changes"); }
+    }
+    Text {
+        text: WatchUi.scope == "" ? @tr("watch_scope_deployment" => "Whole deployment") : WatchUi.scope;
+        color: Theme.fg;
+        font-family: "monospace";
+        vertical-alignment: center;
+        overflow: elide;
+        max-width: 16 * Theme.rem;
+    }
+}
+
+component StateText inherits Text {
+    in property <string> status;
+    text: root.status == "recording" ? "● " + @tr("watch_status_recording" => "Recording")
+        : root.status == "starting" ? @tr("watch_status_starting" => "Starting…")
+        : root.status == "paused" ? @tr("watch_status_paused" => "Paused")
+        : root.status == "ended" ? @tr("watch_status_ended" => "Stream ended")
+        : root.status == "idle" ? @tr("watch_q_status_off" => "Profiler off")
+        : root.status == "unavailable" || root.status == "standalone" ? @tr("watch_status_unavailable" => "Unavailable")
+        : @tr("watch_status_stopped" => "Stopped");
+    color: root.status == "recording" ? Theme.error : Theme.muted;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+component ChangesPane inherits VerticalLayout {
+    property <string> chip-tip: @tr("watch_op_chip_hint" => "Click to show/hide · double-click (or Alt+click) to show only this");
+    property <bool> live: WatchUi.status == "recording" || WatchUi.status == "starting";
+    Bar {
+        ModeSwitch { }
+        Rectangle { horizontal-stretch: 1; }
+        StateText { status: WatchUi.status; }
+        Button {
+            text: root.live ? @tr("watch_pause" => "Pause") : @tr("watch_record" => "Record");
+            primary: !root.live;
+            clicked => { WatchUi.toggle(); }
+        }
+        Button {
+            text: @tr("watch_clear" => "Clear");
+            enabled: WatchUi.total > 0;
+            clicked => { WatchUi.clear(); }
+        }
+        Button {
+            text: @tr("watch_export" => "Export JSON");
+            enabled: WatchUi.total > 0;
+            clicked => { WatchUi.export(); }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    if WatchUi.status == "standalone": Notice {
+        title: @tr("watch_standalone_title" => "Change streams need a replica set");
+        body: @tr("watch_standalone_body" => "This server is a standalone mongod, which has no oplog to read changes from. For local debugging, restart it as a one-member replica set (keeps your data), then initiate it once:");
+        detail: "mongod --replSet rs0 …\nmongosh --eval \"rs.initiate()\"";
+    }
+    if WatchUi.status == "error" && WatchUi.denied: Notice {
+        title: @tr("watch_changes_denied_title" => "No permission to watch changes");
+        body: @tr("watch_changes_denied_body" => "This user can't open a change stream on {0}. It needs the changeStream and find actions there — for example the read role on the database.", WatchUi.scope == "" ? @tr("watch_scope_deployment" => "Whole deployment") : WatchUi.scope);
+        detail: Messages.text(WatchUi.error);
+    }
+    if WatchUi.status == "error" && !WatchUi.denied: HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        padding: 0.375 * Theme.rem;
+        ErrorStrip { horizontal-stretch: 1; text: Messages.text(WatchUi.error); }
+        Button { text: @tr("watch_retry" => "Try again"); clicked => { WatchUi.toggle(); } }
+    }
+    if WatchUi.dropped > 0: Text {
+        text: @tr("watch_dropped" => "{0} older events were dropped to keep memory in check.", WatchUi.dropped);
+        color: Theme.warn-fg;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        padding: 0.375 * Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        accessible-role: groupbox;
+        accessible-label: @tr("watch_filter_ops" => "Operations shown");
+        Chip { text: @tr("watch_op_insert" => "Insert"); tip: root.chip-tip; count: WatchUi.op-counts[0]; on: WatchUi.op-on[0]; dot: Theme.ok-fg; toggled => { WatchUi.toggle-op(0); } solo => { WatchUi.solo-op(0); } }
+        Chip { text: @tr("watch_op_update" => "Update"); tip: root.chip-tip; count: WatchUi.op-counts[1]; on: WatchUi.op-on[1]; dot: Theme.accent; toggled => { WatchUi.toggle-op(1); } solo => { WatchUi.solo-op(1); } }
+        Chip { text: @tr("watch_op_replace" => "Replace"); tip: root.chip-tip; count: WatchUi.op-counts[2]; on: WatchUi.op-on[2]; dot: Theme.warn-fg; toggled => { WatchUi.toggle-op(2); } solo => { WatchUi.solo-op(2); } }
+        Chip { text: @tr("watch_op_delete" => "Delete"); tip: root.chip-tip; count: WatchUi.op-counts[3]; on: WatchUi.op-on[3]; dot: Theme.error; toggled => { WatchUi.toggle-op(3); } solo => { WatchUi.solo-op(3); } }
+        Chip { text: @tr("watch_op_other" => "Other"); tip: root.chip-tip; count: WatchUi.op-counts[4]; on: WatchUi.op-on[4]; dot: Theme.muted; toggled => { WatchUi.toggle-op(4); } solo => { WatchUi.solo-op(4); } }
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> WatchUi.search;
+            placeholder-text: @tr("watch_search_placeholder" => "Filter by _id or field…");
+            accessible-label: @tr("watch_search_placeholder" => "Filter by _id or field…");
+            edited(t) => { WatchUi.search-changed(t); }
+        }
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            if WatchUi.rows.length == 0: Text {
+                vertical-stretch: 1;
+                text: WatchUi.total > 0 ? @tr("watch_no_match" => "No events match the filter.")
+                    : WatchUi.status == "recording" ? @tr("watch_waiting" => "Waiting for changes in {0}… run your app or make a write.", WatchUi.scope == "" ? @tr("watch_scope_deployment" => "Whole deployment") : WatchUi.scope)
+                    : WatchUi.status == "paused" ? @tr("watch_paused_empty" => "Paused. Press Record to capture changes.") : "";
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if WatchUi.rows.length > 0: FollowTable {
+                vertical-stretch: 1;
+                accessible-name: @tr("watch_events_label" => "Change events");
+                columns: [@tr("watch_col_time" => "Time"), @tr("watch_col_op" => "Operation"), @tr("watch_col_ns" => "Collection"), "_id", @tr("watch_col_changes" => "Changes")];
+                widths: [7, 6, 10, 10, 0];
+                rows: WatchUi.rows;
+                selected <=> WatchUi.selected;
+                select(r) => { WatchUi.select(r); }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            padding: 0.625 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            if WatchUi.d-head == "": Text {
+                text: @tr("watch_select_hint" => "Select an event to see what changed and the document's history.");
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            if WatchUi.d-head != "": VerticalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { text: WatchUi.d-head; color: Theme.fg; font-weight: 600; overflow: elide; }
+                if WatchUi.d-id != "": HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    Text { horizontal-stretch: 1; text: "_id " + WatchUi.d-id; color: Theme.muted; font-family: "monospace"; overflow: elide; }
+                    LinkButton { text: @tr("watch_copy_id" => "Copy _id"); clicked => { WatchUi.copy-id(); } }
+                    if WatchUi.d-can-open: LinkButton { text: @tr("watch_open_doc" => "Open document"); clicked => { WatchUi.open-doc(); } }
+                }
+                Segmented {
+                    labels: [@tr("watch_tab_changes" => "Changes"), @tr("watch_tab_history" => "History ({0})", WatchUi.d-history.length), @tr("watch_tab_json" => "Event JSON")];
+                    current: WatchUi.d-tab == "history" ? 1 : WatchUi.d-tab == "json" ? 2 : 0;
+                    choose(i) => { WatchUi.set-d-tab(i == 1 ? "history" : i == 2 ? "json" : "changes"); }
+                }
+                if WatchUi.d-tab == "changes" && WatchUi.d-caption.key + WatchUi.d-caption.arg != "": Text {
+                    text: Messages.text(WatchUi.d-caption);
+                    color: WatchUi.d-caption-warn ? Theme.warn-fg : Theme.muted;
+                    wrap: word-wrap;
+                }
+                if WatchUi.d-tab == "changes" && WatchUi.d-changes.length > 0: ServerTable {
+                    vertical-stretch: 1;
+                    accessible-name: @tr("watch_tab_changes" => "Changes");
+                    columns: [@tr("watch_col_field" => "Field"), @tr("watch_col_before" => "Before"), @tr("watch_col_after" => "After")];
+                    widths: [8, 0, 0];
+                    rows: WatchUi.d-changes;
+                }
+                if WatchUi.d-tab == "changes" && WatchUi.d-doc != "": Mono { vertical-stretch: 1; content: WatchUi.d-doc; }
+                if WatchUi.d-tab == "changes" && WatchUi.d-after != "": Text { text: @tr("watch_doc_after" => "Document after this change"); color: Theme.muted; }
+                if WatchUi.d-tab == "changes" && WatchUi.d-after != "": Mono { vertical-stretch: 1; content: WatchUi.d-after; }
+                if WatchUi.d-tab == "history": Text {
+                    text: @tr("watch_history_note" => "Only changes captured while this tab was recording are listed.");
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+                if WatchUi.d-tab == "history": ServerTable {
+                    vertical-stretch: 1;
+                    accessible-name: @tr("watch_tab_history" => "History ({0})", WatchUi.d-history.length);
+                    columns: [@tr("watch_col_time" => "Time"), @tr("watch_col_op" => "Operation"), @tr("watch_col_changes" => "Changes")];
+                    widths: [7, 6, 0];
+                    rows: WatchUi.d-history;
+                }
+                if WatchUi.d-tab == "json": Mono { vertical-stretch: 1; content: WatchUi.d-json; }
+            }
+            if WatchUi.d-head == "": Rectangle { vertical-stretch: 1; }
+        }
+    }
+}
+
+component QueriesPane inherits VerticalLayout {
+    property <string> chip-tip: @tr("watch_op_chip_hint" => "Click to show/hide · double-click (or Alt+click) to show only this");
+    property <bool> live: WatchUi.q-status == "recording" || WatchUi.q-status == "starting";
+    property <bool> listing: WatchUi.q-status != "idle" && WatchUi.q-status != "unavailable";
+    Bar {
+        ModeSwitch { }
+        Rectangle { horizontal-stretch: 1; }
+        StateText { status: WatchUi.q-status; }
+        if WatchUi.q-status == "recording" || WatchUi.q-status == "paused": Text {
+            text: WatchUi.q-capture-all ? @tr("watch_q_capture_all_short" => "every query") : @tr("watch_q_capture_slow_short" => "slower than {0} ms", WatchUi.q-slowms);
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+        if root.listing: Button {
+            text: root.live ? @tr("watch_pause" => "Pause") : @tr("watch_record" => "Record");
+            primary: !root.live;
+            clicked => { WatchUi.q-toggle(); }
+        }
+        if root.listing: Button {
+            text: @tr("watch_clear" => "Clear");
+            enabled: WatchUi.q-total > 0;
+            clicked => { WatchUi.q-clear(); }
+        }
+        if root.listing: Button {
+            text: @tr("watch_export" => "Export JSON");
+            enabled: WatchUi.q-total > 0;
+            clicked => { WatchUi.q-export(); }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.border; }
+    if WatchUi.q-status == "unavailable" && WatchUi.q-unavailable == "deployment": Notice {
+        title: @tr("watch_q_deployment_title" => "Pick a database to watch queries");
+        body: @tr("watch_q_deployment_body" => "The profiler is turned on per database. Open Watch from a database or collection (right-click it in the tree) to follow its queries.");
+    }
+    if WatchUi.q-status == "unavailable" && WatchUi.q-unavailable == "mongos": Notice {
+        title: @tr("watch_q_mongos_title" => "Not available through mongos");
+        body: @tr("watch_q_mongos_body" => "On a sharded cluster the profiler runs on each shard, not on mongos. Connect directly to a shard's primary to watch its queries.");
+    }
+    if WatchUi.q-status == "unavailable" && WatchUi.q-unavailable == "readOnly": Notice {
+        title: @tr("watch_q_readonly_title" => "This connection is read-only");
+        body: @tr("watch_q_readonly_body" => "Watching queries turns the database profiler on, which changes a server setting. Use a connection that isn't marked read-only.");
+    }
+    if WatchUi.q-status == "unavailable" && WatchUi.q-unavailable == "denied": Notice {
+        title: @tr("watch_q_denied_title" => "No permission to turn the profiler on");
+        body: @tr("watch_q_denied_body" => "This user can't change profiling on {0}. It needs the enableProfiler action — for example the dbAdmin role on that database.", WatchUi.db);
+        detail: WatchUi.q-unavailable-detail;
+    }
+    if WatchUi.q-status == "unavailable" && WatchUi.q-unavailable == "unsupported": Notice {
+        title: @tr("watch_q_unsupported_title" => "This server doesn't offer the profiler");
+        body: @tr("watch_q_unsupported_body" => "Some hosted servers (such as Atlas shared tiers and serverless) don't allow the database profiler. Use the provider's own query insights instead.");
+        detail: WatchUi.q-unavailable-detail;
+    }
+    if WatchUi.q-status == "idle": Notice {
+        title: @tr("watch_q_start_title" => "Watch queries on {0}", WatchUi.db);
+        body: @tr("watch_q_start_body" => "Turns on the database profiler and lists every query as it runs: how long it took, whether it used an index, and how many documents it read.");
+        Text { text: @tr("watch_q_capture_label" => "What to record"); color: Theme.muted; }
+        CheckBox {
+            text: @tr("watch_q_capture_all" => "Every query");
+            checked: WatchUi.q-capture-all;
+            toggled => { WatchUi.q-capture-all = true; }
+        }
+        Text { text: @tr("watch_q_capture_all_hint" => "The full picture while you debug. Adds some load — best on dev or test servers."); color: Theme.muted; wrap: word-wrap; }
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            CheckBox {
+                text: @tr("watch_q_capture_slow_prefix" => "Only queries slower than");
+                checked: !WatchUi.q-capture-all;
+                toggled => { WatchUi.q-capture-all = false; }
+            }
+            LineEdit {
+                width: 6 * Theme.rem;
+                text <=> WatchUi.q-slowms;
+                input-type: number;
+                accessible-label: "slowms";
+            }
+            Text { text: "ms"; color: Theme.muted; vertical-alignment: center; }
+        }
+        Text { text: @tr("watch_q_capture_slow_hint" => "Lighter. The threshold (slowms) applies to the whole server while recording."); color: Theme.muted; wrap: word-wrap; }
+        if WatchUi.coll != "": Text { text: @tr("watch_q_coll_note" => "The profiler is turned on for all of {0}; only queries on {1} are listed.", WatchUi.db, WatchUi.coll); color: Theme.muted; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: start;
+            Button { text: @tr("watch_q_start" => "Turn on profiler and start"); primary: true; clicked => { WatchUi.q-start(); } }
+        }
+        Text { text: @tr("watch_q_restore_note" => "Pausing or closing this tab puts the previous profiler setting back."); color: Theme.muted; wrap: word-wrap; }
+    }
+    if WatchUi.q-status == "error": ErrorStrip { text: Messages.text(WatchUi.q-error); }
+    if root.listing && WatchUi.q-dropped > 0: Text {
+        text: @tr("watch_dropped" => "{0} older events were dropped to keep memory in check.", WatchUi.q-dropped);
+        color: Theme.warn-fg;
+    }
+    if root.listing: HorizontalLayout {
+        padding: 0.375 * Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        accessible-role: groupbox;
+        accessible-label: @tr("watch_q_filter_kinds" => "Query types shown");
+        Chip { text: @tr("watch_q_kind_read" => "Reads"); tip: root.chip-tip; count: WatchUi.q-kind-counts[0]; on: WatchUi.q-kind-on[0]; dot: Theme.accent; toggled => { WatchUi.q-toggle-kind(0); } solo => { WatchUi.q-solo-kind(0); } }
+        Chip { text: @tr("watch_q_kind_write" => "Writes"); tip: root.chip-tip; count: WatchUi.q-kind-counts[1]; on: WatchUi.q-kind-on[1]; dot: Theme.warn-fg; toggled => { WatchUi.q-toggle-kind(1); } solo => { WatchUi.q-solo-kind(1); } }
+        Chip { text: @tr("watch_q_kind_other" => "Other"); tip: root.chip-tip; count: WatchUi.q-kind-counts[2]; on: WatchUi.q-kind-on[2]; dot: Theme.muted; toggled => { WatchUi.q-toggle-kind(2); } solo => { WatchUi.q-solo-kind(2); } }
+        // Chip button with its hint (a std CheckBox reports no hover for the tooltip).
+        Rectangle {
+            height: 1.5 * Theme.rem;
+            width: needs-row.preferred-width + 1 * Theme.rem;
+            border-radius: self.height / 2;
+            border-width: 1px;
+            border-color: WatchUi.q-needs-index ? Theme.warn-fg : Theme.border;
+            background: needs-area.has-hover ? Theme.hover : Theme.panel;
+            accessible-role: checkbox;
+            accessible-checked: WatchUi.q-needs-index;
+            accessible-label: @tr("watch_q_needs_index" => "Missing index?");
+            accessible-action-default => {
+                WatchUi.q-needs-index = !WatchUi.q-needs-index;
+                WatchUi.q-needs-index-changed(WatchUi.q-needs-index);
+            }
+            needs-row := HorizontalLayout {
+                x: 0.5 * Theme.rem;
+                Text {
+                    text: (WatchUi.q-needs-index ? "☑ " : "☐ ") + @tr("watch_q_needs_index" => "Missing index?") + "  " + WatchUi.q-needs-index-count;
+                    color: Theme.fg;
+                    font-size: Theme.font-size * 0.9;
+                    vertical-alignment: center;
+                }
+            }
+            needs-area := TouchArea {
+                clicked => {
+                    WatchUi.q-needs-index = !WatchUi.q-needs-index;
+                    WatchUi.q-needs-index-changed(WatchUi.q-needs-index);
+                }
+            }
+            Tooltip { text: @tr("watch_q_needs_index_hint" => "Only queries that scanned the whole collection or read far more documents than they returned"); shown: needs-area.has-hover; below: true; host-width: parent.width; host-height: parent.height; }
+        }
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> WatchUi.q-search;
+            placeholder-text: @tr("watch_q_search_placeholder" => "Filter by collection, command or filter…");
+            accessible-label: @tr("watch_q_search_placeholder" => "Filter by collection, command or filter…");
+            edited(t) => { WatchUi.q-search-changed(t); }
+        }
+    }
+    if root.listing: HorizontalLayout {
+        vertical-stretch: 1;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            if WatchUi.q-rows.length == 0: Text {
+                vertical-stretch: 1;
+                text: WatchUi.q-total > 0 ? @tr("watch_no_match" => "No events match the filter.") : WatchUi.q-status == "recording" ? @tr("watch_q_waiting" => "Waiting for queries… run your app.") : "";
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if WatchUi.q-rows.length > 0: FollowTable {
+                vertical-stretch: 1;
+                accessible-name: @tr("watch_q_list_label" => "Profiled queries");
+                columns: [@tr("watch_col_time" => "Time"), @tr("watch_q_col_duration" => "Took"), @tr("watch_q_col_command" => "Command"), @tr("watch_col_ns" => "Collection"), @tr("watch_q_col_plan" => "Plan"), @tr("watch_q_col_docs" => "Read → out")];
+                widths: [7, 5, 6, 0, 8, 7];
+                rows: WatchUi.q-rows;
+                selected <=> WatchUi.q-selected;
+                select(r) => { WatchUi.q-select(r); }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            padding: 0.625 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            if WatchUi.q-metrics.length == 0: Text {
+                text: @tr("watch_q_select_hint" => "Select a query to see its plan, what it read and the full command.");
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            if WatchUi.q-metrics.length > 0: VerticalLayout {
+                spacing: 0.5 * Theme.rem;
+                for label[i] in [@tr("watch_q_m_plan" => "Plan"), @tr("watch_q_m_docs" => "Docs read"), @tr("watch_q_m_keys" => "Keys read"), @tr("watch_q_m_returned" => "Returned"), @tr("watch_q_m_affected" => "Changed")]: HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    Text { width: 7 * Theme.rem; text: label; color: Theme.muted; }
+                    Text { text: WatchUi.q-metrics[i]; color: Theme.fg; font-family: "monospace"; overflow: elide; }
+                }
+                if WatchUi.q-hint.key != "": Text { text: Messages.text(WatchUi.q-hint); color: Theme.warn-fg; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    alignment: start;
+                    LinkButton { text: @tr("watch_q_copy" => "Copy"); clicked => { WatchUi.q-copy(); } }
+                    LinkButton { text: @tr("watch_q_open" => "Open in Query tab"); clicked => { WatchUi.q-open(); } }
+                }
+                Segmented {
+                    labels: [@tr("watch_q_tab_command" => "Command"), @tr("watch_q_tab_json" => "Profiler JSON")];
+                    current: WatchUi.q-tab == "json" ? 1 : 0;
+                    choose(i) => { WatchUi.q-set-tab(i == 1 ? "json" : "command"); }
+                }
+                Mono { vertical-stretch: 1; content: WatchUi.q-tab == "json" ? WatchUi.q-json : WatchUi.q-command; }
+            }
+            if WatchUi.q-metrics.length == 0: Rectangle { vertical-stretch: 1; }
+        }
+    }
+    if !root.listing: Rectangle { vertical-stretch: 1; }
+}
+
+export component WatchView inherits Rectangle {
+    if WatchUi.mode != "queries": ChangesPane {
+        width: parent.width;
+        height: parent.height;
+    }
+    if WatchUi.mode == "queries": QueriesPane {
+        width: parent.width;
+        height: parent.height;
+    }
+}

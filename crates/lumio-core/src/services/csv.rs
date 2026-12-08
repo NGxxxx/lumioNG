@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 const CSV_PREVIEW_ROWS: usize = 30;
 
 fn open_file(path: &str) -> Result<BufReader<std::fs::File>, AppError> {
-    let file = std::fs::File::open(path).map_err(|e| AppError::Io(e.to_string()))?;
+    let file = std::fs::File::open(path).map_err(AppError::io)?;
     Ok(BufReader::new(file))
 }
 pub async fn csv_import_preview(
@@ -25,7 +25,7 @@ pub async fn csv_import_preview(
         preview_columns(reader, delimiter, CSV_PREVIEW_ROWS, &infer_opts).map_err(AppError::Parse)
     })
     .await
-    .map_err(|e| AppError::Io(e.to_string()))?
+    .map_err(AppError::io)?
 }
 
 const CSV_IMPORT_BATCH: usize = 1000;
@@ -82,7 +82,7 @@ pub async fn csv_import_commit(
             count_csv_rows(reader, delimiter).map_err(AppError::Parse)
         })
         .await
-        .map_err(|e| AppError::Io(e.to_string()))??;
+        .map_err(AppError::io)??;
 
         let client = state.client(&session_id).await?;
         let collection = client.database(&db).collection::<Document>(&coll);

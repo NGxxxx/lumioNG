@@ -3,7 +3,7 @@
 use serde_json::{Map, Value};
 
 use crate::extjson::{bson_type_of, container_kind, date_iso_from_ext, describe_value, BsonType, ContainerKind};
-use crate::js_compat::{civil_from_ms, clip_utf16, longer_than_utf16, parse_iso_ms, utf16_len};
+use crate::js::{civil_from_ms, clip_utf16, longer_than_utf16, parse_iso_ms, utf16_len};
 
 /// Default preview length (UTF-16 units), as used by the legacy grid.
 pub const DEFAULT_PREVIEW_MAX: usize = 120;

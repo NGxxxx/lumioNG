@@ -6,62 +6,12 @@
 //! `validateConnectFields`, `currentUri`, `sshConnectInput`, `httpProxyInput`): same defaults,
 //! same validation order, same URI.
 //!
-//! # Wiring in the app (lumio-domain does not depend on lumio-core)
+//! [`SavedProfile`] has the camelCase JSON shape of core's `registry::SavedConnection` (unknown
+//! fields are ignored), so the app converts with a JSON round-trip (`lumio-app/src/conn_form.rs`).
+//! The `*_enc` values are what `list_connections` returns, obfuscated with [`crate::secret`] (a
+//! sealed value the vault could not open is `""`); this module de-obfuscates them.
 //!
-//! [`SavedProfile`] has the same camelCase JSON shape as core's `registry::SavedConnection`
-//! (unknown fields such as `uri`, `lastConnectedAt`, `secretsInKeychain`, `mcpAccess` are
-//! ignored), so the shortest mapping is:
-//!
-//! ```ignore
-//! let input: SavedProfile = serde_json::from_value(serde_json::to_value(&saved)?)?;
-//! ```
-//!
-//! Field by field, if the app prefers no JSON round-trip (`saved: SavedConnection`):
-//!
-//! | `SavedProfile`                          | from `SavedConnection`                           |
-//! |-----------------------------------------|--------------------------------------------------|
-//! | `id`                                    | `id`                                             |
-//! | `label`, `scheme`, `host`               | `label`, `scheme`, `host`                        |
-//! | `port`                                  | `port` (`Option<u16>`)                           |
-//! | `auth_method`, `user`, `auth_source`    | same names                                       |
-//! | `replica_set`, `tls`, `extra_options`   | same names                                       |
-//! | `read_only`                             | `read_only`                                      |
-//! | `tls_certificate_key_file`              | `tls_certificate_key_file`                       |
-//! | `ssh_enabled`, `ssh_host`, `ssh_port`   | same names (`ssh_port: u16`)                     |
-//! | `ssh_user`, `ssh_auth_method`           | same names                                       |
-//! | `ssh_private_key_path`, `ssh_local_port`| same names (`ssh_local_port: Option<u16>`)       |
-//! | `environment`, `color`                  | same names                                       |
-//! | `proxy_type`, `proxy_host`, `proxy_port`, `proxy_user` | same names (`proxy_port: Option<u16>`) |
-//! | `gssapi_service_name/realm/canonicalize`| same names                                       |
-//! | `oidc_mode`, `oidc_environment`, `oidc_token_resource` | same names                        |
-//! | `password_enc`                          | `password_enc`                                   |
-//! | `tls_certificate_key_file_password_enc` | `tls_certificate_key_file_password_enc`          |
-//! | `ssh_password_enc`, `ssh_passphrase_enc`| same names                                       |
-//! | `proxy_password_enc`                    | `proxy_password_enc`                             |
-//! | `aws_session_token_enc`                 | `aws_session_token_enc`                          |
-//!
-//! The `*_enc` values are exactly what `list_connections` returns: obfuscated with
-//! [`crate::secret`] (whether they came from the file, the keychain or the opened vault; a sealed
-//! value the vault could not open comes back as `""`). This module de-obfuscates them.
-//!
-//! Then, with `plan = plan_connect(&input)?`:
-//!
-//! ```ignore
-//! let ssh = plan.ssh.map(|s| SshTunnelConfig {
-//!     enabled: true, host: s.host, port: s.port, user: s.user,
-//!     auth_method: s.auth_method.as_str().to_string(), password: s.password,
-//!     private_key_path: s.private_key_path, passphrase: s.passphrase, local_port: s.local_port,
-//! });
-//! let proxy = plan.proxy.map(|p| ProxyConfig {
-//!     kind: p.kind.as_str().to_string(), host: p.host, port: p.port, user: p.user, password: p.password,
-//! });
-//! connect(app, session_id, plan.uri, plan.read_only, ssh, Some(plan.label),
-//!         Some(plan.environment), proxy, Some(plan.connection_id), state).await
-//! ```
-//!
-//! Not covered here (not pure or not part of `connect`): MCP access (`clamp_mcp_access` already
-//! exists in core `registry`), session color allocation (`crate::session::alloc_color`), vault
-//! unlock prompts.
+//! Not covered (not pure or not part of `connect`): MCP access, session colors, vault prompts.
 
 use crate::connections::{
     aws_credential_problem, local_port_or_null, validate_profile, validate_proxy, validate_ssh, AwsCredentialProblem, SshAuthMethod,

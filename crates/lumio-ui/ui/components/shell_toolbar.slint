@@ -1,0 +1,216 @@
+// Panel header of the shown view (port of Toolbar.svelte + the AppShell header): where the actions
+// apply (breadcrumb), the view's icon actions with tooltips, a "⋯" menu for the overflow entries and
+// the one filled primary action. Rust picks the entries (`lumio_domain::toolbar_layout`, controllers/
+// commands.rs) and their enabled state; a click runs the command id through ShellUi.run.
+import { Theme } from "../theme.slint";
+import { Messages, Msg } from "../messages.slint";
+import { Tooltip } from "tooltip.slint";
+import { ShellUi, ToolbarItem } from "shell_dialogs.slint";
+export { ToolbarItem }
+import { QueryUi } from "../screens/query/query_ui.slint";
+
+
+component Glyph inherits Path {
+    in property <string> id;
+    in property <color> color;
+    // The 0.6.0 glyphs (16×16 viewbox, stroked).
+    pure function glyph(id: string) -> string {
+        if id == "file.refresh" { return "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"; }
+        if id == "file.import" { return "M8 2v8M5 7l3 3 3-3M2.5 11v2.5h11V11"; }
+        if id == "file.export" { return "M8 10V2M5 5l3-3 3 3M2.5 11v2.5h11V11"; }
+        if id == "file.newDocument" || id == "file.newQuery" { return "M8 3v10M3 8h10"; }
+        if id == "query.save" { return "M3 2.5h8l2.5 2.5v8.5h-10.5zM5.5 2.5v3h4.5v-3M5 13.5V9.5h6v4"; }
+        if id == "query.aggregate" { return "M3 2.5h10l-4 5.5 4 5.5H3l4-5.5z"; }
+        if id == "query.watch" { return "M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8zM6 8a2 2 0 1 0 4 0a2 2 0 1 0-4 0"; }
+        if id == "grid.focusFilter" { return "M2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M10.5 10.5L14 14"; }
+        if id == "view.toggleWrap" { return "M2 4.5h12M2 8h8.5a2 2 0 0 1 0 4H9M2 11.5h4M10.5 10.5 9 12l1.5 1.5"; }
+        if id == "view.toggleSavedQueries" { return "M4 2.5h8v11l-4-2.8-4 2.8z"; }
+        return "M6.5 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0";
+    }
+
+    width: 15px;
+    height: 15px;
+    commands: root.glyph(root.id);
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: root.color;
+    stroke-width: 1.4px;
+}
+
+component ToolButton inherits Rectangle {
+    in property <ToolbarItem> item;
+    in property <bool> active;
+    callback clicked();
+    width: 1.75 * Theme.rem;
+    height: self.width;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.selected : area.has-hover && item.enabled ? Theme.menu-hover : transparent;
+    accessible-role: button;
+    accessible-label: Messages.text(item.label);
+    accessible-enabled: item.enabled;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    Glyph {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        id: item.id;
+        color: root.active ? Theme.accent : area.has-hover && item.enabled ? Theme.fg : Theme.muted;
+        opacity: item.enabled ? 1 : 0.35;
+    }
+    // Hover still fires while disabled (the hint explains the action).
+    area := TouchArea { clicked => { if item.enabled { root.clicked(); } } }
+    Tooltip {
+        text: Messages.text(item.label) + (item.hint != "" ? " (" + item.hint + ")" : "");
+        shown: area.has-hover;
+        below: true;
+        align-end: true;
+        host-width: root.width;
+        host-height: root.height;
+    }
+}
+
+export component ShellToolbar inherits Rectangle {
+    // Icon entries, the primary action and the "⋯" menu's entries, in 0.6.0 order.
+    in property <[ToolbarItem]> items;
+    in property <ToolbarItem> primary;
+    in property <[ToolbarItem]> more;
+    // Breadcrumb parts; the last one is emphasized.
+    in property <[string]> crumb;
+    height: 2.5 * Theme.rem;
+    background: Theme.panel;
+    // Above the view below it, so tooltips and the menu drop over it.
+    z: 5;
+
+    pure function active(id: string) -> bool {
+        return (id == "view.toggleWrap" && ShellUi.wrap-long-lines) || (id == "view.toggleSavedQueries" && QueryUi.saved-open);
+    }
+
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+
+    HorizontalLayout {
+        padding-left: 0.875 * Theme.rem;
+        padding-right: 0.5 * Theme.rem;
+        spacing: 0.125 * Theme.rem;
+
+        HorizontalLayout {
+            spacing: 0.375 * Theme.rem;
+            horizontal-stretch: 1;
+            for part[i] in root.crumb: HorizontalLayout {
+                spacing: 0.375 * Theme.rem;
+                if i > 0: Text { text: "/"; color: Theme.placeholder; vertical-alignment: center; }
+                Text {
+                    text: part;
+                    color: i == root.crumb.length - 1 ? Theme.fg : Theme.muted;
+                    font-weight: i == root.crumb.length - 1 ? 600 : 400;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        for item in root.items: ToolButton {
+            y: (parent.height - self.height) / 2;
+            item: item;
+            active: root.active(item.id);
+            clicked => { ShellUi.run(item.id); }
+        }
+
+        // The one filled action, "" id = none.
+        if root.primary.id != "": Rectangle {
+            width: prim.width + 0.375 * Theme.rem;
+            prim := Rectangle {
+                x: 0.375 * Theme.rem;
+                y: (parent.height - self.height) / 2;
+                width: prim-row.preferred-width + 1.5 * Theme.rem;
+                height: 1.75 * Theme.rem;
+                border-radius: Theme.radius;
+                background: prim-area.has-hover && root.primary.enabled ? Theme.accent.darker(0.1) : Theme.accent;
+                opacity: root.primary.enabled ? 1 : 0.45;
+                accessible-role: button;
+                accessible-label: Messages.text(root.primary.label);
+                accessible-enabled: root.primary.enabled;
+                accessible-action-default => { if root.primary.enabled { ShellUi.run(root.primary.id); } }
+                prim-row := HorizontalLayout {
+                    x: 0.75 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    Glyph { y: (parent.height - self.height) / 2; id: root.primary.id; color: Theme.on-accent; }
+                    Text { text: Messages.text(root.primary.label); color: Theme.on-accent; font-weight: 600; vertical-alignment: center; }
+                }
+                prim-area := TouchArea { clicked => { if root.primary.enabled { ShellUi.run(root.primary.id); } } }
+                Tooltip {
+                    text: Messages.text(root.primary.label) + (root.primary.hint != "" ? " (" + root.primary.hint + ")" : "");
+                    shown: prim-area.has-hover;
+                    below: true;
+                    align-end: true;
+                    host-width: prim.width;
+                    host-height: prim.height;
+                }
+            }
+        }
+
+        // The ⋯ menu, after the inline entries.
+        if root.more.length > 0: more := Rectangle {
+            width: 1.75 * Theme.rem;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius;
+            background: more-area.has-hover ? Theme.menu-hover : transparent;
+            accessible-role: button;
+            accessible-label: @tr("toolbar_more" => "More actions");
+            accessible-action-default => { menu.show(); }
+            Text { text: "⋯"; color: more-area.has-hover ? Theme.fg : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+            more-area := TouchArea { clicked => { menu.show(); } }
+            Tooltip {
+                text: @tr("toolbar_more" => "More actions");
+                shown: more-area.has-hover;
+                below: true;
+                align-end: true;
+                host-width: more.width;
+                host-height: more.height;
+            }
+            menu := PopupWindow {
+                x: more.width - self.width;
+                y: more.height + 0.25 * Theme.rem;
+                width: 15 * Theme.rem;
+                Rectangle {
+                    background: Theme.popover;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-lg;
+                    VerticalLayout {
+                        padding: 0.25 * Theme.rem;
+                        for item in root.more: Rectangle {
+                            height: 1.875 * Theme.rem;
+                            border-radius: Theme.radius-sm;
+                            background: row-area.has-hover && item.enabled ? Theme.menu-hover : transparent;
+                            accessible-role: button;
+                            accessible-label: Messages.text(item.label);
+                            accessible-enabled: item.enabled;
+                            accessible-checked: root.active(item.id);
+                            accessible-action-default => { if item.enabled { menu.close(); ShellUi.run(item.id); } }
+                            HorizontalLayout {
+                                padding-left: 0.625 * Theme.rem;
+                                padding-right: 0.625 * Theme.rem;
+                                spacing: 0.5 * Theme.rem;
+                                opacity: item.enabled ? 1 : 0.45;
+                                Glyph { y: (parent.height - self.height) / 2; id: item.id; color: row-area.has-hover ? Theme.fg : Theme.muted; }
+                                Text { text: Messages.text(item.label); color: Theme.fg; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                if root.active(item.id): Text { text: "✓"; color: Theme.accent; vertical-alignment: center; }
+                                if item.hint != "": Text { text: item.hint; color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+                            }
+                            row-area := TouchArea {
+                                clicked => {
+                                    if item.enabled {
+                                        menu.close();
+                                        ShellUi.run(item.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

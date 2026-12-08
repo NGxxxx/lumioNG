@@ -1,0 +1,412 @@
+// One collection tab: view switcher (Table / Tree / JSON) + depth, the lumio-grid views, pager
+// (ResultPager). The grid models are forwarded with typeless two-way bindings (ruling 13) and set by
+// controllers/grid_bridge.rs for the tab on screen.
+import { Button, LineEdit } from "std-widgets.slint";
+import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
+import { Theme } from "../theme.slint";
+import { CollUi } from "../coll_ui.slint";
+import { Messages } from "../messages.slint";
+import { DocPeekDrawer, PendingEditsBar } from "edit_dialogs.slint";
+import { FilterChips, ChipEditor } from "filter_chips.slint";
+import { Select } from "../widgets.slint";
+import { SortPopoverButton, FieldsPopoverButton } from "toolbar_popovers.slint";
+
+// One segment of the view switcher (legacy ViewSwitcher).
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    min-width: label.preferred-width + 1.25 * Theme.rem;
+    height: 1.5 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.menu-hover : transparent;
+    label := Text {
+        text: root.text;
+        font-size: Theme.font-size * 0.92;
+        color: root.active || ta.has-hover ? Theme.fg : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CollectionView inherits VerticalLayout {
+    in property table-header <=> table.header;
+    in property table-rows <=> table.rows;
+    in property table-selected <=> table.selected;
+    in property table-state <=> table.state;
+    callback table-event <=> table.event;
+    in property tree-rows <=> tree.rows;
+    in property tree-selected <=> tree.selected;
+    in property tree-state <=> tree.state;
+    callback tree-event <=> tree.event;
+    in property json-rows <=> json.rows;
+    in property json-selected <=> json.selected;
+    in property json-state <=> json.state;
+    callback json-event <=> json.event;
+
+    public function focus-view() {
+        if CollUi.view == 1 {
+            tree.focus-grid();
+        } else if CollUi.view == 2 {
+            json.focus-grid();
+        } else {
+            table.focus-grid();
+        }
+    }
+
+    property <GridPalette> palette: {
+        bg: Theme.bg, header-bg: Theme.panel, header-fg: Theme.th-fg, fg: Theme.fg, muted: Theme.muted,
+        border: Theme.cell-border, row-hover: Theme.row-hover, selected: Theme.selected, accent: Theme.accent,
+        pending-bg: Theme.warn-bg, pending-mark: Theme.warn-fg,
+        str-fg: Theme.fg, num-fg: Theme.fg, bool-fg: Theme.fg, date-fg: Theme.fg,
+        null-fg: Theme.placeholder, missing-fg: Theme.placeholder, oid-fg: Theme.muted, container-fg: Theme.muted,
+        font-size: Theme.font-size, mono-font: "",
+    };
+
+    // ---- toolbar: filter (conditions or JSON) + history, sort, fields, Run ----
+    HorizontalLayout {
+        padding: 0.375 * Theme.rem;
+        padding-bottom: 0;
+        spacing: 0.375 * Theme.rem;
+        // Conditions are the default view of the filter; JSON is the escape hatch (and the only view
+        // of filters chips cannot express).
+        if CollUi.filter-mode == 0 && CollUi.chips-ok: FilterChips {
+            horizontal-stretch: 1;
+        }
+        if CollUi.filter-mode == 0 && CollUi.chips-ok: Button {
+            text: "{ }";
+            accessible-label: @tr("chips_json" => "Edit as JSON");
+            clicked => { CollUi.set-filter-mode(1); }
+        }
+        if CollUi.filter-mode == 1 || !CollUi.chips-ok: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 0.375 * Theme.rem;
+            if !CollUi.chips-ok: Text {
+                text: @tr("chips_advanced" => "Advanced filter — edit as JSON");
+                color: Theme.muted;
+                font-size: Theme.font-size * 0.85;
+                vertical-alignment: center;
+            }
+            LineEdit {
+                horizontal-stretch: 1;
+                text <=> CollUi.filter-text;
+                placeholder-text: @tr("app_filter_placeholder" => "Filter, e.g. {{status: \"shipped\"}}");
+                accessible-label: self.placeholder-text;
+                edited(t) => { CollUi.draft-changed("filter", t); }
+                accepted => { CollUi.run(); }
+            }
+            Button {
+                text: "⏷";
+                accessible-label: @tr("chips_history" => "Recent filters");
+                clicked => { CollUi.open-history(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+            if CollUi.draft-chips-ok: Button {
+                text: "≡";
+                accessible-label: @tr("chips_chips" => "Edit as conditions");
+                clicked => { CollUi.set-filter-mode(0); }
+            }
+        }
+        SortPopoverButton { }
+        FieldsPopoverButton { }
+        Button {
+            text: @tr("result_table_run" => "Run");
+            primary: true;
+            enabled: !CollUi.busy;
+            clicked => { CollUi.run(); }
+        }
+    }
+    if CollUi.toolbar-error.key != "": Text {
+        text: Messages.text(CollUi.toolbar-error);
+        color: Theme.error;
+        wrap: word-wrap;
+        accessible-role: text;
+    }
+    // ---- condition editor (ChipEditor), under the filter bar ----
+    if CollUi.ce-open: HorizontalLayout {
+        padding-left: 0.375 * Theme.rem;
+        padding-top: 0.375 * Theme.rem;
+        alignment: start;
+        ChipEditor {
+            width: 34 * Theme.rem;
+        }
+    }
+
+    // ---- view switcher + depth, views, quick search ----
+    HorizontalLayout {
+        padding: 0.375 * Theme.rem;
+        spacing: 0.75 * Theme.rem;
+        Rectangle {
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius;
+            background: Theme.bg;
+            horizontal-stretch: 0;
+            accessible-role: tab-list;
+            HorizontalLayout {
+                padding: 2px;
+                spacing: 2px;
+                Segment {
+                    text: @tr("result_table_view_grid" => "Grid");
+                    active: CollUi.view == 0;
+                    clicked => { CollUi.set-view(0); }
+                }
+                Segment {
+                    text: @tr("result_table_view_tree" => "Tree");
+                    active: CollUi.view == 1;
+                    clicked => { CollUi.set-view(1); }
+                }
+                Segment {
+                    text: @tr("document_form_tab_json" => "JSON");
+                    active: CollUi.view == 2;
+                    clicked => { CollUi.set-view(2); }
+                }
+            }
+        }
+        if CollUi.view == 0: HorizontalLayout {
+            spacing: 0.25 * Theme.rem;
+            Text {
+                text: @tr("result_grid_depth_label" => "Depth");
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            Select {
+                accessible-label: @tr("result_grid_depth_title" => "Maximum nesting depth shown as grid columns");
+                values: ["1", "2", "3", "4", "5", "all"];
+                labels: ["1", "2", "3", "4", "5", @tr("result_grid_depth_all" => "All")];
+                value <=> CollUi.depth;
+                changed value => { CollUi.set-depth(self.value); }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button {
+            text: "⋯";
+            accessible-label: @tr("toolbar_more" => "More actions");
+            clicked => { CollUi.open-more(self.absolute-position.x, self.absolute-position.y + self.height); }
+        }
+        Button {
+            text: @tr("views_label" => "Views") + " ⏷";
+            clicked => { CollUi.open-views(self.absolute-position.x, self.absolute-position.y + self.height); }
+        }
+        LineEdit {
+            width: 11 * Theme.rem;
+            placeholder-text: @tr("views_save_placeholder" => "Save current view as…");
+            accessible-label: self.placeholder-text;
+            accepted(t) => {
+                if t != "" {
+                    CollUi.save-view(t);
+                    self.text = "";
+                }
+            }
+        }
+        Rectangle {
+            width: 12 * Theme.rem;
+            border-radius: Theme.radius;
+            border-width: CollUi.search-invalid ? 1px : 0;
+            border-color: Theme.error;
+            LineEdit {
+                width: parent.width;
+                // Mod+F / "/".
+                property <int> focus-seq: CollUi.search-focus-seq;
+                changed focus-seq => {
+                    self.focus();
+                    self.select-all();
+                }
+                text <=> CollUi.search-text;
+                placeholder-text: @tr("result_table_search_placeholder" => "Search…");
+                accessible-label: self.placeholder-text;
+                accessible-description: @tr("result_table_search_title" => "Quick search (regex, case-insensitive) over the loaded rows");
+                edited(t) => { CollUi.draft-changed("search", t); }
+            }
+        }
+    }
+
+    // ---- views + DocPeek drawer (pinned: beside the grid; unpinned: floating over it) ----
+    HorizontalLayout {
+        vertical-stretch: 1;
+        grid-area := Rectangle {
+            horizontal-stretch: 1;
+            table := DataTable {
+                visible: CollUi.view == 0;
+                colors: root.palette;
+                copy-label: @tr("cell_copy" => "Copy");
+                show-follow: true;
+                follow-label: @tr("ref_follow" => "Open the referenced document");
+                empty-text: CollUi.busy || CollUi.first-loading ? "" : @tr("query_result_grid_empty" => "No results");
+                header-h: 1.75 * Theme.rem;
+            }
+            tree := DataTree {
+                visible: CollUi.view == 1;
+                colors: root.palette;
+            }
+            json := DataJson {
+                visible: CollUi.view == 2;
+                colors: root.palette;
+            }
+            // LoadingState: the first page is still on its way (never reads as "no results").
+            if CollUi.first-loading: Rectangle {
+                background: Theme.bg;
+                accessible-role: text;
+                accessible-label: @tr("loading_documents" => "Loading documents…");
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0.5 * Theme.rem;
+                    padding: Theme.rem;
+                    Text {
+                        text: "◌";
+                        color: Theme.accent;
+                        font-size: Theme.font-size * 1.4;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: @tr("loading_documents" => "Loading documents…");
+                        color: Theme.fg;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                    }
+                    if CollUi.loading-seconds >= 3: Text {
+                        text: @tr("loading_documents_slow" => "Still loading after {0}s — large collections or heavy documents can take a while.", CollUi.loading-seconds);
+                        color: Theme.muted;
+                        font-size: Theme.font-size * 0.92;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            if CollUi.peek.open && !CollUi.peek.pinned: DocPeekDrawer {
+                width: min(CollUi.peek.width, parent.width);
+                x: parent.width - self.width;
+                height: parent.height;
+                data: CollUi.peek;
+                draft <=> CollUi.peek-draft;
+                action(a) => { CollUi.peek-action(a); }
+                toggle(i) => { CollUi.peek-toggle(i); }
+                follow(i, x, y) => { CollUi.peek-follow(i, x, y); }
+                draft-edited(t) => { CollUi.peek-draft-edited(t); }
+                resize(w) => { CollUi.peek-resize(w); }
+            }
+        }
+        if CollUi.peek.open && CollUi.peek.pinned: DocPeekDrawer {
+            width: CollUi.peek.width;
+            data: CollUi.peek;
+            draft <=> CollUi.peek-draft;
+            action(a) => { CollUi.peek-action(a); }
+            toggle(i) => { CollUi.peek-toggle(i); }
+            follow(i, x, y) => { CollUi.peek-follow(i, x, y); }
+            draft-edited(t) => { CollUi.peek-draft-edited(t); }
+            resize(w) => { CollUi.peek-resize(w); }
+        }
+    }
+
+    PendingEditsBar { }
+
+    // ---- pager (ResultPager) ----
+    Rectangle {
+        height: 2.125 * Theme.rem;
+        background: Theme.panel;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Theme.border;
+        }
+        HorizontalLayout {
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            padding-top: 0.25 * Theme.rem;
+            padding-bottom: 0.25 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+
+            if CollUi.all-shown: Button {
+                text: @tr("result_table_pager_back_to_paged" => "↩ Paged");
+                clicked => { CollUi.back-to-paged(); }
+            }
+            if !CollUi.all-shown: HorizontalLayout {
+                spacing: 0.25 * Theme.rem;
+                Button {
+                    text: "«";
+                    accessible-label: @tr("result_table_pager_first" => "First");
+                    enabled: CollUi.page > 1 && !CollUi.busy;
+                    clicked => { CollUi.go-to-page(1); }
+                }
+                Button {
+                    text: "‹";
+                    accessible-label: @tr("result_table_pager_prev" => "Prev");
+                    enabled: CollUi.page > 1 && !CollUi.busy;
+                    clicked => { CollUi.go-to-page(CollUi.page - 1); }
+                }
+                LineEdit {
+                    // Typing replaces the binding: re-sync whenever Rust moves the page.
+                    property <int> current: CollUi.page;
+                    changed current => { self.text = self.current; }
+                    width: 3.5 * Theme.rem;
+                    horizontal-alignment: center;
+                    input-type: number;
+                    text: CollUi.page;
+                    accepted(t) => { CollUi.go-to-page(t.to-float()); }
+                }
+                Text {
+                    text: "/ " + CollUi.page-count;
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: "›";
+                    accessible-label: @tr("result_table_pager_next" => "Next");
+                    enabled: CollUi.page < CollUi.page-count && !CollUi.busy;
+                    clicked => { CollUi.go-to-page(CollUi.page + 1); }
+                }
+                Button {
+                    text: "»";
+                    accessible-label: @tr("result_table_pager_last" => "Last");
+                    enabled: CollUi.page < CollUi.page-count && !CollUi.busy;
+                    clicked => { CollUi.go-to-page(CollUi.page-count); }
+                }
+            }
+            Text {
+                text: @tr("result_table_pager_rows" => "Rows");
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            LineEdit {
+                property <int> current: CollUi.page-size;
+                changed current => { self.text = self.current; }
+                width: 4 * Theme.rem;
+                horizontal-alignment: center;
+                input-type: number;
+                text: CollUi.page-size;
+                accepted(t) => { CollUi.set-page-size(t.to-float()); }
+            }
+            if !CollUi.all-shown: Button {
+                text: @tr("result_table_pager_show_all" => "Show all");
+                enabled: !CollUi.busy;
+                clicked => { CollUi.show-all(false); }
+            }
+            if CollUi.deep-page && !CollUi.all-shown: Text {
+                text: @tr("pager_deep_page_hint" => "Deep page is slow — add a filter or sort by an indexed field");
+                color: Theme.warn-fg;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: CollUi.all-shown ? @tr("result_table_pager_all_docs" => "all {0} docs", CollUi.total) : @tr("result_table_pager_docs" => "{0} docs", CollUi.total);
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            if CollUi.query-time != "": Text {
+                text: CollUi.query-time;
+                accessible-description: @tr("pager_query_time_title" => "Round-trip time of the query behind these rows");
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

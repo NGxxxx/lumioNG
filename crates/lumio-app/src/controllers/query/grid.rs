@@ -1,0 +1,224 @@
+//! Result views (Table, Tree, JSON) of each query tab, on `lumio-grid`. Like `grid_bridge` for the
+//! collection tabs, but the models go into the `QueryUi` global so a query tab and a collection tab
+//! never share models. `Rc`-based: UI thread only (thread-local registry keyed by tab id).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use lumio_domain::search::doc_matches_search;
+use lumio_grid::types::EventData;
+use lumio_grid::{DataJsonGrid, DataTableGrid, DataTreeGrid, DocStore, GridAction};
+use regex::Regex;
+use slint::ComponentHandle;
+
+use crate::{AppWindow, QueryUi, Theme};
+
+struct Views {
+    table: Rc<DataTableGrid>,
+    tree: Rc<DataTreeGrid>,
+    json: Rc<DataJsonGrid>,
+    /// The loaded rows, and what the views show (narrowed by the quick search).
+    full: RefCell<Rc<DocStore>>,
+    search: RefCell<Option<Regex>>,
+    depth: Cell<Option<usize>>,
+    /// Number of the first loaded row (row numbers), kept for [`reset_rows`].
+    offset: Cell<usize>,
+}
+
+thread_local! {
+    static VIEWS: RefCell<HashMap<u64, Rc<Views>>> = RefCell::new(HashMap::new());
+    static SHOWN: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+fn get(id: u64) -> Option<Rc<Views>> {
+    VIEWS.with(|v| v.borrow().get(&id).cloned())
+}
+
+/// Creates the views of tab `id`; `on_action` gets every grid action with its view (0 table,
+/// 1 tree, 2 JSON).
+pub fn create(ui: &AppWindow, id: u64, depth: Option<usize>, on_action: impl Fn(u8, GridAction) + 'static) {
+    let table = DataTableGrid::new();
+    let tree = DataTreeGrid::new();
+    let json = DataJsonGrid::new();
+    table.set_tz_offset(crate::local_time::utc_offset_minutes);
+    tree.set_tz_offset(crate::local_time::utc_offset_minutes);
+    let h = crate::controllers::collection_tabs::row_height(ui.global::<Theme>().get_font_size());
+    table.set_row_height(h);
+    tree.set_row_height(h);
+    let f = Rc::new(on_action);
+    let g = f.clone();
+    table.on_action(move |a| g(0, a.clone()));
+    let g = f.clone();
+    tree.on_action(move |a| g(1, a.clone()));
+    json.on_action(move |a| f(2, a.clone()));
+    let v = Views {
+        table,
+        tree,
+        json,
+        full: RefCell::new(Rc::new(DocStore::default())),
+        search: RefCell::new(None),
+        depth: Cell::new(depth),
+        offset: Cell::new(0),
+    };
+    VIEWS.with(|m| m.borrow_mut().insert(id, Rc::new(v)));
+}
+
+pub fn remove(id: u64) {
+    VIEWS.with(|v| v.borrow_mut().remove(&id));
+    if SHOWN.with(Cell::get) == Some(id) {
+        SHOWN.with(|s| s.set(None));
+    }
+}
+
+/// New result rows (Canonical ExtJSON texts); `row_offset` numbers the first row.
+pub fn set_rows<S: AsRef<str>>(id: u64, rows: &[S], row_offset: usize) {
+    let Some(v) = get(id) else { return };
+    *v.full.borrow_mut() = Rc::new(DocStore::from_raw(rows.iter().map(|r| r.as_ref())));
+    v.offset.set(row_offset);
+    v.table.set_row_offset(row_offset);
+    v.tree.set_row_offset(row_offset);
+    install(&v);
+}
+
+fn install(v: &Views) {
+    let full = v.full.borrow().clone();
+    let store = match v.search.borrow().as_ref() {
+        Some(re) if full.is_raw() => {
+            let columns: Vec<String> = v.table.core().layout().paths.clone();
+            let keep: Vec<usize> = (0..full.len()).filter(|&i| full.get(i).is_some_and(|d| doc_matches_search(&d, &columns, re))).collect();
+            Rc::new(DocStore::from_raw(keep.iter().filter_map(|&i| full.raw(i))))
+        }
+        _ => full,
+    };
+    v.table.set_store(store.clone(), None, v.depth.get());
+    v.tree.set_store(store.clone());
+    v.json.set_store(store);
+}
+
+/// The same rows with changed content (a cell edit was written), numbered as before.
+pub fn reset_rows<S: AsRef<str>>(id: u64, rows: &[S]) {
+    let Some(offset) = get(id).map(|v| v.offset.get()) else { return };
+    set_rows(id, rows, offset);
+}
+
+/// Tree view "Expand full depth" of document `row` (0.6.0 ResultTree `expandFullDepth`).
+pub fn expand_full_depth(id: u64, row: usize) {
+    if let Some(v) = get(id) {
+        v.tree.expand_full_depth(row);
+    }
+}
+
+/// Quick search over the loaded rows (`None` = all rows).
+pub fn set_search(id: u64, re: Option<Regex>) {
+    let Some(v) = get(id) else { return };
+    *v.search.borrow_mut() = re;
+    install(&v);
+}
+
+/// Number of rows the views show (tests).
+#[cfg(test)]
+pub fn row_count(id: u64) -> usize {
+    get(id).map_or(0, |v| v.table.core().doc_count())
+}
+
+/// Puts tab `id`'s models into `QueryUi` (`None`: empty models).
+pub fn show(ui: &AppWindow, id: Option<u64>) {
+    let v = id.and_then(get);
+    SHOWN.with(|s| s.set(v.as_ref().and(id)));
+    let g = ui.global::<QueryUi>();
+    let Some(v) = v else {
+        let empty = DataTableGrid::new();
+        g.set_table_header(empty.header_model());
+        g.set_table_rows(empty.rows_model());
+        return;
+    };
+    g.set_table_header(v.table.header_model());
+    g.set_table_rows(v.table.rows_model());
+    g.set_table_selected(v.table.selected_model());
+    g.set_table_state(v.table.state_model());
+    g.set_tree_rows(v.tree.rows_model());
+    g.set_tree_selected(v.tree.selected_model());
+    g.set_tree_state(v.tree.state_model());
+    g.set_json_rows(v.json.rows_model());
+    g.set_json_selected(v.json.selected_model());
+    g.set_json_state(v.json.state_model());
+}
+
+/// Document `row` of the shown rows (owned copy).
+pub fn doc(id: u64, row: usize) -> Option<lumio_domain::doc::Doc> {
+    get(id)?.table.core().doc(row).map(|d| (*d).clone())
+}
+
+/// Every loaded row (the drawer compares them with what it shows).
+pub fn docs(id: u64) -> Vec<lumio_domain::doc::Doc> {
+    let Some(v) = get(id) else { return Vec::new() };
+    let store = v.full.borrow().clone();
+    store.with_head(store.len(), <[lumio_domain::doc::Doc]>::to_vec)
+}
+
+/// Rows a command applies to in `view` (0 table, 1 tree, 2 JSON): the selection, else the cursor row.
+pub fn target_rows(id: u64, view: u8) -> Vec<usize> {
+    let Some(v) = get(id) else { return Vec::new() };
+    match view {
+        0 => {
+            let sel = v.table.selected_rows();
+            if sel.is_empty() { v.table.cursor().0.into_iter().collect() } else { sel }
+        }
+        2 => {
+            let sel = v.json.selected_rows();
+            if sel.is_empty() { v.json.core().rows.cursor().into_iter().collect() } else { sel }
+        }
+        _ => {
+            let c = v.tree.core();
+            let mut docs: Vec<usize> = c.rows.target_rows().iter().filter_map(|&r| c.nodes().get(r).map(|n| n.doc_index)).collect();
+            docs.dedup();
+            docs
+        }
+    }
+}
+
+/// Rows explicitly selected in `view`.
+pub fn selected_count(id: u64, view: u8) -> usize {
+    let Some(v) = get(id) else { return 0 };
+    match view {
+        0 => v.table.selected_rows().len(),
+        2 => v.json.selected_rows().len(),
+        _ => v.tree.core().rows.target_rows().len().min(1),
+    }
+}
+
+pub fn copy_value(id: u64, row: usize, path: &str) -> Option<String> {
+    get(id)?.table.copy_value(row, path)
+}
+
+pub fn copy_json(id: u64, rows: &[usize]) -> String {
+    get(id).map(|v| v.table.copy_json(rows)).unwrap_or_default()
+}
+
+pub fn copy_csv(id: u64, rows: &[usize]) -> String {
+    let docs: Vec<lumio_domain::doc::Doc> = rows.iter().filter_map(|&r| doc(id, r)).collect();
+    lumio_domain::exporter::to_csv(&docs)
+}
+
+/// Columns of the loaded rows for an export (every leaf path, typed from the first 200 rows).
+pub fn export_columns(id: u64) -> Vec<lumio_domain::schema::ColumnField> {
+    let Some(v) = get(id) else { return Vec::new() };
+    let store = v.full.borrow().clone();
+    let schema = store.with_head(200, lumio_domain::schema::infer_schema);
+    let paths = store.leaf_paths();
+    let mut cols = lumio_domain::schema::merge_columns(Some(&schema), &[]);
+    let known: std::collections::HashSet<String> = cols.iter().map(|c| c.path.clone()).collect();
+    cols.extend(paths.into_iter().filter(|p| !known.contains(p)).map(lumio_domain::schema::ColumnField::new));
+    cols
+}
+
+/// Routes an event of the shown tab's views: 0 table, 1 tree, 2 JSON.
+pub fn route(view: u8, e: EventData) -> bool {
+    let Some(v) = SHOWN.with(Cell::get).and_then(get) else { return false };
+    match view {
+        0 => v.table.handle_event(e),
+        1 => v.tree.handle_event(e),
+        _ => v.json.handle_event(e),
+    }
+}

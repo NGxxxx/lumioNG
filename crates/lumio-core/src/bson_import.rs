@@ -1,5 +1,5 @@
 //! Pure helpers for concatenated-BSON import: count documents from length prefixes without
-//! materializing bodies. Streaming glue lives in `commands/import_export.rs`.
+//! materializing bodies. Streaming glue lives in `services/import_export/import.rs`.
 use crate::error::AppError;
 use std::io::Read;
 
@@ -8,7 +8,7 @@ pub(crate) fn read_len_prefix<R: std::io::Read>(reader: &mut R) -> Result<Option
     let mut buf = [0u8; 4];
     let mut filled = 0;
     while filled < 4 {
-        match reader.read(&mut buf[filled..]).map_err(|e| AppError::Io(e.to_string()))? {
+        match reader.read(&mut buf[filled..]).map_err(AppError::io)? {
             0 => break,
             n => filled += n,
         }
@@ -30,7 +30,7 @@ pub(crate) fn count_bson_docs_streaming<R: std::io::Read>(mut reader: R) -> Resu
         }
         let body_len = (len as u64) - 4;
         let copied = std::io::copy(&mut (&mut reader).take(body_len), &mut std::io::sink())
-            .map_err(|e| AppError::Io(e.to_string()))?;
+            .map_err(AppError::io)?;
         if copied != body_len {
             return Err(AppError::Parse("truncated BSON document".into()));
         }

@@ -26,7 +26,7 @@ pub struct ScriptIo {
 
 /// Guards `load()`: on a PROD session, snippets containing destructive calls only run when the user confirmed this run.
 /// The default is fail-closed (`prod: true`, nothing confirmed): a caller that forgets to set the policy
-/// gets the strict one. `commands/script.rs` builds it explicitly from the session's environment.
+/// gets the strict one. `services/script.rs` builds it explicitly from the session's environment.
 #[derive(Clone, Copy)]
 pub struct LoadPolicy {
     pub prod: bool,
@@ -186,7 +186,7 @@ pub fn classify(finalized_json: &str, console: Vec<ConsoleEntry>, cap: usize) ->
 
 /// Run `script` synchronously with the given MongoDB client and Tokio handle, returning a `ScriptOutcome`
 /// regardless of success or failure. Blocking and `!Send` (QuickJS `Runtime`/`Context`), so callers must
-/// already be on a dedicated blocking thread -- `commands::script::run_script` uses `spawn_blocking`.
+/// already be on a dedicated blocking thread -- `services::script::run_script` uses `spawn_blocking`.
 pub fn run(
     client: Client,
     handle: Handle,

@@ -4,8 +4,7 @@
 use serde_json::{json, Value};
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
-use crate::js::trim;
-use crate::js_compat::{clip_utf16, stringify};
+use crate::js::{trim, clip_utf16, stringify};
 
 /// One row the palette can show. `group` is the section heading; `detail` is muted secondary text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

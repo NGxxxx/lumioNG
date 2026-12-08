@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::extjson::{date_iso_from_ext, num_from_ext};
 use crate::indexes::IndexInfo;
-use crate::js_compat::{js_string, parse_iso_ms};
+use crate::js::{js_string, parse_iso_ms};
 
 const DAY_MS: f64 = 86_400_000.0;
 

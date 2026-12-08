@@ -1,0 +1,283 @@
+// Messages produced by the Phase 7 controllers (src/controllers/docs), translated like
+// ui/messages.slint (a key + up to two arguments; an empty key shows `arg` as is). Kept apart from
+// messages.slint so the documents screens add no churn there; unknown keys fall back to
+// `Messages.text`. Every key Rust sends must be handled here or there (checked by msg::tests).
+// GENERATED list of keys: keep one `if m.key == "…"` per key.
+import { Msg, Messages } from "../../messages.slint";
+
+export global DocsMessages {
+    public pure function text(m: Msg) -> string {
+        if m.key == "err_bool_invalid" {
+            return @tr("err_bool_invalid" => "Bool value must be \"true\" or \"false\".");
+        }
+        if m.key == "err_date_invalid" {
+            return @tr("err_date_invalid" => "Invalid date/time (ISO-8601 required).");
+        }
+        if m.key == "err_objectid_invalid" {
+            return @tr("err_objectid_invalid" => "ObjectId must be 24 hex characters.");
+        }
+        if m.key == "err_field_name_empty" {
+            return @tr("err_field_name_empty" => "Field name cannot be empty.");
+        }
+        if m.key == "err_field_name_duplicate" {
+            return @tr("err_field_name_duplicate" => "Field already exists.");
+        }
+        if m.key == "err_number_int32" {
+            return @tr("err_number_int32" => "Must be a 32-bit integer.");
+        }
+        if m.key == "err_number_integer" {
+            return @tr("err_number_integer" => "Must be an integer.");
+        }
+        if m.key == "err_number_int64_overflow" {
+            return @tr("err_number_int64_overflow" => "Number exceeds 64-bit range.");
+        }
+        if m.key == "err_number_invalid" {
+            return @tr("err_number_invalid" => "Invalid number.");
+        }
+        if m.key == "err_number_decimal_invalid" {
+            return @tr("err_number_decimal_invalid" => "Invalid decimal number.");
+        }
+        if m.key == "err_doc_syntax" {
+            return @tr("err_doc_syntax" => "JSON syntax error.");
+        }
+        if m.key == "err_doc_not_object" {
+            return @tr("err_doc_not_object" => "Document must be a JSON object.");
+        }
+        if m.key == "err_update_empty" {
+            return @tr("err_update_empty" => "Update cannot be empty.");
+        }
+        if m.key == "err_update_invalid_json" {
+            return @tr("err_update_invalid_json" => "Update is not valid JSON.");
+        }
+        if m.key == "err_update_not_object" {
+            return @tr("err_update_not_object" => "Update must be a JSON object.");
+        }
+        if m.key == "err_update_operator_required" {
+            return @tr("err_update_operator_required" => "All operators must start with '$' (e.g. $set, $inc, $unset).");
+        }
+        if m.key == "err_filter_invalid_json" {
+            return @tr("err_filter_invalid_json" => "Filter is not valid JSON or mongosh syntax.");
+        }
+        if m.key == "err_filter_not_object" {
+            return @tr("err_filter_not_object" => "Filter must be a document (an object), not an array or a single value.");
+        }
+        if m.key == "document_form_no_id_error" {
+            return @tr("document_form_no_id_error" => "Document has no _id to update.");
+        }
+        if m.key == "collection_view_bulk_updated" {
+            return @tr("collection_view_bulk_updated" => "Updated {0} (matched {1}) documents.", m.arg, m.arg2);
+        }
+        if m.key == "collection_view_bulk_deleted" {
+            return @tr("collection_view_bulk_deleted" => "Deleted {0} documents.", m.arg);
+        }
+        if m.key == "destructive_title_deleteOne" {
+            return @tr("destructive_title_deleteOne" => "Delete document");
+        }
+        if m.key == "destructive_title_deleteMany" {
+            return @tr("destructive_title_deleteMany" => "Delete documents");
+        }
+        if m.key == "destructive_title_updateMany" {
+            return @tr("destructive_title_updateMany" => "Update documents");
+        }
+        if m.key == "destructive_title_dropCollection" {
+            return @tr("destructive_title_dropCollection" => "Drop collection");
+        }
+        if m.key == "destructive_title_truncate" {
+            return @tr("destructive_title_truncate" => "Truncate collection");
+        }
+        if m.key == "destructive_title_dropIndex" {
+            return @tr("destructive_title_dropIndex" => "Drop index");
+        }
+        if m.key == "destructive_title_dropDatabase" {
+            return @tr("destructive_title_dropDatabase" => "Drop database");
+        }
+        if m.key == "destructive_title_setValidator" {
+            return @tr("destructive_title_setValidator" => "Change validator");
+        }
+        if m.key == "destructive_title_script" {
+            return @tr("destructive_title_script" => "Run destructive script");
+        }
+        if m.key == "destructive_title_killOp" {
+            return @tr("destructive_title_killOp" => "Kill operation");
+        }
+        if m.key == "destructive_title_sync" {
+            return @tr("destructive_title_sync" => "Sync into collection");
+        }
+        if m.key == "destructive_title_searchIndexWrite" {
+            return @tr("destructive_title_searchIndexWrite" => "Change search index");
+        }
+        if m.key == "destructive_title_storePlaintext" {
+            return @tr("destructive_title_storePlaintext" => "Store encrypted fields as plain text");
+        }
+        if m.key == "destructive_title_createDataKey" {
+            return @tr("destructive_title_createDataKey" => "Create encryption key");
+        }
+        if m.key == "destructive_title_dropCollections" {
+            return @tr("destructive_title_dropCollections" => "Drop collections");
+        }
+        if m.key == "destructive_title_truncateMany" {
+            return @tr("destructive_title_truncateMany" => "Truncate collections");
+        }
+        if m.key == "destructive_action_deleteOne" {
+            return @tr("destructive_action_deleteOne" => "Delete document");
+        }
+        if m.key == "destructive_action_deleteMany" {
+            return @tr("destructive_action_deleteMany" => "Delete {0} documents", m.arg);
+        }
+        if m.key == "destructive_action_deleteMany_one" {
+            return @tr("destructive_action_deleteMany_one" => "Delete {0} document", m.arg);
+        }
+        if m.key == "destructive_action_updateMany" {
+            return @tr("destructive_action_updateMany" => "Update {0} documents", m.arg);
+        }
+        if m.key == "destructive_action_updateMany_one" {
+            return @tr("destructive_action_updateMany_one" => "Update {0} document", m.arg);
+        }
+        if m.key == "destructive_action_dropCollection" {
+            return @tr("destructive_action_dropCollection" => "Drop collection");
+        }
+        if m.key == "destructive_action_truncate" {
+            return @tr("destructive_action_truncate" => "Delete all {0} documents", m.arg);
+        }
+        if m.key == "destructive_action_truncate_one" {
+            return @tr("destructive_action_truncate_one" => "Delete the only document");
+        }
+        if m.key == "destructive_action_dropIndex" {
+            return @tr("destructive_action_dropIndex" => "Drop index");
+        }
+        if m.key == "destructive_action_dropDatabase" {
+            return @tr("destructive_action_dropDatabase" => "Drop database");
+        }
+        if m.key == "destructive_action_setValidator" {
+            return @tr("destructive_action_setValidator" => "Save validator");
+        }
+        if m.key == "destructive_action_script" {
+            return @tr("destructive_action_script" => "Run");
+        }
+        if m.key == "destructive_action_killOp" {
+            return @tr("destructive_action_killOp" => "Kill operation");
+        }
+        if m.key == "destructive_action_sync" {
+            return @tr("destructive_action_sync" => "Sync");
+        }
+        if m.key == "destructive_action_searchIndexWrite" {
+            return @tr("destructive_action_searchIndexWrite" => "Save search index");
+        }
+        if m.key == "destructive_action_storePlaintext" {
+            return @tr("destructive_action_storePlaintext" => "Store as plain text");
+        }
+        if m.key == "destructive_action_createDataKey" {
+            return @tr("destructive_action_createDataKey" => "Create key");
+        }
+        if m.key == "docs_document_inserted" {
+            return @tr("docs_document_inserted" => "Document inserted into {0}", m.arg);
+        }
+        if m.key == "docs_document_saved" {
+            return @tr("docs_document_saved" => "Document saved");
+        }
+        if m.key == "csv_import_no_columns" {
+            return @tr("csv_import_no_columns" => "No columns found in this file.");
+        }
+        if m.key == "export_wizard_no_targets" {
+            return @tr("export_wizard_no_targets" => "Select at least one collection.");
+        }
+        if m.key == "export_wizard_no_folder" {
+            return @tr("export_wizard_no_folder" => "No folder chosen");
+        }
+        if m.key == "export_wizard_metadata_error" {
+            return @tr("export_wizard_metadata_error" => "Data exported, but metadata failed: {0}", m.arg);
+        }
+        if m.key == "collection_info_namespace" {
+            return @tr("collection_info_namespace" => "Namespace");
+        }
+        if m.key == "collection_info_documents" {
+            return @tr("collection_info_documents" => "Documents");
+        }
+        if m.key == "collection_info_data_size" {
+            return @tr("collection_info_data_size" => "Data size");
+        }
+        if m.key == "collection_info_avg_obj_size" {
+            return @tr("collection_info_avg_obj_size" => "Avg obj size");
+        }
+        if m.key == "collection_info_storage_size" {
+            return @tr("collection_info_storage_size" => "Storage size");
+        }
+        if m.key == "collection_info_total_index_size" {
+            return @tr("collection_info_total_index_size" => "Total index size");
+        }
+        if m.key == "collection_info_indexes" {
+            return @tr("collection_info_indexes" => "Indexes");
+        }
+        if m.key == "collection_info_capped" {
+            return @tr("collection_info_capped" => "Capped");
+        }
+        if m.key == "collection_info_validation_level" {
+            return @tr("collection_info_validation_level" => "Validation level");
+        }
+        if m.key == "collection_info_validation_action" {
+            return @tr("collection_info_validation_action" => "Validation action");
+        }
+        if m.key == "collection_info_capped_size" {
+            return @tr("collection_info_capped_size" => "Capped size");
+        }
+        if m.key == "collection_info_max_documents" {
+            return @tr("collection_info_max_documents" => "Max documents");
+        }
+        if m.key == "search_index_problem_empty" {
+            return @tr("search_index_problem_empty" => "The definition is empty.");
+        }
+        if m.key == "search_index_problem_json" {
+            return @tr("search_index_problem_json" => "The definition is not valid JSON.");
+        }
+        if m.key == "search_index_problem_object" {
+            return @tr("search_index_problem_object" => "The definition must be a JSON object.");
+        }
+        if m.key == "search_index_problem_searchMappings" {
+            return @tr("search_index_problem_searchMappings" => "A search index definition needs a \"mappings\" object.");
+        }
+        if m.key == "search_index_problem_vectorFields" {
+            return @tr("search_index_problem_vectorFields" => "A vector search definition needs a non-empty \"fields\" array.");
+        }
+        if m.key == "validator_editor_json_error" {
+            return @tr("validator_editor_json_error" => "Invalid JSON, tree not updated: {0}", m.arg);
+        }
+        if m.key == "db_collections_bulk_failed" {
+            return @tr("db_collections_bulk_failed" => "Failed: {0}", m.arg);
+        }
+        if m.key == "err_coll_name_empty" {
+            return @tr("err_coll_name_empty" => "Collection name cannot be empty.");
+        }
+        if m.key == "err_coll_name_dollar" {
+            return @tr("err_coll_name_dollar" => "Collection name cannot contain the '$' character.");
+        }
+        if m.key == "err_coll_name_system" {
+            return @tr("err_coll_name_system" => "Collection name cannot start with 'system.'.");
+        }
+        if m.key == "err_coll_name_null_char" {
+            return @tr("err_coll_name_null_char" => "Collection name cannot contain a null character.");
+        }
+        if m.key == "err_coll_name_too_long" {
+            return @tr("err_coll_name_too_long" => "Collection name is too long.");
+        }
+        if m.key == "err_db_name_empty" {
+            return @tr("err_db_name_empty" => "Database name cannot be empty.");
+        }
+        if m.key == "err_db_name_invalid_chars" {
+            return @tr("err_db_name_invalid_chars" => "Database name contains invalid characters (/ \\ . \" $ * < > : | ? or space).");
+        }
+        if m.key == "err_db_name_too_long" {
+            return @tr("err_db_name_too_long" => "Database name is too long (max 63 bytes).");
+        }
+        if m.key == "err_coll_name_duplicate" {
+            return @tr("err_coll_name_duplicate" => "Another file imports into this collection.");
+        }
+        if m.key == "err_index_no_field" {
+            return @tr("err_index_no_field" => "At least one field is required.");
+        }
+        if m.key == "err_index_field_duplicate" {
+            return @tr("err_index_field_duplicate" => "Duplicate field.");
+        }
+        // END OF GENERATED KEYS
+        return Messages.text(m);
+    }
+}

@@ -8,7 +8,7 @@ pub use crate::bsontree::edit_text_of;
 use crate::bsonnum::{rebuild_number, NumericKind};
 use crate::doc::Doc;
 use crate::extjson::{bson_type_of, BsonType};
-use crate::js_compat::{js_number_value, js_to_number, longer_than_utf16, stringify, stringify_pretty, utf16_len};
+use crate::js::{js_number_value, js_to_number, longer_than_utf16, stringify, stringify_pretty, utf16_len};
 
 fn numeric_kind(value: &Value) -> Option<NumericKind> {
     let o = value.as_object()?;

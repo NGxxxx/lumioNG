@@ -3,7 +3,7 @@
 //! Input: the inlang message-format files of the 0.6.0 app (`legacy/web/messages/{en,vi}.json`, flat
 //! `"key": "text with {name}"`, no plural objects) plus `po/extra.json` for keys the Slint app adds
 //! (`{"key": {"en": "...", "vi": "..."}}`).
-//! Output: `po/vi/LC_MESSAGES/lumio-app.po` with `msgctxt` = key, `msgid` = English, `msgstr` = Vietnamese.
+//! Output: `crates/lumio-ui/po/vi/LC_MESSAGES/lumio-ui.po` with `msgctxt` = key, `msgid` = English, `msgstr` = Vietnamese.
 //!
 //! Slint's `@tr` only accepts `{}`, `{0}`, `{1}`… (and `{n}` in plural forms), so every named variable is
 //! renumbered by its first appearance in the English text and the same numbers are used in the
@@ -30,11 +30,11 @@ pub fn messages_dir() -> PathBuf {
 }
 
 pub fn extra_path() -> PathBuf {
-    manifest_dir().join("po/extra.json")
+    manifest_dir().join("../lumio-ui/po/extra.json")
 }
 
 pub fn po_path() -> PathBuf {
-    manifest_dir().join("po/vi/LC_MESSAGES/lumio-app.po")
+    manifest_dir().join("../lumio-ui/po/vi/LC_MESSAGES/lumio-ui.po")
 }
 
 fn read_json(path: &Path) -> Result<serde_json::Map<String, Value>, String> {
@@ -451,7 +451,7 @@ mod tests {
             .map(|m| (m.key.clone(), slint_pair(m).unwrap().0))
             .collect();
         let mut files = Vec::new();
-        slint_files(&manifest_dir().join("ui"), &mut files);
+        slint_files(&manifest_dir().join("../lumio-ui/ui"), &mut files);
         assert!(!files.is_empty());
         let mut calls = 0;
         for f in files {

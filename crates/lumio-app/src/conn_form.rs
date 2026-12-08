@@ -1,5 +1,4 @@
-//! The connection form (native counterpart of the form half of
-//! `legacy/web/src/lib/stores/connections.svelte.ts`). The form values live in the Slint struct
+//! The connection form (the form half of `connections.svelte.ts`). The form values live in the Slint struct
 //! `ConnForm` (two-way bound to the widgets); these functions read and write it. Pure: no I/O.
 //!
 //! Ports are text in the form. Empty means "not set"; anything that is not an integer is kept as an

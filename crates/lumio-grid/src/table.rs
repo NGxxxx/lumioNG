@@ -17,9 +17,10 @@ use lumio_domain::colwidth::{compute_column_widths, COLWIDTH_SAMPLE};
 use lumio_domain::doc::Doc;
 use lumio_domain::docid::id_json;
 use lumio_domain::extjson::clipboard_text_of;
-use lumio_domain::grid::{cycle_sort, SortDir, SortKey};
+use lumio_domain::grid::{cycle_sort, SortKey};
 use lumio_domain::grid_nav::NavState;
 use lumio_domain::pending_edits::{pending_key, pending_keys, PendingEdit};
+use lumio_domain::ref_target::followable_value;
 use lumio_domain::schema::{get_by_path, get_by_segments, limit_columns_to_depth, merge_columns, CollectionSchema, ColumnField};
 use slint::{Model, ModelRc, SharedString, VecModel};
 
@@ -88,6 +89,20 @@ impl Default for TableCore {
             tz: Rc::new(|_| 0),
         }
     }
+}
+
+/// Header badge of a column (0.6.0 ResultGrid `.badge` + `.presence`): the dominant type, `*` when
+/// mixed, then the presence percentage when the field is missing from some sampled documents
+/// (`"string* 60%"`). Empty for a column without schema metadata.
+pub fn header_badge(f: &ColumnField) -> String {
+    let mut out = f.ty.map(|t| format!("{}{}", t.as_str(), if f.mixed == Some(true) { "*" } else { "" })).unwrap_or_default();
+    if let Some(p) = f.presence.filter(|p| *p < 1.0) {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&format!("{}%", (p * 100.0).round() as i64));
+    }
+    out
 }
 
 /// Width of the row-number column for `n` rows (+ page offset).
@@ -229,9 +244,7 @@ impl TableCore {
             .chain(0..l.pinned)
             .map(|i| {
                 let path = &l.paths[i];
-                let badge = self.field(path).and_then(|f| {
-                    f.ty.map(|t| format!("{}{}", t.as_str(), if f.mixed == Some(true) { "*" } else { "" }))
-                });
+                let badge = self.field(path).map(header_badge).filter(|b| !b.is_empty());
                 let (sort, rank) = match self.sort.iter().position(|k| &k.path == path) {
                     Some(r) => (self.sort[r].dir.as_i32(), if multi { r as i32 + 1 } else { 0 }),
                     None => (0, 0),
@@ -260,10 +273,12 @@ impl TableCore {
             .clone()
             .chain(0..l.pinned)
             .map(|c| {
-                let p = preview_cell_local(get_by_segments(&doc, &self.segs[c]), self.preview_max, &*self.tz);
+                let value = get_by_segments(&doc, &self.segs[c]);
+                let p = preview_cell_local(value, self.preview_max, &*self.tz);
                 let (kind, right) = preview_style(&p);
                 let pending = id.as_ref().is_some_and(|id| self.pending_keys.contains(&pending_key(id, &l.paths[c])));
-                (c as i32, kind, pending, c < l.pinned, right, SharedString::from(p.text), l.widths[c], l.xs[c])
+                let follow = followable_value(&l.paths[c], value).is_some();
+                (c as i32, follow, kind, pending, c < l.pinned, right, SharedString::from(p.text), l.widths[c], l.xs[c])
             })
             .collect();
         Some(cells)
@@ -414,6 +429,22 @@ impl TableCore {
                 ch.actions.push(GridAction::LayoutChanged);
                 true
             }
+            EventKind::CellCopy => {
+                let (Some(row), Some(path)) = (row, col_path(self, e.col)) else { return false };
+                let Some(text) = self.copy_value(row, &path) else { return false };
+                ch.actions.push(GridAction::Copy(text));
+                true
+            }
+            EventKind::CellFollow => {
+                // 0.6.0 `ref-go`: the row becomes the cursor row, then the reference is followed.
+                let (Some(row), Some(path)) = (row.filter(|&r| r < self.store.len()), col_path(self, e.col)) else { return false };
+                self.cursor_path = Some(path.clone());
+                self.refresh_window(ch);
+                let next = lumio_domain::grid_nav::jump_to(&self.rows.nav, row as isize, self.store.len());
+                self.apply_nav(next, ch);
+                ch.actions.push(GridAction::FollowRef { row, path, x: e.x, y: e.y });
+                true
+            }
             EventKind::Move => {
                 let Ok(from) = usize::try_from(e.col) else { return false };
                 if from >= self.layout.len() {
@@ -465,6 +496,8 @@ impl TableCore {
                 }
                 GridKey::Delete => ch.actions.push(GridAction::DeleteSelected),
                 GridKey::Insert => ch.actions.push(GridAction::DuplicateSelected),
+                // 0.6.0 ResultGrid: Mod+F focuses the quick search (`grid.focusFilter`).
+                GridKey::Char('f' | 'F') => ch.actions.push(GridAction::FocusSearch),
                 GridKey::Home | GridKey::End => {
                     let nk = self.rows.key(key, mods, n);
                     let NavKey::Nav(next) = nk else { return false };
@@ -514,7 +547,7 @@ impl TableCore {
             GridKey::Char('/') => ch.actions.push(GridAction::FocusSearch),
             GridKey::Char('g') => {
                 let (Some(row), Some(path)) = (cursor, self.cursor_path.clone()) else { return false };
-                ch.actions.push(GridAction::FollowRef { row, path });
+                ch.actions.push(GridAction::FollowRef { row, path, x: 0.0, y: 0.0 });
             }
             GridKey::Insert => ch.actions.push(GridAction::NewDocument),
             _ => return false,
@@ -653,12 +686,6 @@ impl DataTableGrid {
             } else {
                 c.hidden.remove(path);
             }
-        });
-    }
-
-    pub fn set_width(&self, path: &str, w: f32) {
-        self.mutate_layout(|c| {
-            c.widths.insert(path.to_string(), resized_width(w));
         });
     }
 
@@ -804,237 +831,5 @@ impl DataTableGrid {
     }
 }
 
-/// `SortDir` of a header's `sort` value (for hosts reading header models).
-pub fn sort_dir_of(v: i32) -> Option<SortDir> {
-    match v {
-        1 => Some(SortDir::Asc),
-        -1 => Some(SortDir::Desc),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use slint::platform::Key;
-
-    fn doc(v: serde_json::Value) -> Doc {
-        v.as_object().unwrap().clone()
-    }
-
-    fn docs(n: usize) -> Rc<Vec<Doc>> {
-        Rc::new(
-            (0..n)
-                .map(|i| doc(json!({"_id": {"$oid": format!("{i:024x}")}, "name": format!("n{i}"), "age": {"$numberInt": i.to_string()}, "tags": ["a", "b"]})))
-                .collect(),
-        )
-    }
-
-    fn ev(kind: i32, row: i32, col: i32, x: f32, w: f32, mods: i32, text: &str) -> EventData {
-        (col, 0.0, kind, mods, row, text.into(), w, x, 0.0)
-    }
-
-    fn key(k: Key) -> String {
-        char::from(k).to_string()
-    }
-
-    fn grid(n: usize) -> (Rc<DataTableGrid>, Rc<RefCell<Vec<GridAction>>>) {
-        let g = DataTableGrid::new();
-        g.set_docs(docs(n), None, None);
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let l = log.clone();
-        g.on_action(move |a| l.borrow_mut().push(a.clone()));
-        (g, log)
-    }
-
-    #[test]
-    fn columns_header_and_cells() {
-        let (g, _) = grid(3);
-        let c = g.core();
-        assert_eq!(c.layout().paths, vec!["_id", "name", "age", "tags"]);
-        let h = c.header();
-        assert_eq!(h.len(), 4);
-        assert_eq!(h[1].5, "name");
-        let cells = c.cells(1).unwrap();
-        assert_eq!(cells.len(), 4);
-        assert_eq!(cells[1].5, "n1");
-        assert_eq!(cells[1].1, crate::types::kind::STRING);
-        assert_eq!(cells[2].1, crate::types::kind::NUMBER);
-        assert!(cells[2].4, "numbers right-aligned");
-        assert!(c.cells(3).is_none());
-        drop(c);
-        assert_eq!(g.rows_model().row_count(), 3);
-        assert_eq!(g.state_model().row_count(), 1);
-    }
-
-    #[test]
-    fn header_click_cycles_sort_and_reports() {
-        let (g, log) = grid(2);
-        g.handle_event(ev(5, -1, 1, 0.0, 0.0, 0, ""));
-        assert_eq!(g.sort_keys(), vec![SortKey::asc("name")]);
-        g.handle_event(ev(5, -1, 2, 0.0, 0.0, 2, "")); // shift: add age
-        assert_eq!(g.sort_keys(), vec![SortKey::asc("name"), SortKey::asc("age")]);
-        let h = g.header_model().row_data(2).unwrap();
-        assert_eq!((h.3, h.4), (1, 2), "age asc, rank 2");
-        assert!(matches!(log.borrow().last(), Some(GridAction::Sort(k)) if k.len() == 2));
-    }
-
-    #[test]
-    fn click_selects_and_sets_cursor_column() {
-        let (g, log) = grid(10);
-        let x = g.core().layout().xs[1] + 5.0;
-        g.handle_event(ev(2, 4, 0, x, 0.0, 0, ""));
-        assert_eq!(g.cursor(), (Some(4), Some("name".into())));
-        assert_eq!(g.selected_rows(), vec![4]);
-        assert_eq!(g.selected_model().row_data(4), Some(true));
-        g.handle_event(ev(2, 6, 0, x, 0.0, 2, "")); // shift
-        assert_eq!(g.selected_rows(), vec![4, 5, 6]);
-        assert!(log.borrow().contains(&GridAction::SelectionChanged));
-        let st = g.state_model().row_data(0).unwrap();
-        assert_eq!((st.1, st.2), (1, 6), "cursor col 1, cursor row 6");
-    }
-
-    #[test]
-    fn keyboard_navigation_copy_and_edit() {
-        let (g, log) = grid(50);
-        assert!(g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, &key(Key::DownArrow))));
-        assert_eq!(g.cursor().0, Some(0));
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, "j"));
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, &key(Key::RightArrow)));
-        assert_eq!(g.cursor(), (Some(1), Some("_id".into())));
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, "l"));
-        assert_eq!(g.cursor().1.as_deref(), Some("name"));
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, &key(Key::F2)));
-        assert_eq!(log.borrow().last(), Some(&GridAction::EditCell { row: 1, path: "name".into() }));
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 1, "c"));
-        let Some(GridAction::Copy(text)) = log.borrow().last().cloned() else { panic!("copy") };
-        assert!(text.starts_with('[') && text.contains("\"n1\""), "{text}");
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 1, "a"));
-        assert_eq!(g.selected_rows().len(), 50);
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, &key(Key::Escape)));
-        assert!(g.selected_rows().is_empty());
-        assert!(!g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, "q")));
-        g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, &key(Key::End)));
-        assert_eq!(g.cursor().0, Some(49));
-        let st = g.state_model().row_data(0).unwrap();
-        assert!(st.7 > 0 && st.9 > 0.0, "scroll request to the end");
-    }
-
-    #[test]
-    fn resize_move_and_pin() {
-        let (g, log) = grid(3);
-        g.handle_event(ev(7, -1, 1, 0.0, 300.0, 0, ""));
-        assert_eq!(g.core().layout().widths[1], 300.0);
-        g.handle_event(ev(10, -1, 1, 0.0, 0.0, 0, ""));
-        assert_eq!(log.borrow().last(), Some(&GridAction::LayoutChanged));
-        // drag "tags" (col 3) to the far left
-        g.handle_event(ev(8, -1, 3, 0.0, 0.0, 0, ""));
-        assert_eq!(g.core().layout().paths, vec!["tags", "_id", "name", "age"]);
-        g.set_pinned("age", true);
-        let c = g.core();
-        assert_eq!(c.layout().paths[0], "age");
-        assert_eq!(c.layout().pinned, 1);
-        let h = c.header();
-        assert!(h.last().unwrap().2, "pinned header drawn last");
-        let cells = c.cells(0).unwrap();
-        assert!(cells.last().unwrap().3, "pinned cell drawn last");
-        drop(c);
-        let l = g.layout();
-        assert_eq!(l.pinned, vec!["age"]);
-        assert_eq!(l.widths["name"], 300.0);
-        let g2 = DataTableGrid::new();
-        g2.set_layout(&l);
-        g2.set_docs(docs(1), None, None);
-        assert_eq!(g2.core().layout().paths, g.core().layout().paths);
-    }
-
-    #[test]
-    fn column_window_limits_cells() {
-        let g = DataTableGrid::new();
-        let wide: Vec<Doc> =
-            (0..3).map(|i| doc(serde_json::Value::Object((0..60).map(|c| (format!("f{c}"), json!(i))).collect()))).collect();
-        g.set_docs(Rc::new(wide), None, None);
-        g.handle_event((0, 400.0, 1, 0, 0, "".into(), 600.0, 0.0, 0.0));
-        let n = g.core().cells(0).unwrap().len();
-        assert!(n < 20, "only the visible window: {n}");
-        // scroll right: window moves, cells change
-        g.handle_event((0, 400.0, 1, 0, 0, "".into(), 600.0, 2000.0, 0.0));
-        let first = g.core().cells(0).unwrap()[0].0;
-        assert!(first > 10, "{first}");
-    }
-
-    #[test]
-    fn pending_overlay_marks_cells() {
-        let (g, _) = grid(3);
-        let id = id_json(&g.core().doc(1).unwrap()).unwrap();
-        g.set_pending(&[PendingEdit { id_json: id, path: "name".into(), before: Some(json!("n1")), after: json!("edited") }]);
-        let cells = g.core().cells(1).unwrap();
-        assert_eq!(cells[1].5, "edited");
-        assert!(cells[1].2, "pending flag");
-        assert!(!cells[2].2);
-        assert!(!g.core().cells(0).unwrap()[1].2);
-    }
-
-    #[test]
-    fn double_click_and_context_menu() {
-        let (g, log) = grid(3);
-        let x = g.core().layout().xs[2] + 1.0;
-        g.handle_event(ev(3, 2, 0, x, 0.0, 0, ""));
-        assert_eq!(log.borrow().last(), Some(&GridAction::EditCell { row: 2, path: "age".into() }));
-        g.handle_event(ev(3, 2, 0, 1.0, 0.0, 0, ""));
-        assert_eq!(log.borrow().last(), Some(&GridAction::OpenDocument { row: 2 }));
-        g.handle_event(ev(4, 1, 0, x, 0.0, 0, "120,40"));
-        assert_eq!(
-            log.borrow().last(),
-            Some(&GridAction::ContextMenu { row: 1, path: Some("age".into()), x: 120.0, y: 40.0 })
-        );
-        assert_eq!(g.copy_value(1, "tags").unwrap(), "[\n  \"a\",\n  \"b\"\n]");
-        assert_eq!(g.copy_value(1, "nope").unwrap(), "");
-        assert!(g.copy_id(0).unwrap().contains("$oid"));
-    }
-
-    fn raw_store(docs: &[Doc]) -> Rc<DocStore> {
-        Rc::new(DocStore::from_raw(docs.iter().map(|d| serde_json::to_string(d).unwrap())))
-    }
-
-    #[test]
-    fn raw_store_draws_like_parsed_docs() {
-        let mut mixed: Vec<Doc> = docs(40).to_vec();
-        mixed[33].insert("late".into(), json!({"deep": {"x": 1}, "w": {"$date": {"$numberLong": "5"}}}));
-        let schema = lumio_domain::schema::infer_schema(&mixed[..5]);
-        let (a, b) = (DataTableGrid::new(), DataTableGrid::new());
-        a.set_docs(Rc::new(mixed.clone()), Some(&schema), None);
-        b.set_store(raw_store(&mixed), Some(&schema), None);
-        let (ca, cb) = (a.core(), b.core());
-        assert_eq!(ca.layout().paths, cb.layout().paths);
-        assert!(cb.layout().paths.contains(&"late.deep.x".to_string()), "paths of every doc, not a sample");
-        assert_eq!(ca.layout().widths, cb.layout().widths);
-        assert_eq!(ca.header(), cb.header());
-        for r in 0..40 {
-            assert_eq!(ca.cells(r), cb.cells(r), "row {r}");
-        }
-        assert!(cb.store().cached() <= crate::store::CACHE_DOCS);
-        assert_eq!(ca.copy_json(&[1, 33]), cb.copy_json(&[1, 33]));
-        assert_eq!(ca.copy_value(33, "late.w"), cb.copy_value(33, "late.w"));
-        assert_eq!(ca.copy_id(2), cb.copy_id(2));
-        drop((ca, cb));
-        let id = id_json(&mixed[3]).unwrap();
-        let edit = PendingEdit { id_json: id, path: "name".into(), before: Some(json!("n3")), after: json!("x") };
-        a.set_pending(std::slice::from_ref(&edit));
-        b.set_pending(&[edit]);
-        assert_eq!(a.core().cells(3), b.core().cells(3));
-        assert_eq!(b.core().cells(3).unwrap()[1].5, "x");
-        assert!(b.copy_json(&[3]).contains("\"x\""));
-        assert_eq!(b.core().doc(4).unwrap().get("name"), Some(&json!("n4")));
-    }
-
-    #[test]
-    fn depth_limit_and_rownum_width() {
-        let g = DataTableGrid::new();
-        g.set_docs(Rc::new(vec![doc(json!({"a": {"b": {"c": 1}}}))]), None, Some(1));
-        assert_eq!(g.core().layout().paths, vec!["a"]);
-        assert_eq!(rownum_width(9), 40.0);
-        assert!(rownum_width(25_000) > 40.0);
-    }
-}
+mod tests;

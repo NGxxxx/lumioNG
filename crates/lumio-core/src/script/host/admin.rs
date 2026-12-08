@@ -124,8 +124,7 @@ globalThis.__DBNAME = "testdb";
 
     #[test]
     fn admin_command_global_is_callable_from_prelude() {
-        // db.adminCommand routes through __adminCommand (added in Task 3, but the host stub
-        // exists now). This smoke-tests the harness itself.
+        // Smoke-tests the capture harness itself.
         let got = capture(r#"db.runCommand({ping:1})"#, "__lastCmd");
         assert!(got.contains(r#""ping":1"#) || got.contains(r#""ping":{"$numberInt":"1"}"#));
         assert_eq!(capture(r#"db.runCommand({ping:1})"#, "__lastCmdDb"), "testdb");

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::doc::Doc;
 use crate::extjson::{describe_value, BsonType};
-use crate::js_compat::{js_num_str, js_to_number, stringify, stringify_pretty};
+use crate::js::{js_num_str, js_to_number, stringify, stringify_pretty};
 use crate::schema::{flatten_paths, get_by_path};
 
 /// Escape a CSV field: quoted when it contains `,` `"` `\n` `\r`; inner quotes doubled.

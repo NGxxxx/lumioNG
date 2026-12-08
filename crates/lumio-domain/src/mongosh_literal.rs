@@ -10,8 +10,7 @@
 use base64::Engine;
 use serde_json::{json, Map, Value};
 
-use crate::js::is_js_whitespace;
-use crate::js_compat::{js_num_str, js_number_value, js_to_number, parse_iso_ms};
+use crate::js::{is_js_whitespace, js_num_str, js_number_value, js_to_number, parse_iso_ms};
 
 /// A parsed value and the byte offset right after the last character consumed.
 #[derive(Debug, Clone, PartialEq)]

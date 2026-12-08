@@ -116,7 +116,7 @@ pub fn build_sort(keys: &[SortKey]) -> Option<String> {
     if !obj.contains_key("_id") {
         obj.insert("_id".into(), Value::from(1));
     }
-    Some(crate::js_compat::stringify(&Value::Object(obj)))
+    Some(crate::js::stringify(&Value::Object(obj)))
 }
 
 /// Exclusion projection from hidden paths, in the given order (`_id` skipped); `None` when empty.
@@ -132,7 +132,7 @@ where
             obj.insert(p.to_string(), Value::from(0));
         }
     }
-    (!obj.is_empty()).then(|| crate::js_compat::stringify(&Value::Object(obj)))
+    (!obj.is_empty()).then(|| crate::js::stringify(&Value::Object(obj)))
 }
 
 /// Top-level field names in first-seen order across `docs`, `_id` first when present.

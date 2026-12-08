@@ -3,7 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::js_compat::{js_number_value, js_to_number};
+use crate::js::{js_number_value, js_to_number};
 use crate::pipeline_stages::StageEntry;
 
 /// A stage without builder identity: operator name + body.

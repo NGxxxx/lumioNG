@@ -1,0 +1,181 @@
+// Type-ahead text field (port of SuggestInput.svelte): a LineEdit plus a floating, keyboard-navigable
+// suggestion list (label + optional detail). Opens on focus / typing / ArrowDown; ArrowUp/Down move
+// the highlight, Enter picks it (Enter without a highlight is the LineEdit's own `accepted`), Escape
+// closes. Suggestions are filtered by a case-insensitive label prefix in Rust (`SuggestUtil.filter`,
+// controllers/suggest.rs) — Slint has no array filtering.
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export struct SuggestItem {
+    label: string,
+    // Shown muted after the label ("" = none).
+    detail: string,
+}
+
+export global SuggestUtil {
+    // (all suggestions, typed text) -> the ones whose label starts with the trimmed text (any case);
+    // an empty text keeps them all.
+    pure callback filter([SuggestItem], string) -> [SuggestItem];
+}
+
+export component SuggestInput {
+    in property <[SuggestItem]> suggestions;
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    in property <InputType> input-type: InputType.text;
+    in property <length> font-size: Theme.font-size;
+    // Accessible label of the text field.
+    in property <string> label;
+    out property <bool> has-focus: le.has-focus;
+    callback edited(string);
+    callback accepted(string);
+
+    property <[SuggestItem]> filtered: SuggestUtil.filter(root.suggestions, root.text);
+    property <int> active: -1;
+    property <bool> open: popup.is-open;
+    // The pointer is over the list (a focus change then comes from a click into it).
+    property <bool> list-hovered;
+    property <length> row-height: 1.625 * Theme.rem;
+
+    forward-focus: le;
+    min-width: le.min-width;
+    min-height: le.min-height;
+    preferred-width: le.preferred-width;
+    preferred-height: le.preferred-height;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    accessible-expanded: root.open;
+
+    function show-list() {
+        if root.enabled && root.suggestions.length > 0 {
+            root.active = -1;
+            popup.show();
+        }
+    }
+
+    function hide-list() {
+        root.active = -1;
+        popup.close();
+    }
+
+    // Picks row `i` of the filtered list (as if typed) and closes the list.
+    public function choose(i: int) {
+        if i >= 0 && i < root.filtered.length {
+            root.text = root.filtered[i].label;
+            root.edited(root.text);
+        }
+        root.hide-list();
+    }
+
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if !root.open {
+                if e.text == Key.DownArrow {
+                    root.show-list();
+                    return accept;
+                }
+                return reject;
+            }
+            if e.text == Key.DownArrow {
+                if root.filtered.length > 0 {
+                    root.active = Math.mod(root.active + 1, root.filtered.length);
+                }
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                if root.filtered.length > 0 {
+                    root.active = root.active <= 0 ? root.filtered.length - 1 : root.active - 1;
+                }
+                return accept;
+            }
+            if e.text == Key.Return {
+                if root.active >= 0 && root.active < root.filtered.length {
+                    root.choose(root.active);
+                    return accept;
+                }
+                root.hide-list();
+                return reject;
+            }
+            if e.text == Key.Escape {
+                root.hide-list();
+                return accept;
+            }
+            return reject;
+        }
+
+        le := LineEdit {
+            width: 100%;
+            height: 100%;
+            text <=> root.text;
+            enabled: root.enabled;
+            input-type: root.input-type;
+            font-size: root.font-size;
+            placeholder-text: root.placeholder-text;
+            accessible-label: root.label;
+            edited(t) => {
+                root.edited(t);
+                root.show-list();
+            }
+            accepted(t) => { root.accepted(t); }
+            changed has-focus => {
+                if self.has-focus {
+                    root.show-list();
+                } else if !root.list-hovered {
+                    root.hide-list();
+                }
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height;
+        width: root.width;
+        height: root.filtered.length == 0 ? 0 : min(16 * Theme.rem, root.filtered.length * root.row-height + 0.5 * Theme.rem);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            visible: root.filtered.length > 0;
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius;
+            drop-shadow-blur: 4px;
+            drop-shadow-color: #0003;
+            TouchArea {
+                changed has-hover => { root.list-hovered = self.has-hover; }
+            }
+            Flickable {
+                y: 0.25 * Theme.rem;
+                height: parent.height - 0.5 * Theme.rem;
+                content-height: root.filtered.length * root.row-height;
+                for s[i] in root.filtered: Rectangle {
+                    y: i * root.row-height;
+                    height: root.row-height;
+                    background: i == root.active || ta.has-hover ? Theme.menu-hover : transparent;
+                    accessible-role: list-item;
+                    accessible-label: s.label;
+                    accessible-action-default => { root.choose(i); }
+                    HorizontalLayout {
+                        padding-left: 0.75 * Theme.rem;
+                        padding-right: 0.75 * Theme.rem;
+                        spacing: 0.5 * Theme.rem;
+                        Text { text: s.label; color: Theme.fg; vertical-alignment: center; overflow: elide; font-family: "monospace"; }
+                        if s.detail != "": Text {
+                            text: s.detail;
+                            color: Theme.muted;
+                            font-size: Theme.font-size * 0.85;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    ta := TouchArea { clicked => { root.choose(i); } }
+                }
+            }
+        }
+    }
+}

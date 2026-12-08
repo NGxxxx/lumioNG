@@ -175,7 +175,7 @@ fn write_new_local_key(path: &Path) -> Result<(), AppError> {
         opts.mode(0o600);
     }
     let mut f = opts.open(path).map_err(|e| AppError::Io(format!("Cannot create the key file: {e}")))?;
-    f.write_all(key.as_slice()).and_then(|_| f.sync_all()).map_err(|e| AppError::Io(e.to_string()))
+    f.write_all(key.as_slice()).and_then(|_| f.sync_all()).map_err(AppError::io)
 }
 
 // ---- keeping ciphertext intact ---------------------------------------------------------------------

@@ -1,5 +1,5 @@
 //! Keeping CSFLE ciphertext intact on writes: the pure BSON walking behind the replace / update
-//! guards in `commands::csfle` (no driver, no Tauri), so it is testable without libmongocrypt.
+//! guards in `services::csfle` (no driver), so it is testable without libmongocrypt.
 use mongodb::bson::{spec::BinarySubtype, Binary, Bson, Document};
 
 /// Prefix of the error a replace returns when encrypted fields were edited to new plaintext values:

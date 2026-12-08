@@ -1,0 +1,150 @@
+// Small shared widgets: value-bound select, link button, environment badge, session status dot,
+// form row, notice and error boxes.
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// A ComboBox bound to a VALUE (not an index): `values` are the persisted strings, `labels` what is
+// shown (same order, at most 8 entries). `value` is two-way bindable to a struct field.
+export component Select inherits ComboBox {
+    in property <[string]> values;
+    in property <[string]> labels;
+    in-out property <string> value;
+
+    pure function index-of(v: string) -> int {
+        if values.length > 0 && values[0] == v { return 0; }
+        if values.length > 1 && values[1] == v { return 1; }
+        if values.length > 2 && values[2] == v { return 2; }
+        if values.length > 3 && values[3] == v { return 3; }
+        if values.length > 4 && values[4] == v { return 4; }
+        if values.length > 5 && values[5] == v { return 5; }
+        if values.length > 6 && values[6] == v { return 6; }
+        if values.length > 7 && values[7] == v { return 7; }
+        return 0;
+    }
+
+    model: root.labels;
+    init => { self.current-index = root.index-of(root.value); }
+    changed value => { self.current-index = root.index-of(root.value); }
+    changed labels => { self.current-index = root.index-of(root.value); }
+    selected => {
+        if self.current-index >= 0 && self.current-index < root.values.length {
+            root.value = root.values[self.current-index];
+        }
+    }
+}
+
+// Text-only button.
+export component LinkButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <length> font-size: Theme.font-size;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    min-width: label.preferred-width;
+    min-height: label.preferred-height;
+
+    label := Text {
+        text: root.text;
+        font-size: root.font-size;
+        color: root.enabled ? Theme.link : Theme.muted;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        y: label.y + label.height - 1px;
+        x: label.x;
+        width: label.width;
+        height: 1px;
+        background: area.has-hover && root.enabled ? Theme.link : transparent;
+    }
+
+    area := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// DEV / STG / PROD badge (text, never colour alone). Empty for an unlabeled environment.
+export component EnvBadge inherits Rectangle {
+    // Persisted value: "" | "dev" | "staging" | "prod".
+    in property <string> env;
+    property <string> short: env == "dev" ? "DEV" : env == "staging" ? "STG" : env == "prod" ? "PROD" : "";
+
+    visible: short != "";
+    width: short == "" ? 0 : t.preferred-width + 0.5 * Theme.rem;
+    height: t.preferred-height + 0.125 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    background: env == "prod" ? Theme.error-bg : env == "staging" ? Theme.warn-bg : Theme.ok-bg;
+    accessible-role: text;
+    accessible-label: @tr("env_chip_title" => "{0} environment", short);
+
+    t := Text {
+        text: root.short;
+        font-size: Theme.font-size * 0.78;
+        font-weight: 600;
+        color: env == "prod" ? Theme.error : env == "staging" ? Theme.warn-fg : Theme.ok-fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// Session status: 0 connecting, 1 connected, 2 degraded, 3 error (controllers/sessions.rs).
+export component StatusDot inherits Rectangle {
+    in property <int> status;
+    width: 0.625 * Theme.rem;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: status == 1 ? Theme.ok-fg : status == 2 ? Theme.warn-fg : status == 3 ? Theme.error : transparent;
+    border-width: status == 0 ? 1.5px : 0;
+    border-color: Theme.muted;
+    accessible-role: text;
+    accessible-label: status == 0 ? @tr("namespace_panel_status_connecting" => "Connecting")
+        : status == 1 ? @tr("namespace_panel_status_connected" => "Connected")
+        : status == 2 ? @tr("namespace_panel_status_degraded" => "Connection unstable")
+        : @tr("namespace_panel_status_error" => "Connection error");
+}
+
+// One label + field row of a form grid (label column has a fixed width).
+export component FormRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <length> label-width: 9.5 * Theme.rem;
+    spacing: Theme.rem;
+
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Theme.muted;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+
+    @children
+}
+
+// Yellow notice box.
+export component Notice inherits Rectangle {
+    in property <string> text;
+    background: Theme.warn-bg;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.warn-fg.with-alpha(0.4);
+    HorizontalLayout {
+        padding: 0.375 * Theme.rem;
+        Text {
+            text: root.text;
+            color: Theme.fg;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// Red error text.
+export component ErrorText inherits Text {
+    color: Theme.error;
+    wrap: word-wrap;
+    accessible-role: text;
+}

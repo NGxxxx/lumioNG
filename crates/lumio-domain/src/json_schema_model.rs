@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 
 use crate::extjson::BsonType;
-use crate::js_compat::js_number_value;
+use crate::js::js_number_value;
 use crate::schema::CollectionSchema;
 
 #[derive(Debug, Clone, PartialEq, Default)]

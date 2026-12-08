@@ -1,0 +1,340 @@
+// Compare / sync tab (port of CompareTab + compareView store): pick two collections (any open
+// sessions), compare them in Rust with progress, browse the differences (paged) with a field diff,
+// dry-run then apply a sync (destructive confirm, typed name on PROD). State: controllers/server/compare.rs.
+import { Button, LineEdit, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages, Msg } from "../../messages.slint";
+import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";
+
+export global CompareUi {
+    // Labels of the open sessions (both sides pick from them).
+    in property <[string]> sessions;
+    in-out property <int> src-session: -1;
+    in property <[string]> src-dbs;
+    in-out property <int> src-db: -1;
+    in property <[string]> src-colls;
+    in-out property <int> src-coll: -1;
+    in-out property <int> dst-session: -1;
+    in property <[string]> dst-dbs;
+    in-out property <int> dst-db: -1;
+    in property <[string]> dst-colls;
+    in-out property <int> dst-coll: -1;
+    // (side "src" | "dst", level 0 session / 1 database / 2 collection, index)
+    callback pick(string, int, int);
+
+    in-out property <string> key: "_id";
+    in-out property <string> filter;
+    in-out property <string> ignore;
+    in-out property <bool> insert-missing: true;
+    in-out property <bool> replace-different: true;
+    in-out property <bool> delete-extra;
+    // Any of the fields above was edited (a dry run only counts for the exact plan).
+    callback options-changed();
+
+    callback run();
+    callback cancel();
+    in property <bool> comparing;
+    in property <string> read-count;
+    in property <Msg> error;
+
+    in property <bool> has-summary;
+    in property <int> only-src;
+    in property <int> only-dst;
+    in property <int> different;
+    in property <int> same;
+    in property <bool> truncated;
+    // 0 different, 1 only in source, 2 only in destination.
+    in property <int> kind;
+    callback show-kind(int);
+    in property <[TableRow]> rows;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <bool> loading-page;
+    callback prev-page();
+    callback next-page();
+    in-out property <int> selected: -1;
+    callback select(int);
+    in property <bool> has-detail;
+    in property <[TableRow]> changes;
+    in property <string> detail-doc;
+    in property <Msg> detail-note;
+
+    // ---- sync ----
+    in property <bool> reversed;
+    callback reverse();
+    in property <string> writes-into;
+    in property <bool> target-prod;
+    in property <bool> target-read-only;
+    in property <bool> has-dry;
+    in property <int> dry-insert;
+    in property <int> dry-replace;
+    in property <int> dry-delete;
+    in property <bool> can-apply;
+    // "" | "dry" | "apply".
+    in property <string> syncing;
+    in property <string> sync-written;
+    in property <bool> has-report;
+    in property <int> rep-insert;
+    in property <int> rep-replace;
+    in property <int> rep-delete;
+    in property <int> rep-failed;
+    in property <int> rep-skipped;
+    in property <int> rep-conflicts;
+    in property <bool> rep-cancelled;
+    in property <Msg> sync-error;
+    callback dry-run();
+    callback apply();
+}
+
+component Label inherits Text {
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+component Side inherits VerticalLayout {
+    in property <string> title;
+    in property <string> side;
+    in property <[string]> dbs;
+    in property <[string]> colls;
+    in-out property <int> session;
+    in-out property <int> db;
+    in-out property <int> coll;
+    spacing: 0.25 * Theme.rem;
+    horizontal-stretch: 1;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    Text { text: root.title; color: Theme.fg; font-weight: 600; }
+    HorizontalLayout {
+        spacing: 0.375 * Theme.rem;
+        Label { text: @tr("compare_session" => "Connection"); width: 6 * Theme.rem; }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: CompareUi.sessions;
+            current-index <=> root.session;
+            accessible-label: root.title + " " + @tr("compare_session" => "Connection");
+            selected => { CompareUi.pick(root.side, 0, self.current-index); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 0.375 * Theme.rem;
+        Label { text: @tr("compare_db" => "Database"); width: 6 * Theme.rem; }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.dbs;
+            current-index <=> root.db;
+            accessible-label: root.title + " " + @tr("compare_db" => "Database");
+            selected => { CompareUi.pick(root.side, 1, self.current-index); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 0.375 * Theme.rem;
+        Label { text: @tr("compare_coll" => "Collection"); width: 6 * Theme.rem; }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: root.colls;
+            current-index <=> root.coll;
+            accessible-label: root.title + " " + @tr("compare_coll" => "Collection");
+            selected => { CompareUi.pick(root.side, 2, self.current-index); }
+        }
+    }
+}
+
+export component CompareView inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.625 * Theme.rem;
+
+    Text { text: @tr("compare_heading" => "Compare & sync"); color: Theme.fg; font-weight: 600; }
+    HorizontalLayout {
+        spacing: Theme.rem;
+        Side {
+            title: @tr("compare_source" => "Source");
+            side: "src";
+            dbs: CompareUi.src-dbs;
+            colls: CompareUi.src-colls;
+            session <=> CompareUi.src-session;
+            db <=> CompareUi.src-db;
+            coll <=> CompareUi.src-coll;
+        }
+        Side {
+            title: @tr("compare_destination" => "Destination");
+            side: "dst";
+            dbs: CompareUi.dst-dbs;
+            colls: CompareUi.dst-colls;
+            session <=> CompareUi.dst-session;
+            db <=> CompareUi.dst-db;
+            coll <=> CompareUi.dst-coll;
+        }
+    }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Label { text: @tr("compare_key" => "Key field"); }
+        LineEdit {
+            width: 8 * Theme.rem;
+            text <=> CompareUi.key;
+            accessible-label: @tr("compare_key" => "Key field");
+            edited => { CompareUi.options-changed(); }
+        }
+        Label { text: @tr("compare_filter" => "Filter"); }
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> CompareUi.filter;
+            placeholder-text: "{ }";
+            accessible-label: @tr("compare_filter" => "Filter");
+            edited => { CompareUi.options-changed(); }
+        }
+        Label { text: @tr("compare_ignore" => "Ignore fields"); }
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> CompareUi.ignore;
+            placeholder-text: @tr("compare_ignore_placeholder" => "updatedAt, meta.seen");
+            accessible-label: @tr("compare_ignore" => "Ignore fields");
+            edited => { CompareUi.options-changed(); }
+        }
+        if !CompareUi.comparing: Button {
+            text: @tr("compare_run" => "Compare");
+            primary: true;
+            enabled: CompareUi.syncing == "";
+            clicked => { CompareUi.run(); }
+        }
+        if CompareUi.comparing: Button {
+            text: @tr("compare_cancel" => "Cancel");
+            clicked => { CompareUi.cancel(); }
+        }
+    }
+    Text { text: @tr("compare_ignore_hint" => "Ignored paths apply to fields and embedded documents, not inside arrays."); color: Theme.muted; font-size: Theme.font-size * 0.9; }
+    if CompareUi.comparing: Text { text: @tr("compare_progress" => "{0} documents read", CompareUi.read-count); color: Theme.muted; }
+    if CompareUi.error.key + CompareUi.error.arg != "": ErrorStrip { text: Messages.text(CompareUi.error); }
+    if CompareUi.has-summary: HorizontalLayout {
+        spacing: 0.75 * Theme.rem;
+        Segmented {
+            accessible-name: @tr("compare_list_label" => "Differences");
+            labels: [
+                @tr("compare_different" => "Different") + " " + CompareUi.different,
+                @tr("compare_only_src" => "Only in source") + " " + CompareUi.only-src,
+                @tr("compare_only_dst" => "Only in destination") + " " + CompareUi.only-dst,
+            ];
+            current: CompareUi.kind;
+            choose(i) => { CompareUi.show-kind(i); }
+        }
+        Text { text: @tr("compare_same" => "Identical") + " " + CompareUi.same; color: Theme.muted; vertical-alignment: center; }
+        if CompareUi.loading-page: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+    }
+    if CompareUi.has-summary && CompareUi.truncated: Text {
+        text: @tr("compare_truncated" => "More than 100,000 differences: the counts are complete, the list holds the first 100,000.");
+        color: Theme.warn-fg;
+        wrap: word-wrap;
+    }
+    if CompareUi.has-summary: HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 0.5 * Theme.rem;
+        VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: 0.25 * Theme.rem;
+            if CompareUi.rows.length == 0: Text {
+                vertical-stretch: 1;
+                text: CompareUi.different + CompareUi.only-src + CompareUi.only-dst == 0 ? @tr("compare_identical" => "Both collections hold the same documents.") : @tr("compare_empty" => "No differences of this kind.");
+                color: Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if CompareUi.rows.length > 0: ServerTable {
+                vertical-stretch: 1;
+                accessible-name: @tr("compare_list_label" => "Differences");
+                columns: [@tr("compare_col_key" => "Key")];
+                rows: CompareUi.rows;
+                selectable: true;
+                selected <=> CompareUi.selected;
+                activated(r) => { CompareUi.select(r); }
+                changed selected => { CompareUi.select(self.selected); }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 0.5 * Theme.rem;
+                Button {
+                    text: "‹";
+                    accessible-label: @tr("compare_prev" => "Previous page");
+                    enabled: CompareUi.page > 1;
+                    clicked => { CompareUi.prev-page(); }
+                }
+                Text { text: @tr("compare_page" => "Page {0} of {1}", CompareUi.page, CompareUi.pages); color: Theme.fg; vertical-alignment: center; }
+                Button {
+                    text: "›";
+                    accessible-label: @tr("compare_next" => "Next page");
+                    enabled: CompareUi.page < CompareUi.pages;
+                    clicked => { CompareUi.next-page(); }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: Theme.border; }
+        VerticalLayout {
+            horizontal-stretch: 3;
+            spacing: 0.375 * Theme.rem;
+            if CompareUi.has-detail && CompareUi.kind == 0: Text { text: @tr("compare_changes" => "Changes a sync in the current direction would make"); color: Theme.muted; wrap: word-wrap; }
+            if CompareUi.detail-note.key + CompareUi.detail-note.arg != "": Text { text: Messages.text(CompareUi.detail-note); color: Theme.muted; wrap: word-wrap; }
+            if CompareUi.changes.length > 0: ServerTable {
+                vertical-stretch: 1;
+                accessible-name: @tr("compare_changes" => "Changes a sync in the current direction would make");
+                columns: [@tr("watch_col_field" => "Field"), @tr("watch_col_before" => "Before"), @tr("watch_col_after" => "After")];
+                widths: [8, 0, 0];
+                rows: CompareUi.changes;
+            }
+            if CompareUi.detail-doc != "": ScrollView {
+                vertical-stretch: 1;
+                Text { text: CompareUi.detail-doc; color: Theme.fg; font-family: "monospace"; wrap: word-wrap; accessible-role: text; }
+            }
+            if CompareUi.changes.length == 0 && CompareUi.detail-doc == "": Rectangle { vertical-stretch: 1; }
+        }
+    }
+    if !CompareUi.has-summary: Rectangle { vertical-stretch: 1; }
+
+    // ---- sync ----
+    Rectangle { height: 1px; background: Theme.border; }
+    HorizontalLayout {
+        spacing: 0.75 * Theme.rem;
+        Text { text: @tr("compare_sync_heading" => "Sync"); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+        Text { text: @tr("compare_writes_into" => "Writes into") + " " + CompareUi.writes-into; color: CompareUi.target-prod ? Theme.error : Theme.fg; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Button { text: "⇄ " + @tr("compare_reverse" => "Reverse direction"); clicked => { CompareUi.reverse(); } }
+    }
+    HorizontalLayout {
+        spacing: 0.75 * Theme.rem;
+        CheckBox { text: @tr("compare_insert_missing" => "Insert missing documents"); checked <=> CompareUi.insert-missing; toggled => { CompareUi.options-changed(); } }
+        CheckBox { text: @tr("compare_replace_different" => "Replace differing documents"); checked <=> CompareUi.replace-different; toggled => { CompareUi.options-changed(); } }
+        CheckBox { text: @tr("compare_delete_extra" => "Delete documents the other side does not have"); checked <=> CompareUi.delete-extra; toggled => { CompareUi.options-changed(); } }
+    }
+    if CompareUi.target-read-only: Text { text: @tr("compare_read_only" => "The written side is a read-only connection, so it cannot be synced."); color: Theme.error; wrap: word-wrap; }
+    if CompareUi.target-prod && !CompareUi.target-read-only: Text { text: @tr("compare_prod_warning" => "The written side is PROD. You will have to type the collection name to confirm."); color: Theme.error; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("compare_dry_run" => "Dry run");
+            enabled: CompareUi.syncing == "" && !CompareUi.comparing && !CompareUi.target-read-only;
+            clicked => { CompareUi.dry-run(); }
+        }
+        Button {
+            text: @tr("compare_apply" => "Apply sync");
+            primary: true;
+            enabled: CompareUi.can-apply;
+            clicked => { CompareUi.apply(); }
+        }
+        if CompareUi.syncing != "": Button { text: @tr("compare_cancel" => "Cancel"); clicked => { CompareUi.cancel(); } }
+        if CompareUi.syncing != "": Text { text: @tr("compare_syncing" => "{0} written", CompareUi.sync-written); color: Theme.muted; vertical-alignment: center; }
+        if CompareUi.syncing == "" && CompareUi.has-dry: Text {
+            text: CompareUi.dry-insert + CompareUi.dry-replace + CompareUi.dry-delete == 0 ? @tr("compare_nothing_to_sync" => "Nothing to write for these settings.")
+                : @tr("compare_dry_result" => "Dry run: would insert {0}, replace {1}, delete {2}.", CompareUi.dry-insert, CompareUi.dry-replace, CompareUi.dry-delete);
+            color: Theme.fg;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+        if CompareUi.syncing == "" && !CompareUi.has-dry: Text { text: @tr("compare_apply_hint" => "Run a dry run of exactly these settings first."); color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+    }
+    if CompareUi.has-report: Text {
+        text: (CompareUi.rep-cancelled ? @tr("compare_sync_cancelled" => "Stopped. Batches already sent stay written.") + " " : "")
+            + @tr("compare_sync_done" => "Sync done: {0} inserted, {1} replaced, {2} deleted, {3} failed.", CompareUi.rep-insert, CompareUi.rep-replace, CompareUi.rep-delete, CompareUi.rep-failed)
+            + (CompareUi.rep-skipped > 0 ? " " + @tr("compare_sync_skipped" => "{0} skipped (changed meanwhile).", CompareUi.rep-skipped) : "")
+            + (CompareUi.rep-conflicts > 0 ? " " + @tr("compare_type_conflicts" => "{0} pair(s) with _id values of different types: type change — cannot replace in place, skipped.", CompareUi.rep-conflicts) : "");
+        color: CompareUi.rep-failed > 0 ? Theme.error : Theme.ok-fg;
+        wrap: word-wrap;
+    }
+    if CompareUi.sync-error.key + CompareUi.sync-error.arg != "": ErrorStrip { text: Messages.text(CompareUi.sync-error); }
+}

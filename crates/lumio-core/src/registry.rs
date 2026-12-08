@@ -283,13 +283,13 @@ pub fn load(path: &Path) -> Result<Vec<SavedConnection>, AppError> {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| AppError::Parse(e.to_string())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(AppError::Io(e.to_string())),
+        Err(e) => Err(AppError::io(e)),
     }
 }
 
 pub fn save(path: &Path, list: &[SavedConnection]) -> Result<(), AppError> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| AppError::Io(e.to_string()))?;
+        std::fs::create_dir_all(dir).map_err(AppError::io)?;
     }
     let s = serde_json::to_string_pretty(list).map_err(|e| AppError::Serialize(e.to_string()))?;
     write_atomic(path, s.as_bytes())
@@ -299,7 +299,6 @@ pub fn save(path: &Path, list: &[SavedConnection]) -> Result<(), AppError> {
 /// file in the same directory, is flushed to disk, then renamed over the target.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     use std::io::Write;
-    let io = |e: std::io::Error| AppError::Io(e.to_string());
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
     let tmp = std::path::PathBuf::from(tmp);
@@ -311,7 +310,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&tmp);
-        return Err(io(e));
+        return Err(AppError::io(e));
     }
     Ok(())
 }

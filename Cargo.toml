@@ -8,6 +8,19 @@ license = "AGPL-3.0-only"
 edition = "2021"
 authors = ["NG", "LumioNG contributors"]
 
+# Dev/test builds: line tables only (backtraces keep file:line) and no debug info for dependencies —
+# the Slint-generated UI code otherwise needs several GB of RAM per rustc and bloats target/.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# The Slint-generated UI crate: its line tables only point into the generated OUT_DIR/app.rs, and
+# dropping them lowers its peak rustc RSS by ≈ 120 MB (the build's peak; HANDOFF ruling 331).
+[profile.dev.package.lumio-ui]
+debug = false
+
 # Release profile tuned for a small binary. Keep the default panic="unwind": the script engine
 # relies on catch_unwind to survive a QuickJS host panic instead of taking the whole app down.
 [profile.release]

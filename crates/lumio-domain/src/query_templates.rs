@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::completion::char_to_byte;
-use crate::js_compat::stringify;
+use crate::js::stringify;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryTemplate {
@@ -125,7 +125,7 @@ mod tests {
     #[test]
     fn every_template_has_a_label_message() {
         // 0.6.0 checked messages/en.json; the Slint app's catalog is the gettext .po (msgctxt = key).
-        let po = include_str!("../../lumio-app/po/vi/LC_MESSAGES/lumio-app.po");
+        let po = include_str!("../../lumio-ui/po/vi/LC_MESSAGES/lumio-ui.po");
         for t in query_templates("orders") {
             assert!(po.contains(&format!("msgctxt \"query_template_{}\"", t.id)), "{}", t.id);
         }

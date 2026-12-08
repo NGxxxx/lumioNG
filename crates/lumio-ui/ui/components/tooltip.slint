@@ -1,0 +1,50 @@
+// Hover hint (Slint has no built-in tooltip). Put it inside
+// the element it explains and bind `shown` to that element's TouchArea `has-hover`: it appears after a
+// short delay above the element (below with `below: true`), never takes clicks, and is not read by
+// screen readers twice (the host element carries the accessible label).
+import { Theme } from "../theme.slint";
+
+export component Tooltip inherits Rectangle {
+    in property <string> text;
+    in property <bool> shown;
+    in property <bool> below;
+    // Right-aligned with the host (for elements near the right window edge).
+    in property <bool> align-end;
+    // Left of the host, vertically centred (rows of a list, where siblings would cover it above/below).
+    in property <bool> before;
+    // Size of the host element (a component cannot read its parent).
+    in property <length> host-width;
+    in property <length> host-height;
+    // Shown after the pointer rests ~0.5 s.
+    property <bool> ready;
+    changed shown => { if !root.shown { root.ready = false; } }
+
+    Timer {
+        interval: 500ms;
+        running: root.shown && !root.ready;
+        triggered => { root.ready = true; }
+    }
+
+    visible: root.ready && root.shown && root.text != "";
+    z: 100;
+    width: min(label.preferred-width + 1 * Theme.rem, 24 * Theme.rem);
+    height: label.preferred-height + 0.5 * Theme.rem;
+    x: root.before ? -self.width - 0.25 * Theme.rem : root.align-end ? root.host-width - self.width : 0;
+    y: root.before ? (root.host-height - self.height) / 2 : root.below ? root.host-height + 0.25 * Theme.rem : -self.height - 0.25 * Theme.rem;
+    background: Theme.popover;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000040;
+
+    label := Text {
+        x: 0.5 * Theme.rem;
+        width: parent.width - 1 * Theme.rem;
+        text: root.text;
+        color: Theme.fg;
+        font-size: Theme.font-size * 0.9;
+        wrap: word-wrap;
+        vertical-alignment: center;
+    }
+}

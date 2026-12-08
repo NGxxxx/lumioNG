@@ -1,9 +1,23 @@
 fn main() {
-    // Bundled translations: po/<lang>/LC_MESSAGES/lumio-app.po is compiled into the binary (no msgfmt,
-    // no files to install). The language is picked at runtime with slint::select_bundled_translation.
-    // Debug builds keep element ids / accessibility info for the headless UI tests (src/ui_tests.rs,
-    // ElementHandle search); release builds stay lean.
-    let debug = std::env::var("PROFILE").as_deref() == Ok("debug");
-    let config = slint_build::CompilerConfiguration::new().with_bundled_translations("po").with_debug_info(debug);
-    slint_build::compile_with_config("ui/app.slint", config).expect("compile ui/app.slint");
+    // The Slint UI is compiled by the lumio-ui crate (its build.rs); only the Windows icon is left here.
+    let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    windows_icon(&manifest);
 }
+
+/// The .exe icon (Explorer, taskbar, shortcuts): `assets/icons/icon.ico`, the file `Packager.toml`
+/// ships. Native Windows builds only (the build dependency is `cfg(windows)`); cross builds from
+/// another OS skip it.
+#[cfg(windows)]
+fn windows_icon(manifest: &std::path::Path) {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let ico = manifest.join("../../assets/icons/icon.ico");
+    println!("cargo:rerun-if-changed={}", ico.display());
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon(&ico.to_string_lossy());
+    res.compile().expect("embed the Windows icon");
+}
+
+#[cfg(not(windows))]
+fn windows_icon(_manifest: &std::path::Path) {}

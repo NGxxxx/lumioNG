@@ -60,11 +60,11 @@ pub struct AppState {
     pub cancels: Mutex<HashMap<(String, CancelScope), Arc<AtomicBool>>>,
     /// Running change streams, keyed by (session, watch id); dropping the sender stops the stream.
     pub watches: Mutex<HashMap<(String, String), tokio::sync::oneshot::Sender<()>>>,
-    /// Profiler levels the app raised, so they can be put back (see `commands::profiler`).
+    /// Profiler levels the app raised, so they can be put back (see `services::profiler`).
     pub profiler_holds: crate::services::profiler::ProfilerHolds,
     /// Hash-chained log of write operations (see `crate::audit`).
     pub audit: AuditLog,
-    /// Stored compare results and dry-run marks for data sync (see `commands::compare`).
+    /// Stored compare results and dry-run marks for data sync (see `services::compare`).
     pub compare: crate::services::compare::CompareState,
 }
 

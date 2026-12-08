@@ -73,12 +73,12 @@ pub fn migrate_legacy(legacy_path: &Path, dir: &Path) -> Result<(), AppError> {
     if manifest_path(dir).exists() || !legacy_path.exists() {
         return Ok(());
     }
-    let s = std::fs::read_to_string(legacy_path).map_err(|e| AppError::Io(e.to_string()))?;
+    let s = std::fs::read_to_string(legacy_path).map_err(AppError::io)?;
     let nodes: Vec<QueryNode> =
         serde_json::from_str(&s).map_err(|e| AppError::Parse(e.to_string()))?;
     save(dir, &nodes)?;
     let backup = legacy_path.with_file_name("query_library.json.bak");
-    std::fs::rename(legacy_path, backup).map_err(|e| AppError::Io(e.to_string()))?;
+    std::fs::rename(legacy_path, backup).map_err(AppError::io)?;
     Ok(())
 }
 
@@ -88,7 +88,7 @@ fn read_query_content(dir: &Path, id: u32) -> Result<QueryContent, AppError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             Err(AppError::Io(format!("missing saved-query file for id {id}")))
         }
-        Err(e) => Err(AppError::Io(e.to_string())),
+        Err(e) => Err(AppError::io(e)),
     }
 }
 
@@ -100,7 +100,7 @@ pub fn load(dir: &Path) -> Result<Vec<QueryNode>, AppError> {
             serde_json::from_str::<Vec<ManifestEntry>>(&s).map_err(|e| AppError::Parse(e.to_string()))?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(AppError::Io(e.to_string())),
+        Err(e) => return Err(AppError::io(e)),
     };
     manifest
         .into_iter()
@@ -132,7 +132,7 @@ pub fn find_statement(dir: &Path, name: &str) -> Result<Option<String>, AppError
 /// Writes `manifest.json` plus one `<id>.json` per query node; stale per-id files for nodes no
 /// longer present (deleted queries) are removed so they don't leave orphaned content behind.
 pub fn save(dir: &Path, nodes: &[QueryNode]) -> Result<(), AppError> {
-    std::fs::create_dir_all(dir).map_err(|e| AppError::Io(e.to_string()))?;
+    std::fs::create_dir_all(dir).map_err(AppError::io)?;
 
     let live_ids: HashSet<u32> = nodes.iter().map(QueryNode::id).collect();
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -155,7 +155,7 @@ pub fn save(dir: &Path, nodes: &[QueryNode]) -> Result<(), AppError> {
             let content = QueryContent { statement: statement.clone(), db: db.clone() };
             let json =
                 serde_json::to_string_pretty(&content).map_err(|e| AppError::Serialize(e.to_string()))?;
-            std::fs::write(query_file_path(dir, *id), json).map_err(|e| AppError::Io(e.to_string()))?;
+            std::fs::write(query_file_path(dir, *id), json).map_err(AppError::io)?;
         }
     }
 
@@ -172,7 +172,7 @@ pub fn save(dir: &Path, nodes: &[QueryNode]) -> Result<(), AppError> {
         .collect();
     let manifest_json =
         serde_json::to_string_pretty(&manifest).map_err(|e| AppError::Serialize(e.to_string()))?;
-    std::fs::write(manifest_path(dir), manifest_json).map_err(|e| AppError::Io(e.to_string()))
+    std::fs::write(manifest_path(dir), manifest_json).map_err(AppError::io)
 }
 
 #[cfg(test)]

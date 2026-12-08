@@ -1,0 +1,205 @@
+// Sort editor and fields chooser of the collection toolbar. State in CollUi;
+// controllers/collection_tabs.rs applies the changes.
+import { Button, CheckBox } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { CollUi } from "../coll_ui.slint";
+
+// A small icon button of a popover row.
+component IconButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 1.5 * Theme.rem;
+    height: 1.5 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Text {
+        text: root.text;
+        color: root.enabled ? Theme.fg : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A clickable text row (the "+ Add field" list).
+component PickRow inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 1.625 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    background: ta.has-hover ? Theme.menu-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 0.5 * Theme.rem;
+        width: parent.width - 0.75 * Theme.rem;
+        text: root.text;
+        color: Theme.fg;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component PopoverCard inherits Rectangle {
+    background: Theme.popover;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+    drop-shadow-blur: 4px;
+    drop-shadow-color: #0003;
+}
+
+// "Sort name▲ +1 ▾": the sort keys in order with reverse / move / remove, "+ Add field", "Clear all".
+export component SortPopoverButton {
+    min-width: btn.min-width;
+    preferred-width: btn.preferred-width;
+    min-height: btn.min-height;
+    preferred-height: btn.preferred-height;
+    btn := Button {
+        width: root.width;
+        height: root.height;
+        text: @tr("result_table_sort_title" => "Sort") + CollUi.sort-summary + " ▾";
+        clicked => { popup.show(); }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height;
+        width: 20 * Theme.rem;
+        close-policy: close-on-click-outside;
+        PopoverCard {
+            VerticalLayout {
+                padding: 0.5 * Theme.rem;
+                spacing: 0.25 * Theme.rem;
+                if CollUi.sort-keys.length == 0: Text {
+                    text: @tr("result_table_sort_empty" => "No sort");
+                    color: Theme.muted;
+                }
+                for k[i] in CollUi.sort-keys: HorizontalLayout {
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: (i + 1) + "."; color: Theme.muted; vertical-alignment: center; }
+                    Text {
+                        text: k.path;
+                        color: Theme.fg;
+                        font-family: "monospace";
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    IconButton {
+                        text: k.dir == 1 ? "▲" : "▼";
+                        label: @tr("result_table_sort_reverse" => "Reverse");
+                        clicked => { CollUi.sort-op("reverse", k.path); }
+                    }
+                    IconButton {
+                        text: "↑";
+                        label: @tr("result_table_sort_move_up" => "Move up");
+                        enabled: i > 0;
+                        clicked => { CollUi.sort-op("up", k.path); }
+                    }
+                    IconButton {
+                        text: "↓";
+                        label: @tr("result_table_sort_move_down" => "Move down");
+                        enabled: i < CollUi.sort-keys.length - 1;
+                        clicked => { CollUi.sort-op("down", k.path); }
+                    }
+                    IconButton {
+                        text: "×";
+                        label: @tr("result_table_sort_remove" => "Remove");
+                        clicked => { CollUi.sort-op("remove", k.path); }
+                    }
+                }
+                if CollUi.sort-fields.length > 0: Text {
+                    text: @tr("result_table_sort_add_field" => "+ Add field");
+                    color: Theme.muted;
+                    font-size: Theme.font-size * 0.85;
+                }
+                if CollUi.sort-fields.length > 0: Flickable {
+                    height: min(10 * Theme.rem, CollUi.sort-fields.length * 1.625 * Theme.rem);
+                    content-height: CollUi.sort-fields.length * 1.625 * Theme.rem;
+                    for f[i] in CollUi.sort-fields: PickRow {
+                        y: i * 1.625 * Theme.rem;
+                        width: parent.width;
+                        text: f;
+                        clicked => { CollUi.sort-op("add", f); }
+                    }
+                }
+                if CollUi.sort-keys.length > 0: HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("result_table_sort_clear_all" => "Clear all");
+                        clicked => { CollUi.sort-op("clear", ""); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// "Fields 5/7 ▾": a checkbox per column (`_id` locked), Select all, Apply (reloads without the
+// unticked columns).
+export component FieldsPopoverButton {
+    min-width: btn.min-width;
+    preferred-width: btn.preferred-width;
+    min-height: btn.min-height;
+    preferred-height: btn.preferred-height;
+    btn := Button {
+        width: root.width;
+        height: root.height;
+        text: @tr("result_table_fields_title" => "Fields") + " " + CollUi.fields-summary + " ▾";
+        clicked => {
+            CollUi.fields-open();
+            popup.show();
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height;
+        width: 18 * Theme.rem;
+        close-policy: close-on-click-outside;
+        PopoverCard {
+            VerticalLayout {
+                padding: 0.5 * Theme.rem;
+                spacing: 0.25 * Theme.rem;
+                CheckBox {
+                    text: @tr("result_table_fields_select_all" => "Select all") + (CollUi.fields-some && !CollUi.fields-all-checked ? " (–)" : "");
+                    checked <=> CollUi.fields-all-checked;
+                    toggled => { CollUi.fields-all-toggle(self.checked); }
+                }
+                Flickable {
+                    height: min(14 * Theme.rem, CollUi.field-choices.length * 1.75 * Theme.rem);
+                    content-height: CollUi.field-choices.length * 1.75 * Theme.rem;
+                    for c[i] in CollUi.field-choices: CheckBox {
+                        y: i * 1.75 * Theme.rem;
+                        height: 1.75 * Theme.rem;
+                        text: c.path + (c.locked ? " " + @tr("result_table_fields_locked" => "(locked)") : "");
+                        checked: c.shown;
+                        enabled: !c.locked;
+                        toggled => { CollUi.fields-toggle(c.path); }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: @tr("result_table_fields_apply" => "Apply");
+                        primary: true;
+                        clicked => {
+                            popup.close();
+                            CollUi.fields-apply();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

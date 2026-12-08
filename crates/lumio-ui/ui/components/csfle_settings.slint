@@ -1,0 +1,204 @@
+// "Encryption" tab of a saved connection (port of CsfleSettings.svelte): key vault, KMS providers and
+// their credentials (write-only: they go to the credential store and never come back), crypt_shared
+// path. State and actions in controllers/csfle_settings.rs.
+import { LineEdit, CheckBox, Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages, Msg } from "../messages.slint";
+import { FormRow, Notice, ErrorText } from "../widgets.slint";
+import { ConnUi } from "../conn_ui.slint";
+
+export global CsfleFormUi {
+    // This build links libmongocrypt (the tab is hidden otherwise).
+    in property <bool> available;
+    // Saved connection whose settings are shown; -1 = not saved yet.
+    in property <int> conn-id: -1;
+    in-out property <bool> enabled;
+    in-out property <string> namespace: "encryption.__keyVault";
+    in-out property <bool> sel-local;
+    in-out property <bool> sel-aws;
+    in-out property <bool> sel-azure;
+    in-out property <bool> sel-gcp;
+    in-out property <bool> sel-kmip;
+    // Providers with credentials in the store.
+    in property <bool> stored-local;
+    in property <bool> stored-aws;
+    in property <bool> stored-azure;
+    in property <bool> stored-gcp;
+    in property <bool> stored-kmip;
+    in-out property <string> local-key-file;
+    in-out property <string> aws-access-key-id;
+    in-out property <string> aws-secret;
+    in-out property <string> aws-session-token;
+    in-out property <string> azure-tenant;
+    in-out property <string> azure-client-id;
+    in-out property <string> azure-client-secret;
+    in-out property <string> gcp-email;
+    in-out property <string> gcp-private-key;
+    in-out property <string> kmip-endpoint;
+    in-out property <string> kmip-ca;
+    in-out property <string> kmip-client-cert;
+    in-out property <string> kmip-cert-password;
+    in-out property <string> crypt-shared;
+    in property <bool> loading;
+    in property <bool> saving;
+    // Why the form cannot be saved (empty key = it can).
+    in property <Msg> problem;
+    in property <Msg> error;
+    // After a save in this dialog: where the credentials went ("" key = no save yet).
+    in property <Msg> saved;
+    callback load(int);
+    // Any field changed: Rust re-checks `problem`.
+    callback edited();
+    callback save();
+    // "local-key-file" | "kmip-ca" | "kmip-client-cert" | "crypt-shared".
+    callback choose-file(string);
+    callback generate-local-key();
+}
+
+component ProviderBox inherits CheckBox {
+    in property <bool> stored;
+    in property <string> name;
+    text: root.stored ? root.name + "  " + @tr("csfle_stored" => "(credentials stored)") : root.name;
+    accessible-label: root.name;
+}
+
+component Secret inherits LineEdit {
+    in property <bool> stored;
+    input-type: InputType.password;
+    placeholder-text: root.stored ? @tr("csfle_keep_hint" => "Leave blank to keep the stored value") : "";
+    edited => { CsfleFormUi.edited(); }
+}
+
+component Plain inherits LineEdit {
+    edited => { CsfleFormUi.edited(); }
+}
+
+component Legend inherits Text {
+    color: Theme.fg;
+    font-weight: 600;
+}
+
+export component CsfleSettings inherits VerticalLayout {
+    spacing: 0.625 * Theme.rem;
+    // Load when shown, and again when another saved connection is put in the form.
+    property <int> id: ConnUi.editing-id;
+    changed id => { CsfleFormUi.load(id); }
+    init => { CsfleFormUi.load(root.id); }
+
+    if CsfleFormUi.conn-id < 0: Notice { text: @tr("csfle_save_first" => "Save the connection first, then set up encryption."); }
+    if CsfleFormUi.conn-id >= 0: VerticalLayout {
+        spacing: 0.625 * Theme.rem;
+        Notice { text: @tr("csfle_intro" => "Client-side field level encryption. Fields encrypted with a data key are decrypted automatically when you read them. Writing an encrypted value is explicit: use \"Encrypt with key…\" in the document editor. Takes effect the next time you connect."); }
+        FormRow {
+            label: @tr("csfle_enable" => "Decrypt on read");
+            CheckBox {
+                text: @tr("csfle_enable_hint" => "Decrypt encrypted fields automatically");
+                accessible-label: @tr("csfle_enable" => "Decrypt on read");
+                checked <=> CsfleFormUi.enabled;
+                toggled => { CsfleFormUi.edited(); }
+            }
+        }
+        FormRow {
+            label: @tr("csfle_key_vault" => "Key vault");
+            Plain { text <=> CsfleFormUi.namespace; placeholder-text: "encryption.__keyVault"; accessible-label: @tr("csfle_key_vault" => "Key vault"); }
+        }
+        FormRow {
+            label: @tr("csfle_providers" => "KMS providers");
+            VerticalLayout {
+                ProviderBox { name: @tr("csfle_provider_local" => "Local key file"); stored: CsfleFormUi.stored-local; checked <=> CsfleFormUi.sel-local; toggled => { CsfleFormUi.edited(); } }
+                ProviderBox { name: @tr("csfle_provider_aws" => "AWS KMS"); stored: CsfleFormUi.stored-aws; checked <=> CsfleFormUi.sel-aws; toggled => { CsfleFormUi.edited(); } }
+                ProviderBox { name: @tr("csfle_provider_azure" => "Azure Key Vault"); stored: CsfleFormUi.stored-azure; checked <=> CsfleFormUi.sel-azure; toggled => { CsfleFormUi.edited(); } }
+                ProviderBox { name: @tr("csfle_provider_gcp" => "Google Cloud KMS"); stored: CsfleFormUi.stored-gcp; checked <=> CsfleFormUi.sel-gcp; toggled => { CsfleFormUi.edited(); } }
+                ProviderBox { name: @tr("csfle_provider_kmip" => "KMIP"); stored: CsfleFormUi.stored-kmip; checked <=> CsfleFormUi.sel-kmip; toggled => { CsfleFormUi.edited(); } }
+            }
+        }
+
+        if CsfleFormUi.sel-local: VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            Legend { text: @tr("csfle_provider_local" => "Local key file"); }
+            FormRow {
+                label: @tr("csfle_local_key_file" => "Master key file");
+                HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    Plain {
+                        text <=> CsfleFormUi.local-key-file;
+                        placeholder-text: CsfleFormUi.stored-local ? @tr("csfle_keep_hint" => "Leave blank to keep the stored value") : "";
+                        accessible-label: @tr("csfle_local_key_file" => "Master key file");
+                    }
+                    Button { text: @tr("session_manager_btn_choose_file" => "Choose file…"); clicked => { CsfleFormUi.choose-file("local-key-file"); } }
+                    Button { text: @tr("csfle_local_generate" => "Generate…"); clicked => { CsfleFormUi.generate-local-key(); } }
+                }
+            }
+            FormRow { label: ""; Text { text: @tr("csfle_local_hint" => "A file of exactly 96 bytes. Its content is copied into the credential store; keep a backup of the file, because losing the key makes the data unreadable."); color: Theme.muted; wrap: word-wrap; font-size: Theme.font-size * 0.9; } }
+        }
+        if CsfleFormUi.sel-aws: VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            Legend { text: @tr("csfle_provider_aws" => "AWS KMS"); }
+            FormRow { label: @tr("csfle_aws_access_key_id" => "Access key ID"); Plain { text <=> CsfleFormUi.aws-access-key-id; accessible-label: @tr("csfle_aws_access_key_id" => "Access key ID"); } }
+            FormRow { label: @tr("csfle_aws_secret" => "Secret access key"); Secret { text <=> CsfleFormUi.aws-secret; stored: CsfleFormUi.stored-aws; accessible-label: @tr("csfle_aws_secret" => "Secret access key"); } }
+            FormRow { label: @tr("csfle_aws_session_token" => "Session token"); Secret { text <=> CsfleFormUi.aws-session-token; accessible-label: @tr("csfle_aws_session_token" => "Session token"); } }
+        }
+        if CsfleFormUi.sel-azure: VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            Legend { text: @tr("csfle_provider_azure" => "Azure Key Vault"); }
+            FormRow { label: @tr("csfle_azure_tenant" => "Tenant ID"); Plain { text <=> CsfleFormUi.azure-tenant; accessible-label: @tr("csfle_azure_tenant" => "Tenant ID"); } }
+            FormRow { label: @tr("csfle_azure_client_id" => "Client ID"); Plain { text <=> CsfleFormUi.azure-client-id; accessible-label: @tr("csfle_azure_client_id" => "Client ID"); } }
+            FormRow { label: @tr("csfle_azure_client_secret" => "Client secret"); Secret { text <=> CsfleFormUi.azure-client-secret; stored: CsfleFormUi.stored-azure; accessible-label: @tr("csfle_azure_client_secret" => "Client secret"); } }
+        }
+        if CsfleFormUi.sel-gcp: VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            Legend { text: @tr("csfle_provider_gcp" => "Google Cloud KMS"); }
+            FormRow { label: @tr("csfle_gcp_email" => "Service account email"); Plain { text <=> CsfleFormUi.gcp-email; accessible-label: @tr("csfle_gcp_email" => "Service account email"); } }
+            FormRow { label: @tr("csfle_gcp_private_key" => "Private key"); Secret { text <=> CsfleFormUi.gcp-private-key; stored: CsfleFormUi.stored-gcp; accessible-label: @tr("csfle_gcp_private_key" => "Private key"); } }
+        }
+        if CsfleFormUi.sel-kmip: VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            Legend { text: @tr("csfle_provider_kmip" => "KMIP"); }
+            FormRow { label: @tr("csfle_kmip_endpoint" => "Endpoint"); Plain { text <=> CsfleFormUi.kmip-endpoint; placeholder-text: "kmip.example.com:5696"; accessible-label: @tr("csfle_kmip_endpoint" => "Endpoint"); } }
+            FormRow {
+                label: @tr("csfle_kmip_ca" => "CA file");
+                HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    Plain { text <=> CsfleFormUi.kmip-ca; accessible-label: @tr("csfle_kmip_ca" => "CA file"); }
+                    Button { text: @tr("session_manager_btn_choose_file" => "Choose file…"); clicked => { CsfleFormUi.choose-file("kmip-ca"); } }
+                }
+            }
+            FormRow {
+                label: @tr("csfle_kmip_client_cert" => "Client certificate");
+                HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    Plain { text <=> CsfleFormUi.kmip-client-cert; accessible-label: @tr("csfle_kmip_client_cert" => "Client certificate"); }
+                    Button { text: @tr("session_manager_btn_choose_file" => "Choose file…"); clicked => { CsfleFormUi.choose-file("kmip-client-cert"); } }
+                }
+            }
+            FormRow { label: @tr("csfle_kmip_cert_password" => "Certificate password"); Secret { text <=> CsfleFormUi.kmip-cert-password; stored: CsfleFormUi.stored-kmip; accessible-label: @tr("csfle_kmip_cert_password" => "Certificate password"); } }
+        }
+
+        FormRow {
+            label: @tr("csfle_crypt_shared" => "crypt_shared library");
+            HorizontalLayout {
+                spacing: 0.375 * Theme.rem;
+                Plain { text <=> CsfleFormUi.crypt-shared; placeholder-text: @tr("connection_form_optional" => "(optional)"); accessible-label: @tr("csfle_crypt_shared" => "crypt_shared library"); }
+                Button { text: @tr("session_manager_btn_choose_file" => "Choose file…"); clicked => { CsfleFormUi.choose-file("crypt-shared"); } }
+            }
+        }
+        FormRow { label: ""; Text { text: @tr("csfle_crypt_shared_hint" => "For Queryable Encryption. Only the location is stored in this version; queries are not encrypted automatically."); color: Theme.muted; wrap: word-wrap; font-size: Theme.font-size * 0.9; } }
+
+        if CsfleFormUi.problem.key != "": Text { text: Messages.text(CsfleFormUi.problem); color: Theme.warn-fg; wrap: word-wrap; }
+        if CsfleFormUi.error.key != "" || CsfleFormUi.error.arg != "": ErrorText { text: Messages.text(CsfleFormUi.error); }
+        if CsfleFormUi.saved.key != "" && CsfleFormUi.error.key == "" && CsfleFormUi.error.arg == "": Text {
+            text: Messages.text(CsfleFormUi.saved) + " " + @tr("csfle_reconnect_hint" => "Reconnect to apply.");
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button {
+                text: @tr("csfle_save_btn" => "Save encryption settings");
+                primary: true;
+                enabled: !CsfleFormUi.saving && !CsfleFormUi.loading && CsfleFormUi.problem.key == "";
+                clicked => { CsfleFormUi.save(); }
+            }
+        }
+    }
+}

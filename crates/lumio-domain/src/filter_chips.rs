@@ -15,8 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::chip_text::{value_text_for, NUMBER_RE};
 use crate::field_info::ChipValueType;
-use crate::js::trim;
-use crate::js_compat::{iso_from_ms, js_string, js_to_number, stringify};
+use crate::js::{trim, iso_from_ms, js_string, js_to_number, stringify};
 use crate::local_time::{local_civil, local_fields, local_to_utc, utc_to_local, LocalCivil, OffsetFn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

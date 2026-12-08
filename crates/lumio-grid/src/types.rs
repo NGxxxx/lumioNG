@@ -7,8 +7,9 @@ use lumio_domain::cell_preview::{Align, CellPreview};
 use lumio_domain::extjson::BsonType;
 use slint::SharedString;
 
-/// `{col, kind, pending, pinned, right, text, w, x}` — one drawn table cell.
-pub type CellData = (i32, i32, bool, bool, bool, SharedString, f32, f32);
+/// `{col, follow, kind, pending, pinned, right, text, w, x}` — one drawn table cell. `follow`: the
+/// cell holds a reference the "→" button can follow (`ref_target::followable_value`).
+pub type CellData = (i32, bool, i32, bool, bool, bool, SharedString, f32, f32);
 
 /// `{badge, col, pinned, sort, sort-rank, title, w, x}` — one header cell.
 pub type HeaderData = (SharedString, i32, bool, i32, i32, SharedString, f32, f32);
@@ -50,6 +51,11 @@ pub enum EventKind {
     Key,
     /// Column resize finished: col.
     ResizeEnd,
+    /// The copy button of a table cell (ObjectId cells, 0.6.0 `cell-copy`): row, col.
+    CellCopy,
+    /// The "→" follow button of a reference cell (0.6.0 `ref-go`): row, col, x/y = window position
+    /// of the button's bottom-left corner (where the reference menu opens).
+    CellFollow,
     /// Tree: expand/collapse row.
     Toggle,
     /// Tree/JSON: left button down on a row: row, mods.
@@ -72,6 +78,8 @@ impl EventKind {
             8 => Self::Move,
             9 => Self::Key,
             10 => Self::ResizeEnd,
+            11 => Self::CellCopy,
+            12 => Self::CellFollow,
             20 => Self::Toggle,
             21 => Self::RowPress,
             22 => Self::RowContext,

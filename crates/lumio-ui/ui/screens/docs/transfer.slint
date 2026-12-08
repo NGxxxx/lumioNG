@@ -1,0 +1,489 @@
+// Import dialog (ImportDialog + ImportBatchPanel + ImportProgressBar + ImportResultSummary +
+// TargetCollectionField) and export wizard (ExportWizard).
+import { Button, LineEdit, CheckBox, ComboBox, ListView, ProgressIndicator, ScrollView } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { ErrorText, Notice } from "../../widgets.slint";
+import { Modal } from "../../components/modal.slint";
+import { ImportUi, ExportUi } from "transfer_ui.slint";
+import { DocsMessages } from "docs_messages.slint";
+import { SuggestInput } from "../../components/suggest_input.slint";
+
+component Muted inherits Text {
+    color: Theme.muted;
+    wrap: word-wrap;
+}
+
+component ResultSummary inherits VerticalLayout {
+    in property <string> label;
+    in property <string> inserted;
+    in property <string> failed;
+    in property <[string]> errors;
+    property <bool> show-errors;
+    spacing: 0.25 * Theme.rem;
+    Text {
+        text: (root.label == "" ? "" : root.label + ": ") + @tr("namespace_panel_import_done" => "Inserted {0}, skipped {1} errors.", root.inserted, root.failed);
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    if root.errors.length > 0: HorizontalLayout {
+        alignment: start;
+        Button {
+            text: @tr("import_dialog_view_errors" => "View errors ({0})", root.errors.length);
+            clicked => { root.show-errors = !root.show-errors; }
+        }
+    }
+    if root.show-errors: VerticalLayout {
+        for e in root.errors: Text { text: e; color: Theme.error; wrap: word-wrap; font-size: Theme.font-size * 0.9; }
+    }
+}
+
+component ProgressLine inherits VerticalLayout {
+    in property <bool> known;
+    in property <int> done;
+    in property <int> total;
+    in property <string> label;
+    spacing: 0.25 * Theme.rem;
+    ProgressIndicator {
+        indeterminate: !root.known;
+        progress: root.known && root.total > 0 ? root.done / root.total : 0;
+    }
+    Muted { text: root.label; }
+}
+
+export component ImportDialog inherits Modal {
+    property <bool> busy: ImportUi.phase == "running";
+    card-width: 46 * Theme.rem;
+    title: ImportUi.format == "sql" ? @tr("sql_import_title" => "Import SQL dump into {0}", ImportUi.db)
+        : ImportUi.coll == "" ? @tr("import_dialog_title_db" => "Import into {0}", ImportUi.db)
+        : @tr("import_dialog_title" => "Import into {0}.{1}", ImportUi.db, ImportUi.coll);
+    dismiss => { if !root.busy { ImportUi.close(); } }
+    enter => {
+        if ImportUi.phase == "setup" && ImportUi.can-start { ImportUi.start(); }
+        if ImportUi.phase == "done" { ImportUi.close(); }
+    }
+
+    // ---- file ----
+    if ImportUi.phase == "setup": Muted {
+        text: ImportUi.coll == "" ? @tr("import_dialog_hint_db" => "Choose one file, several files (one collection each) or a whole folder, such as a mongodump database directory. The format is detected from each file's extension.")
+            : @tr("import_dialog_hint" => "Choose a JSON, JSONL, BSON, CSV or SQL dump file. The format is detected from its extension.");
+    }
+    if ImportUi.phase == "setup": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("import_dialog_file_label" => "File"); color: Theme.muted; vertical-alignment: center; }
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> ImportUi.path;
+            placeholder-text: @tr("sql_import_no_file_chosen" => "No file chosen");
+            accessible-label: @tr("import_dialog_file_label" => "File");
+            accepted(t) => { ImportUi.path-entered(t); }
+        }
+        if ImportUi.has-picker: Button {
+            text: ImportUi.format == "" ? @tr("import_dialog_browse" => "Browse…") : @tr("import_dialog_change" => "Change…");
+            clicked => { ImportUi.browse(); }
+        }
+        if ImportUi.has-picker && ImportUi.coll == "": Button {
+            text: @tr("import_dialog_browse_folder" => "Folder…");
+            clicked => { ImportUi.browse-folder(); }
+        }
+    }
+    if ImportUi.format != "" && ImportUi.format != "batch": Muted {
+        text: (ImportUi.format == "sql" ? "SQL dump" : ImportUi.format == "jsonl" ? "JSONL" : ImportUi.format == "bson" ? "BSON" : ImportUi.format == "csv" ? "CSV" : "JSON") + (ImportUi.size == "" ? "" : " · " + ImportUi.size);
+    }
+    if ImportUi.phase == "setup" && ImportUi.large: Notice {
+        text: @tr("import_dialog_large_notice" => "This file is {0}. Importing it can take a while; you can keep working while it runs in the background.", ImportUi.size);
+    }
+
+    // ---- target + options (one JSON / JSONL / BSON / CSV file) ----
+    if ImportUi.phase == "setup" && ImportUi.format != "" && ImportUi.format != "sql" && ImportUi.format != "batch": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("import_dialog_target_collection_label" => "Target collection"); color: Theme.muted; vertical-alignment: center; }
+        SuggestInput {
+            horizontal-stretch: 1;
+            text <=> ImportUi.target;
+            suggestions: ImportUi.collections;
+            label: @tr("import_dialog_target_collection_label" => "Target collection");
+            edited => { ImportUi.options-changed(); }
+        }
+    }
+    if ImportUi.phase == "setup" && (ImportUi.target-error.key != "" || ImportUi.target-error.arg != ""): ErrorText { text: DocsMessages.text(ImportUi.target-error); }
+    if ImportUi.phase == "setup" && ImportUi.target-notice == "existing": Muted { text: @tr("import_target_notice_existing" => "Will write into existing collection {0}.", ImportUi.target); }
+    if ImportUi.phase == "setup" && ImportUi.target-notice == "new": Muted { text: @tr("import_target_notice_new" => "Will create new collection {0}.", ImportUi.target); }
+    if ImportUi.phase == "setup" && ImportUi.format != "": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("import_dialog_insert_mode_label" => "On conflict"); color: Theme.muted; vertical-alignment: center; }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: [@tr("import_dialog_insert_mode_skip" => "Skip duplicates"), @tr("import_dialog_insert_mode_upsert" => "Upsert by _id"), @tr("import_dialog_insert_mode_stop" => "Stop on first error")];
+            current-index <=> ImportUi.insert-mode;
+        }
+    }
+    if ImportUi.phase == "setup" && ImportUi.metadata-file != "" && ImportUi.format != "batch": CheckBox {
+        text: @tr("import_dialog_restore_metadata" => "Restore indexes & metadata from {0}", ImportUi.metadata-file);
+        checked <=> ImportUi.restore-metadata;
+    }
+
+    // ---- CSV ----
+    if ImportUi.phase == "setup" && ImportUi.format == "csv": VerticalLayout {
+        spacing: 0.375 * Theme.rem;
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            Text { text: @tr("csv_import_delimiter_label" => "Delimiter"); color: Theme.muted; vertical-alignment: center; }
+            ComboBox {
+                model: [@tr("csv_import_delimiter_comma" => "Comma (,)"), @tr("csv_import_delimiter_semicolon" => "Semicolon (;)"), @tr("csv_import_delimiter_tab" => "Tab")];
+                current-index <=> ImportUi.csv-delimiter;
+                selected => { ImportUi.options-changed(); }
+            }
+        }
+        CheckBox {
+            text: @tr("csv_import_parse_json_like" => "Parse JSON-like text as nested objects/arrays");
+            checked <=> ImportUi.csv-parse-json;
+            toggled => { ImportUi.options-changed(); }
+        }
+        CheckBox {
+            text: @tr("csv_import_infer_scalars" => "Infer numbers, booleans, ObjectId, and dates");
+            checked <=> ImportUi.csv-infer;
+            toggled => { ImportUi.options-changed(); }
+        }
+        if ImportUi.preview-loading: Muted { text: @tr("common_loading" => "Loading…"); }
+        if !ImportUi.preview-loading && ImportUi.csv-columns.length == 0: Muted { text: @tr("csv_import_no_columns" => "No columns found in this file."); }
+        if !ImportUi.preview-loading && ImportUi.csv-columns.length > 0: VerticalLayout {
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { width: 30%; text: @tr("csv_import_preview_column" => "Column"); color: Theme.muted; font-weight: 600; }
+                Text { width: 15%; text: @tr("csv_import_preview_type" => "Type"); color: Theme.muted; font-weight: 600; }
+                Text { horizontal-stretch: 1; text: @tr("csv_import_preview_samples" => "Sample values"); color: Theme.muted; font-weight: 600; }
+            }
+            ListView {
+                height: min(10 * Theme.rem, ImportUi.csv-columns.length * 1.5 * Theme.rem + 0.5 * Theme.rem);
+                for c in ImportUi.csv-columns: HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    height: 1.5 * Theme.rem;
+                    Text { width: 30%; text: c.path; color: Theme.fg; overflow: elide; vertical-alignment: center; }
+                    Text { width: 15%; text: c.type; color: Theme.muted; vertical-alignment: center; }
+                    Text { horizontal-stretch: 1; text: c.samples; color: Theme.muted; overflow: elide; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+
+    // ---- SQL ----
+    if ImportUi.phase == "setup" && ImportUi.format == "sql": VerticalLayout {
+        spacing: 0.375 * Theme.rem;
+        Notice { text: @tr("sql_import_scope_notice" => "Only CREATE TABLE and INSERT INTO are supported — other statements are ignored."); }
+        if ImportUi.preview-loading: Muted { text: @tr("common_loading" => "Loading…"); }
+        if !ImportUi.preview-loading && ImportUi.sql-tables.length == 0: Muted { text: @tr("sql_import_no_tables" => "No CREATE TABLE / INSERT INTO statements found in this file."); }
+        if !ImportUi.preview-loading && ImportUi.sql-tables.length > 0: VerticalLayout {
+            spacing: 0.375 * Theme.rem;
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { text: @tr("import_dialog_target_collection_label" => "Target collection"); color: Theme.muted; vertical-alignment: center; }
+                SuggestInput {
+                    horizontal-stretch: 1;
+                    text <=> ImportUi.sql-target;
+                    suggestions: ImportUi.collections;
+                    placeholder-text: @tr("sql_import_target_placeholder" => "One new collection per table");
+                    label: @tr("sql_import_target_placeholder" => "One new collection per table");
+                    edited => { ImportUi.options-changed(); }
+                }
+            }
+            if ImportUi.sql-target-error.key != "" || ImportUi.sql-target-error.arg != "": ErrorText { text: DocsMessages.text(ImportUi.sql-target-error); }
+            if ImportUi.sql-target-notice == "existing": Muted { text: @tr("sql_import_target_existing" => "Will import into existing collection {0}.", ImportUi.sql-target); }
+            if ImportUi.sql-target-notice == "new": Muted { text: @tr("sql_import_target_new" => "Will create {0} new collection(s): {1}.", ImportUi.sql-selected, ImportUi.sql-target-names); }
+            CheckBox {
+                text: @tr("sql_import_select_all" => "Select all");
+                checked: ImportUi.sql-selected == ImportUi.sql-tables.length;
+                toggled => { ImportUi.sql-select-all(self.checked); }
+            }
+            ListView {
+                height: min(12 * Theme.rem, ImportUi.sql-tables.length * 2.75 * Theme.rem + 0.5 * Theme.rem);
+                for t[i] in ImportUi.sql-tables: VerticalLayout {
+                    padding-bottom: 0.25 * Theme.rem;
+                    CheckBox {
+                        text: t.name + " · " + @tr("sql_import_row_count" => "{0} rows", t.rows) + " · " + t.cols + " cols";
+                        checked: t.checked;
+                        toggled => { ImportUi.sql-toggle(i); }
+                    }
+                    Text { text: t.columns; color: Theme.muted; overflow: elide; font-size: Theme.font-size * 0.85; }
+                }
+            }
+        }
+    }
+
+    // ---- several files ----
+    if ImportUi.format == "batch": VerticalLayout {
+        spacing: 0.375 * Theme.rem;
+        Muted { text: @tr("import_batch_files" => "{0} files · {1} to import", ImportUi.batch.length, ImportUi.batch-importable); }
+        if ImportUi.batch-importable == 0: Muted { text: @tr("import_batch_none" => "No JSON, JSONL, BSON or CSV files to import."); }
+        if ImportUi.batch-has-csv && ImportUi.phase == "setup": Muted { text: @tr("import_batch_csv_note" => "CSV files are read with the default options (comma separated, values typed automatically)."); }
+        if ImportUi.phase == "setup": CheckBox {
+            text: @tr("import_batch_restore_metadata" => "Restore indexes & metadata from .metadata.json files");
+            checked <=> ImportUi.restore-metadata;
+        }
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            Text { width: 35%; text: @tr("import_batch_col_file" => "File"); color: Theme.muted; font-weight: 600; }
+            Text { width: 30%; text: @tr("import_batch_col_target" => "Collection"); color: Theme.muted; font-weight: 600; }
+            Text { horizontal-stretch: 1; text: @tr("import_batch_col_status" => "Status"); color: Theme.muted; font-weight: 600; }
+        }
+        ListView {
+            height: min(14 * Theme.rem, ImportUi.batch.length * 2.25 * Theme.rem + 0.5 * Theme.rem);
+            for r[i] in ImportUi.batch: VerticalLayout {
+                HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    min-height: 2 * Theme.rem;
+                    Text { width: 35%; text: r.file; color: Theme.fg; overflow: elide; vertical-alignment: center; }
+                    if r.skip == "" && ImportUi.phase == "setup": LineEdit {
+                        width: 30%;
+                        text: r.target;
+                        accessible-label: r.file;
+                        edited(t) => { ImportUi.batch-target-edited(i, t); }
+                    }
+                    if r.skip == "" && ImportUi.phase != "setup": Text { width: 30%; text: r.target; color: Theme.fg; overflow: elide; vertical-alignment: center; }
+                    if r.skip != "": Text {
+                        width: 30%;
+                        color: Theme.muted;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        text: r.skip == "sql" ? @tr("import_batch_skip_sql" => "SQL dump: import it on its own")
+                            : r.skip == "metadata" ? @tr("import_batch_skip_metadata" => "mongodump metadata, applied with the data files")
+                            : @tr("import_batch_skip_unsupported" => "Not an importable file");
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        color: r.status == "failed" ? Theme.error : r.status == "done" ? Theme.ok-fg : Theme.muted;
+                        text: (r.status == "pending" ? @tr("import_batch_status_pending" => "Waiting")
+                            : r.status == "running" ? @tr("import_batch_status_running" => "Importing…")
+                            : r.status == "done" ? @tr("import_batch_status_done" => "Done")
+                            : r.status == "failed" ? @tr("import_batch_status_failed" => "Failed")
+                            : r.status == "cancelled" ? @tr("import_batch_status_cancelled" => "Cancelled")
+                            : @tr("import_batch_status_skipped" => "Skipped"))
+                            + (r.inserted == "" ? "" : " · " + @tr("import_batch_inserted" => "{0} inserted", r.inserted));
+                    }
+                }
+                if r.error.key != "" || r.error.arg != "": ErrorText { text: r.file + ": " + DocsMessages.text(r.error); font-size: Theme.font-size * 0.9; }
+            }
+        }
+    }
+
+    // ---- run / result ----
+    if ImportUi.phase != "setup" && ImportUi.format == "batch": ProgressLine {
+        known: true;
+        done: ImportUi.batch-done;
+        total: ImportUi.batch-importable;
+        label: @tr("import_batch_progress" => "{0} of {1} files", ImportUi.batch-done, ImportUi.batch-importable);
+    }
+    if ImportUi.phase == "running": ProgressLine {
+        known: ImportUi.progress-known;
+        done: ImportUi.progress-done;
+        total: ImportUi.progress-total;
+        label: (ImportUi.current-table == "" ? "" : ImportUi.current-table + " · ")
+            + (ImportUi.progress-known ? @tr("import_dialog_progress" => "{0} / {1} documents", ImportUi.progress-done, ImportUi.progress-total) : @tr("import_dialog_progress_unknown" => "Reading file…"));
+    }
+    if ImportUi.phase == "done": VerticalLayout {
+        spacing: 0.375 * Theme.rem;
+        for r in ImportUi.results: ResultSummary {
+            label: r.label;
+            inserted: r.inserted;
+            failed: r.failed;
+            errors: r.errors;
+        }
+        if ImportUi.cancelled: Notice { text: @tr("sql_import_cancelled_notice" => "Import cancelled — documents already inserted were not rolled back."); }
+    }
+    if ImportUi.error.key != "" || ImportUi.error.arg != "": ErrorText {
+        text: @tr("import_dialog_error_title" => "Import failed") + ": " + DocsMessages.text(ImportUi.error);
+    }
+    if ImportUi.metadata-error.key != "" || ImportUi.metadata-error.arg != "": ErrorText {
+        text: @tr("import_dialog_metadata_error" => "Metadata restore failed: {0}", DocsMessages.text(ImportUi.metadata-error));
+    }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        if ImportUi.phase == "running": Button {
+            text: @tr("jobs_background" => "Run in background");
+            clicked => { ImportUi.background(); }
+        }
+        if ImportUi.phase == "running" && ImportUi.can-cancel: Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { ImportUi.cancel(); }
+        }
+        if ImportUi.phase == "done" && (ImportUi.error.key != "" || ImportUi.error.arg != "") && ImportUi.format != "batch": Button {
+            text: @tr("import_dialog_back" => "Back");
+            clicked => { ImportUi.back(); }
+        }
+        if ImportUi.phase == "done": Button {
+            text: @tr("import_dialog_another" => "Import another file");
+            clicked => { ImportUi.another(); }
+        }
+        if ImportUi.phase != "running": Button {
+            text: ImportUi.phase == "done" ? @tr("common_close" => "Close") : @tr("common_cancel" => "Cancel");
+            clicked => { ImportUi.close(); }
+        }
+        if ImportUi.phase == "setup": Button {
+            text: ImportUi.format == "sql" ? @tr("sql_import_run" => "Import {0} table(s)", ImportUi.sql-selected)
+                : ImportUi.format == "batch" ? @tr("import_batch_run" => "Import {0} files", ImportUi.batch-importable)
+                : @tr("import_dialog_run" => "Import");
+            primary: true;
+            enabled: ImportUi.can-start;
+            clicked => { ImportUi.start(); }
+        }
+    }
+}
+
+export component ExportWizard inherits Modal {
+    property <string> query;
+    card-width: 46 * Theme.rem;
+    title: @tr("export_wizard_title" => "Export") + (ExportUi.ns == "" ? "" : " — " + ExportUi.ns);
+    dismiss => { if ExportUi.phase != "running" { ExportUi.close(); } }
+    enter => {
+        if ExportUi.phase == "setup" { ExportUi.start(); }
+        if ExportUi.phase == "done" { ExportUi.close(); }
+    }
+
+    if ExportUi.summary != "": Muted { text: ExportUi.summary; }
+    if ExportUi.phase == "setup" && ExportUi.csfle-notice: Text {
+        text: @tr("csfle_export_notice" => "This connection decrypts encrypted fields: the exported file will contain them as plain text.");
+        color: Theme.warn-fg;
+        wrap: word-wrap;
+    }
+    if ExportUi.phase == "setup": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("export_wizard_format" => "Format"); color: Theme.muted; vertical-alignment: center; }
+        ComboBox {
+            model: ExportUi.memory ? ["JSON", "CSV", "SQL"] : ["JSON", "CSV", "BSON", "SQL"];
+            current-index: ExportUi.format == "csv" ? 1 : ExportUi.format == "bson" ? 2 : ExportUi.format == "sql" ? (ExportUi.memory ? 2 : 3) : 0;
+            selected(v) => {
+                ExportUi.format = v == "CSV" ? "csv" : v == "BSON" ? "bson" : v == "SQL" ? "sql" : "json";
+                ExportUi.format-changed();
+            }
+        }
+    }
+    if ExportUi.phase == "setup": Muted {
+        text: ExportUi.format == "csv" ? @tr("export_format_hint_csv" => "A flat table for spreadsheets; sub-documents become dotted columns and BSON types become text.")
+            : ExportUi.format == "bson" ? @tr("export_format_hint_bson" => "Raw BSON, as mongodump writes it: exact and compact, for mongorestore or re-import.")
+            : ExportUi.format == "sql" ? @tr("export_format_hint_sql" => "CREATE TABLE and INSERT statements for loading into a relational database.")
+            : @tr("export_format_hint_json" => "Extended JSON array: keeps every BSON type and can be imported back as is.");
+    }
+    if ExportUi.phase == "setup" && ExportUi.format == "sql": Notice {
+        text: @tr("sql_export_scope_notice" => "Writes CREATE TABLE and INSERT INTO only — no indexes or constraints. ObjectId, Date, Binary, and nested fields are written as plain text.");
+    }
+    if ExportUi.phase == "setup" && (ExportUi.format == "csv" || ExportUi.format == "sql") && ExportUi.lossy-fields > 0: Notice {
+        text: @tr("export_wizard_nested_field_notice" => "{0} nested field(s) will be stored as JSON text — not guaranteed to round-trip through other tools.", ExportUi.lossy-fields);
+    }
+
+    if ExportUi.phase == "setup": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> root.query;
+            placeholder-text: ExportUi.mode == "pick" ? @tr("export_wizard_filter_collections" => "Filter databases or collections…") : @tr("export_wizard_filter_fields" => "Filter fields…");
+            edited(t) => { ExportUi.filter-changed(t); }
+        }
+        Button { text: @tr("export_wizard_select_all" => "Select all"); clicked => { ExportUi.select-all(true); } }
+        Button { text: @tr("export_wizard_clear" => "Clear"); clicked => { ExportUi.select-all(false); } }
+        Text { text: @tr("export_wizard_selected_count" => "{0} selected", ExportUi.selected); color: Theme.muted; vertical-alignment: center; }
+    }
+    if ExportUi.phase == "setup" && ExportUi.mode == "scoped": Text { text: @tr("export_wizard_columns" => "Columns"); color: Theme.muted; }
+    if ExportUi.phase == "setup" && ExportUi.items.length == 0 && root.query != "": Muted { text: @tr("export_wizard_no_match" => "Nothing matches “{0}”.", root.query); }
+    if ExportUi.phase == "setup" && ExportUi.items.length > 0: ListView {
+        height: min(14 * Theme.rem, ExportUi.items.length * 1.75 * Theme.rem + 0.5 * Theme.rem);
+        for it[i] in ExportUi.items: HorizontalLayout {
+            padding-left: it.kind == 1 ? 1.5 * Theme.rem : 0;
+            height: 1.75 * Theme.rem;
+            CheckBox {
+                text: it.name + (it.partial ? " (–)" : "");
+                checked: it.checked;
+                toggled => { ExportUi.toggle(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if it.kind == 0: Text { text: it.count; color: Theme.muted; vertical-alignment: center; }
+        }
+    }
+    if ExportUi.phase == "setup": Text { text: @tr("export_wizard_destination" => "Destination"); color: Theme.muted; }
+    if ExportUi.phase == "setup" && ExportUi.mode == "pick": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> ExportUi.folder;
+            placeholder-text: @tr("export_wizard_no_folder" => "No folder chosen");
+            accessible-label: @tr("export_wizard_destination" => "Destination");
+        }
+        if ExportUi.has-picker: Button { text: @tr("export_wizard_choose_folder" => "Choose folder…"); clicked => { ExportUi.choose-folder(); } }
+    }
+    if ExportUi.phase == "setup" && ExportUi.mode == "scoped": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> ExportUi.file;
+            accessible-label: @tr("export_wizard_destination" => "Destination");
+        }
+        if ExportUi.has-picker: Button { text: @tr("import_dialog_browse" => "Browse…"); clicked => { ExportUi.choose-file(); } }
+    }
+    if ExportUi.phase == "setup" && !ExportUi.memory: CheckBox {
+        text: @tr("export_wizard_include_metadata" => "Include indexes & collection metadata");
+        checked <=> ExportUi.include-metadata;
+    }
+
+    if ExportUi.phase != "setup": VerticalLayout {
+        spacing: 0.25 * Theme.rem;
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            Text { width: 40%; text: @tr("export_wizard_col_collection" => "Collection"); color: Theme.muted; font-weight: 600; }
+            Text { width: 30%; text: @tr("export_wizard_col_status" => "Status"); color: Theme.muted; font-weight: 600; }
+            Text { horizontal-stretch: 1; text: @tr("export_wizard_col_progress" => "Documents"); color: Theme.muted; font-weight: 600; }
+        }
+        ListView {
+            height: min(12 * Theme.rem, ExportUi.rows.length * 1.75 * Theme.rem + 0.5 * Theme.rem);
+            for r in ExportUi.rows: HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                min-height: 1.75 * Theme.rem;
+                Text { width: 40%; text: r.name; color: Theme.fg; overflow: elide; vertical-alignment: center; }
+                Text {
+                    width: 30%;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    color: r.status == "error" ? Theme.error : r.status == "done" ? Theme.ok-fg : Theme.muted;
+                    text: (r.status == "pending" ? @tr("export_wizard_status_pending" => "Pending")
+                        : r.status == "running" ? @tr("export_wizard_status_running" => "Running…")
+                        : r.status == "done" ? @tr("export_wizard_status_done" => "Done")
+                        : @tr("export_wizard_status_error" => "Error"))
+                        + (r.error.key == "" && r.error.arg == "" ? "" : ": " + DocsMessages.text(r.error));
+                }
+                Text { horizontal-stretch: 1; text: r.progress; color: Theme.muted; vertical-alignment: center; }
+            }
+        }
+        Text { text: @tr("export_wizard_overall" => "Overall"); color: Theme.muted; }
+        ProgressIndicator {
+            indeterminate: ExportUi.percent < 0 && ExportUi.phase == "running";
+            progress: ExportUi.phase == "done" ? 1 : max(0, ExportUi.percent) / 100;
+        }
+        if ExportUi.phase == "done": Text {
+            text: @tr("export_wizard_summary_done" => "Finished: {0} succeeded, {1} failed.", ExportUi.ok-count, ExportUi.fail-count);
+            color: Theme.fg;
+        }
+    }
+    if ExportUi.error.key != "" || ExportUi.error.arg != "": ErrorText { text: DocsMessages.text(ExportUi.error); }
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        if ExportUi.phase == "running": Button {
+            text: @tr("jobs_background" => "Run in background");
+            clicked => { ExportUi.background(); }
+        }
+        if ExportUi.phase == "running": Button {
+            text: @tr("export_wizard_cancel" => "Cancel");
+            clicked => { ExportUi.cancel(); }
+        }
+        if ExportUi.phase != "running": Button {
+            text: ExportUi.phase == "done" ? @tr("export_wizard_close" => "Close") : @tr("export_wizard_cancel" => "Cancel");
+            clicked => { ExportUi.close(); }
+        }
+        if ExportUi.phase == "setup": Button {
+            text: @tr("export_wizard_run" => "Export");
+            primary: true;
+            clicked => { ExportUi.start(); }
+        }
+    }
+}

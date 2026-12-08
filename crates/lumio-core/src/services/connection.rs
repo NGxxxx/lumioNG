@@ -391,7 +391,7 @@ fn update_registry_at(
 static REGISTRY_IO: Mutex<()> = Mutex::new(());
 
 /// Runs registry and vault work (OS keychain calls, Argon2id key derivation, file I/O) on the
-/// blocking pool instead of Tauri's main thread, serialized by `REGISTRY_IO`.
+/// blocking pool instead of the UI thread, serialized by `REGISTRY_IO`.
 async fn registry_job<T: Send + 'static>(
     app: AppHandle,
     f: impl FnOnce(&AppHandle, &VaultSession) -> Result<T, AppError> + Send + 'static,

@@ -1,4 +1,4 @@
-//! Session health decisions (pure part of `legacy/web/src/lib/stores/sessionHealth.svelte.ts`):
+//! Session health decisions (pure part of `sessionHealth.svelte.ts`):
 //! open sessions are pinged every 30 s; a failed ping marks a healthy session degraded, three
 //! consecutive failures reconnect it, and a session still down after a reconnect is retried with
 //! backoff. Timers and I/O live in `controllers::sessions`.

@@ -1,0 +1,393 @@
+// Window-level overlays of the shell: command palette (port of CommandPalette.svelte), keyboard
+// shortcut sheet (ShortcutsDialog.svelte) and the title bar (TitleBar.svelte, ruling 361). State:
+// ShellUi, set by controllers/shell.rs and controllers/palette.rs.
+import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages, Msg } from "../messages.slint";
+import { Modal } from "modal.slint";
+import { EnvBadge } from "../widgets.slint";
+
+export struct LabelPart {
+    text: string,
+    hit: bool,
+}
+
+// One palette line: a group header (`header`) or a command / collection.
+export struct PaletteRow {
+    header: bool,
+    group: Msg,
+    parts: [LabelPart],
+    detail: string,
+    shortcut: string,
+    // Index among the runnable rows (headers: -1).
+    index: int,
+}
+
+// One action of the panel header (components/shell_toolbar.slint).
+export struct ToolbarItem {
+    // Command id ("file.refresh"…).
+    id: string,
+    label: Msg,
+    // Formatted shortcut ("F5", "Ctrl+Alt+N"), "" = none.
+    hint: string,
+    enabled: bool,
+}
+
+export struct ShortcutRow {
+    // Group title row when `keys` is empty.
+    label: Msg,
+    keys: string,
+}
+
+export global ShellUi {
+    // The window-level modal on top: "" | "about" | "shortcuts" | "palette" (one at a time).
+    in-out property <string> modal;
+    in property <[PaletteRow]> palette-rows;
+    in property <int> palette-count;
+    in-out property <int> palette-active;
+    in property <[ShortcutRow]> shortcut-rows;
+    // "Use system window frame" (prefs key window-native-frame); off by default (ruling 360).
+    in property <bool> native-frame;
+    in property <bool> maximized;
+    // The MenuBar is the OS's (macOS): no Slint menu row for the title bar to lie over.
+    in property <bool> native-menu-bar;
+    callback palette-query(string);
+    callback palette-run(int);
+    callback set-native-frame(bool);
+    callback minimize();
+    callback toggle-maximize();
+    // The window was resized: Rust re-reads `maximized` (the OS can maximize too).
+    callback sync-maximized();
+    // Context chips of the palette: focused session, shown collection.
+    in property <[string]> palette-context;
+
+    // ---- app commands (controllers/commands.rs): menus, global keys, palette ----
+    // Runs a command id ("file.refresh", "goto.host"…); false when disabled.
+    callback run(string) -> bool;
+    // A key press the focused widget did not take first: (Slint key text, control, shift, alt, meta).
+    callback global-key(string, bool, bool, bool, bool) -> bool;
+    // Quit confirmation (modal "quit"): message, running tasks, uncommitted edits.
+    in property <[Msg]> quit-lines;
+    callback confirm-quit();
+    // Reset to default confirmed (modal "reset").
+    callback confirm-reset();
+
+    // ---- settings (controllers/settings.rs, 0.6.0 prefs keys) ----
+    in property <string> density: "comfortable";
+    in property <string> collection-sort: "default";
+    in property <bool> show-system-dbs;
+    in property <bool> wrap-long-lines;
+    callback set-density(string);
+    callback set-collection-sort(string);
+    callback set-show-system-dbs(bool);
+    callback set-wrap(bool);
+
+    // ---- About (build facts) and status bar ----
+    in property <string> about-build;
+    in property <string> about-platform;
+    in property <string> about-ui;
+    in property <bool> about-copied;
+    callback about-copy();
+    in property <string> status-label;
+    in property <int> status-colls;
+    in property <string> status-connected: "—";
+    // Ctrl+K / ⌘K as shown on this platform (Welcome tips).
+    in property <string> palette-combo: "Ctrl+K";
+    // Command-log entries already seen (status-bar "unseen" dot).
+    in-out property <int> log-seen;
+    // App-wide activity (controllers/activity.rs): message key of the latest foreground operation
+    // still running ("" = idle). Background polls never set it.
+    in property <string> activity;
+    // Sidebar width in px (160–600; prefs key sidebar-width-px).
+    in-out property <length> sidebar-width: 240px;
+    callback sidebar-resized(length);
+
+    // ---- panel header + title bar (controllers/commands.rs `push_status`) ----
+    in property <[ToolbarItem]> toolbar-items;
+    in property <ToolbarItem> toolbar-primary;
+    in property <[ToolbarItem]> toolbar-more;
+    in property <[string]> toolbar-crumb;
+    // Breadcrumb of the focused session, lumio_domain::breadcrumb ("" = not connected), and its environment.
+    in property <string> title-crumb;
+    in property <string> focus-env;
+    // The shown tab / session count changed: Rust refreshes the header and the status bar at once.
+    callback context-changed();
+}
+
+export component CommandPalette inherits Rectangle {
+    property <string> query;
+    callback close();
+    background: Theme.backdrop;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape { root.close(); return accept; }
+            if event.text == Key.DownArrow {
+                if ShellUi.palette-count > 0 { ShellUi.palette-active = Math.mod(ShellUi.palette-active + 1, ShellUi.palette-count); }
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                if ShellUi.palette-count > 0 { ShellUi.palette-active = Math.mod(ShellUi.palette-active - 1 + ShellUi.palette-count, ShellUi.palette-count); }
+                return accept;
+            }
+            if event.text == Key.Return { ShellUi.palette-run(ShellUi.palette-active); return accept; }
+            reject
+        }
+
+        TouchArea { clicked => { root.close(); } }
+
+        Rectangle {
+            width: min(40 * Theme.rem, root.width - 2 * Theme.rem);
+            height: min(28 * Theme.rem, root.height - 4 * Theme.rem);
+            x: (root.width - self.width) / 2;
+            y: 4 * Theme.rem;
+            background: Theme.popover;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000059;
+            accessible-role: groupbox;
+            accessible-label: @tr("palette_title" => "Command palette");
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 0.5 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+                if ShellUi.palette-context.length > 0: HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    alignment: start;
+                    for c in ShellUi.palette-context: Rectangle {
+                        background: Theme.hover;
+                        border-radius: Theme.radius-sm;
+                        width: chip.preferred-width + 0.75 * Theme.rem;
+                        height: chip.preferred-height + 0.25 * Theme.rem;
+                        chip := Text { text: c; color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    }
+                }
+                input := LineEdit {
+                    text <=> root.query;
+                    placeholder-text: @tr("palette_placeholder" => "Type a command, or jump to a database or collection…");
+                    accessible-label: @tr("palette_placeholder" => "Type a command, or jump to a database or collection…");
+                    edited(t) => { ShellUi.palette-active = 0; ShellUi.palette-query(t); }
+                }
+                if ShellUi.palette-count == 0: Text {
+                    text: @tr("palette_empty" => "No matching commands or collections");
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row in ShellUi.palette-rows: Rectangle {
+                        height: row.header ? 1.5 * Theme.rem : 2 * Theme.rem;
+                        border-radius: Theme.radius-sm;
+                        background: !row.header && row.index == ShellUi.palette-active ? Theme.selected : transparent;
+                        accessible-role: list-item;
+                        accessible-item-selected: !row.header && row.index == ShellUi.palette-active;
+                        accessible-action-default => { if !row.header { ShellUi.palette-run(row.index); } }
+                        if row.header: Text {
+                            x: 0.5 * Theme.rem;
+                            text: Messages.text(row.group);
+                            color: Theme.th-fg;
+                            font-size: Theme.font-size * 0.85;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        if !row.header: TouchArea {
+                            moved => { ShellUi.palette-active = row.index; }
+                            clicked => { ShellUi.palette-run(row.index); }
+                        }
+                        if !row.header: HorizontalLayout {
+                            padding-left: 0.5 * Theme.rem;
+                            padding-right: 0.5 * Theme.rem;
+                            spacing: 0;
+                            for p in row.parts: Text {
+                                text: p.text;
+                                color: p.hit ? Theme.accent : Theme.fg;
+                                font-weight: p.hit ? 600 : 400;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { width: 0.75 * Theme.rem; }
+                            Text { text: row.detail; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                            Text { text: row.shortcut; color: Theme.muted; vertical-alignment: center; }
+                        }
+                    }
+                }
+                // Key hints.
+                HorizontalLayout {
+                    spacing: Theme.rem;
+                    Text { text: "↑↓ " + @tr("palette_hint_navigate" => "navigate"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    Text { text: "↵ " + @tr("palette_hint_run" => "run"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: "esc " + @tr("palette_hint_close" => "close"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                }
+            }
+        }
+    }
+
+    init => { input.focus(); }
+}
+
+// "Quit LumioNG?": Enter quits, Escape cancels.
+export component QuitDialog inherits Modal {
+    title: @tr("page_quit_title" => "Quit LumioNG?");
+    dismiss => { ShellUi.modal = ""; }
+    enter => { ShellUi.confirm-quit(); }
+
+    for line in ShellUi.quit-lines: Text {
+        text: Messages.text(line);
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("page_quit_cancel" => "Cancel");
+            clicked => { ShellUi.modal = ""; }
+        }
+        Button {
+            text: @tr("page_quit_confirm" => "Quit");
+            primary: true;
+            clicked => { ShellUi.confirm-quit(); }
+        }
+    }
+}
+
+export component ShortcutsDialog inherits Modal {
+    title: @tr("shortcuts_title" => "Keyboard shortcuts");
+    card-width: 44 * Theme.rem;
+
+    sv := ScrollView {
+        height: min(30 * Theme.rem, list.preferred-height);
+        content-height: list.preferred-height;
+        list := VerticalLayout {
+            width: sv.visible-width;
+            spacing: 0.25 * Theme.rem;
+            for r in ShellUi.shortcut-rows: HorizontalLayout {
+                padding-top: r.keys == "" ? 0.5 * Theme.rem : 0;
+                Text {
+                    text: Messages.text(r.label);
+                    color: r.keys == "" ? Theme.th-fg : Theme.fg;
+                    font-weight: r.keys == "" ? 600 : 400;
+                    horizontal-stretch: 1;
+                }
+                Text { text: r.keys; color: Theme.muted; font-family: "monospace"; }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: end;
+        Button {
+            text: @tr("common_close" => "Close");
+            primary: true;
+            clicked => { root.dismiss(); }
+        }
+    }
+}
+
+// Title bar (rulings 361, 362): menus | drag area (env chip, breadcrumb, palette pill) | window buttons.
+export component TitleBar inherits Rectangle {
+    in property <string> title;
+    in property <string> version;
+    // Top-level titles of the MenuBar under this bar; empty when it is a row of its own.
+    in property <[string]> menu-titles;
+    // Minimize / maximize / close (own frame only).
+    in property <bool> window-buttons;
+    callback close();
+    callback palette();
+    // Width of the MenuBar items: fluent MenuBarItem metrics (ruling 361).
+    out property <length> menus-width: root.menu-titles.length > 0 ? menus.preferred-width : 0;
+
+    function press(i: int) {
+        if i == 0 { ShellUi.minimize(); }
+        if i == 1 { ShellUi.toggle-maximize(); }
+        if i == 2 { root.close(); }
+    }
+
+    Rectangle {
+        visible: false;
+        width: 0;
+        height: 0;
+        menus := HorizontalLayout {
+            for t in root.menu-titles: HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 11px;
+                Text { text: t; }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.menus-width;
+        WindowMoveArea {
+            TouchArea { double-clicked => { ShellUi.toggle-maximize(); } }
+            HorizontalLayout {
+                padding-left: 0.75 * Theme.rem;
+                padding-right: 0.5 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+                if root.menu-titles.length == 0: Image {
+                    source: @image-url("../../../../assets/icons/32x32.png");
+                    width: 1 * Theme.rem;
+                    height: self.width;
+                    y: (parent.height - self.height) / 2;
+                    accessible-role: none;
+                }
+                EnvBadge { env: ShellUi.focus-env; y: (parent.height - self.height) / 2; }
+                Text {
+                    text: (ShellUi.title-crumb != "" ? ShellUi.title-crumb : root.title) + (root.version != "" ? " — v" + root.version : "");
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                search := Rectangle {
+                    width: search-row.preferred-width + 1.25 * Theme.rem;
+                    height: 1.5 * Theme.rem;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: search-area.has-hover ? Theme.hover : Theme.bg;
+                    accessible-role: button;
+                    accessible-label: @tr("palette_open" => "Search or run command");
+                    accessible-action-default => { root.palette(); }
+                    search-row := HorizontalLayout {
+                        x: 0.625 * Theme.rem;
+                        spacing: 0.5 * Theme.rem;
+                        Text { text: @tr("palette_open" => "Search or run command"); color: Theme.muted; vertical-alignment: center; }
+                        Text { text: ShellUi.palette-combo; color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+                    }
+                    search-area := TouchArea { clicked => { root.palette(); } }
+                }
+            }
+        }
+        if root.window-buttons: HorizontalLayout {
+            // Window-button icons (11×11 strokes).
+            for b[i] in [
+                { icon: "M 1 5.5 L 10 5.5", label: @tr("title_bar_minimize" => "Minimize") },
+                {
+                    icon: ShellUi.maximized ? "M 1.5 3.5 L 7.5 3.5 L 7.5 9.5 L 1.5 9.5 Z M 3.5 3.5 L 3.5 1.5 L 9.5 1.5 L 9.5 7.5 L 7.5 7.5" : "M 1.5 1.5 L 9.5 1.5 L 9.5 9.5 L 1.5 9.5 Z",
+                    label: ShellUi.maximized ? @tr("title_bar_restore" => "Restore Down") : @tr("title_bar_maximize" => "Maximize"),
+                },
+                { icon: "M 1 1 L 10 10 M 10 1 L 1 10", label: @tr("title_bar_close" => "Close") },
+            ]: Rectangle {
+                width: 2.75 * Theme.rem;
+                background: area.has-hover ? (i == 2 ? #e81123 : Theme.hover) : transparent;
+                accessible-role: button;
+                accessible-label: b.label;
+                accessible-action-default => { root.press(i); }
+                Path {
+                    width: 11px;
+                    height: 11px;
+                    viewbox-width: 11;
+                    viewbox-height: 11;
+                    commands: b.icon;
+                    stroke: area.has-hover && i == 2 ? white : Theme.fg;
+                    stroke-width: 1px;
+                }
+                area := TouchArea { clicked => { root.press(i); } }
+            }
+        }
+    }
+}

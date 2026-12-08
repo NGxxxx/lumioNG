@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use serde_json::{Map, Value};
 
 use crate::extjson::num_from_ext;
-use crate::js_compat::{js_num_str, js_string, stringify};
+use crate::js::{js_num_str, js_string, stringify};
 
 /// An index key direction/type: a number (1, -1) or a string ("text", "2dsphere", "hashed", …).
 #[derive(Debug, Clone, PartialEq)]

@@ -3,8 +3,7 @@
 //! the caller (this crate has no RNG).
 use serde_json::{json, Value};
 
-use crate::js::trim;
-use crate::js_compat::stringify_pretty;
+use crate::js::{trim, stringify_pretty};
 
 /// Unassigned by IANA and unlikely to clash with a dev server.
 pub const DEFAULT_MCP_PORT: u16 = 7737;

@@ -33,8 +33,9 @@ pub enum GridAction {
     HeaderMenu { path: String, x: f32, y: f32 },
     /// Text for the clipboard (the host owns the clipboard).
     Copy(String),
-    /// `g`: follow a reference from the cursor cell.
-    FollowRef { row: usize, path: String },
+    /// `g` (from the cursor cell; `x`/`y` = 0) or a cell's "→" button (`x`/`y` = window position
+    /// for the reference menu): follow a reference.
+    FollowRef { row: usize, path: String, x: f32, y: f32 },
     NextPage,
     PrevPage,
     FocusSearch,

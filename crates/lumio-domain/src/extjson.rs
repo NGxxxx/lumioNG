@@ -2,7 +2,7 @@
 //! Port of `legacy/web/src/lib/domain/extjson.ts`.
 use serde_json::{Map, Value};
 
-use crate::js_compat::{
+use crate::js::{
     clip_utf16, iso_from_ms, js_number_str, js_string, js_to_number, longer_than_utf16, stringify, stringify_pretty,
     utf16_len,
 };

@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::celledit::set_by_path;
 use crate::doc::Doc;
 use crate::docid::id_json;
-use crate::js_compat::stringify;
+use crate::js::stringify;
 
 /// A cell edit waiting for Commit: `before` is the value when first staged (`None` = the field
 /// was missing), `after` the latest one.

@@ -56,16 +56,16 @@ pub fn load(path: &Path) -> Result<Vec<KnownHost>, AppError> {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| AppError::Parse(e.to_string())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(AppError::Io(e.to_string())),
+        Err(e) => Err(AppError::io(e)),
     }
 }
 
 pub fn save(path: &Path, list: &[KnownHost]) -> Result<(), AppError> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| AppError::Io(e.to_string()))?;
+        std::fs::create_dir_all(dir).map_err(AppError::io)?;
     }
     let s = serde_json::to_string_pretty(list).map_err(|e| AppError::Serialize(e.to_string()))?;
-    std::fs::write(path, s).map_err(|e| AppError::Io(e.to_string()))
+    std::fs::write(path, s).map_err(AppError::io)
 }
 
 #[cfg(test)]

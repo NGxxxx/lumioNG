@@ -15,6 +15,11 @@ pub(crate) fn obj(v: Option<&Value>) -> &Map<String, Value> {
     }
 }
 
+/// Field `k` as a number (plain JSON or a numeric ExtJSON wrapper).
+pub(crate) fn num(o: &Map<String, Value>, k: &str) -> Option<f64> {
+    o.get(k).and_then(crate::extjson::num_from_ext)
+}
+
 /// `typeof v === "string" ? v : null`.
 pub(crate) fn str_of(v: Option<&Value>) -> Option<String> {
     v.and_then(Value::as_str).map(String::from)
@@ -86,7 +91,7 @@ fn round_half_up(dec: &str, digits: usize) -> String {
 /// JS `n.toLocaleString("en-US")`: thousands separators, at most 3 fraction digits.
 pub(crate) fn locale_en(n: f64) -> String {
     if !n.is_finite() {
-        return crate::js_compat::js_num_str(n).replace("Infinity", "∞");
+        return crate::js::js_num_str(n).replace("Infinity", "∞");
     }
     // Intl rounds the shortest round-trip decimal (not the exact binary value) half away from zero.
     let s = round_half_up(&format!("{}", n.abs()), 3);

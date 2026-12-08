@@ -1,0 +1,219 @@
+{
+  "$comment": "Keys the Slint app adds on top of legacy/web/messages. Run scripts/messages_to_po.sh after editing.",
+  "app_grid_show_hidden": {
+    "en": "Show hidden columns ({count})",
+    "vi": "Hiện các cột đã ẩn ({count})"
+  },
+  "app_sort_invalid": {
+    "en": "Sort must be a document of fields set to 1 or -1, e.g. {\"age\": -1}.",
+    "vi": "Sort phải là một document gồm các field có giá trị 1 hoặc -1, ví dụ {\"age\": -1}."
+  },
+  "app_projection_invalid": {
+    "en": "Fields can only hide fields, e.g. {\"bigField\": 0} (_id stays shown).",
+    "vi": "Fields chỉ dùng để ẩn field, ví dụ {\"bigField\": 0} (_id luôn hiện)."
+  },
+  "app_sort_placeholder": {
+    "en": "Sort",
+    "vi": "Sắp xếp"
+  },
+  "app_projection_placeholder": {
+    "en": "Fields",
+    "vi": "Field"
+  },
+  "app_filter_placeholder": {
+    "en": "Filter, e.g. {status: \"shipped\"}",
+    "vi": "Bộ lọc, ví dụ {status: \"shipped\"}"
+  },
+  "app_saved_connections": {
+    "en": "Saved connections",
+    "vi": "Kết nối đã lưu"
+  },
+  "app_namespaces": {
+    "en": "Databases / collections",
+    "vi": "Database / collection"
+  },
+  "app_saved_load_failed": {
+    "en": "Could not read saved connections: {error}",
+    "vi": "Không đọc được kết nối đã lưu: {error}"
+  },
+  "app_query_failed": {
+    "en": "Query failed: {error}",
+    "vi": "Lỗi truy vấn: {error}"
+  },
+  "app_welcome_tab": {
+    "en": "Welcome",
+    "vi": "Chào mừng"
+  },
+  "about_license": {
+    "en": "License",
+    "vi": "Giấy phép"
+  },
+  "about_slint_attribution": {
+    "en": "LumioNG is built with Slint, used under the GNU GPLv3.",
+    "vi": "LumioNG được xây dựng bằng Slint, sử dụng theo giấy phép GNU GPLv3."
+  },
+  "app_page_info": {
+    "en": "{ns} — rows {from}–{to} · {ms} ms",
+    "vi": "{ns} — dòng {from}–{to} · {ms} ms"
+  },
+  "conn_val_name_empty": {
+    "en": "Connection name must not be empty.",
+    "vi": "Tên kết nối không được để trống."
+  },
+  "conn_val_host_empty": {
+    "en": "Host must not be empty.",
+    "vi": "Host không được để trống."
+  },
+  "conn_val_port_range": {
+    "en": "Port must be between 1 and 65535.",
+    "vi": "Cổng phải nằm trong khoảng 1 đến 65535."
+  },
+  "conn_val_user_required": {
+    "en": "User is required for this authentication method.",
+    "vi": "Phương thức xác thực này cần tên người dùng."
+  },
+  "conn_val_x509_cert": {
+    "en": "Client certificate file is required for X.509 authentication.",
+    "vi": "Xác thực X.509 cần tệp chứng chỉ client."
+  },
+  "conn_val_kerberos_principal": {
+    "en": "Kerberos principal (user@REALM) is required.",
+    "vi": "Cần principal Kerberos (user@REALM)."
+  },
+  "conn_val_oidc_env": {
+    "en": "Choose the environment (Azure, GCP or Kubernetes) the workload runs in.",
+    "vi": "Chọn môi trường (Azure, GCP hoặc Kubernetes) mà workload chạy trên đó."
+  },
+  "conn_val_oidc_resource": {
+    "en": "The token resource (audience) is required for this environment.",
+    "vi": "Môi trường này cần token resource (audience)."
+  },
+  "conn_val_ssh_proxy_conflict": {
+    "en": "An SSH tunnel and a proxy cannot be used together.",
+    "vi": "Không thể dùng đồng thời SSH tunnel và proxy."
+  },
+  "conn_val_proxy_host_empty": {
+    "en": "Proxy host must not be empty.",
+    "vi": "Host proxy không được để trống."
+  },
+  "conn_val_proxy_port_range": {
+    "en": "Proxy port must be between 1 and 65535.",
+    "vi": "Cổng proxy phải nằm trong khoảng 1 đến 65535."
+  },
+  "conn_val_http_proxy_single_host": {
+    "en": "An HTTP proxy needs a single direct host (no mongodb+srv, no replica set seed list); use SOCKS5 instead.",
+    "vi": "Proxy HTTP cần một host trực tiếp duy nhất (không mongodb+srv, không danh sách seed của replica set); hãy dùng SOCKS5."
+  },
+  "conn_val_ssh_host_empty": {
+    "en": "SSH host must not be empty.",
+    "vi": "SSH host không được để trống."
+  },
+  "conn_val_ssh_port_range": {
+    "en": "SSH port must be between 1 and 65535.",
+    "vi": "Cổng SSH phải nằm trong khoảng 1 đến 65535."
+  },
+  "conn_val_local_port_range": {
+    "en": "Local port must be between 1 and 65535 (or empty for automatic).",
+    "vi": "Cổng cục bộ phải nằm trong khoảng 1 đến 65535 (hoặc để trống để tự chọn)."
+  },
+  "conn_val_ssh_user_required": {
+    "en": "SSH user is required.",
+    "vi": "Cần SSH user."
+  },
+  "conn_val_ssh_key_required": {
+    "en": "Private key file is required for key-based SSH auth.",
+    "vi": "Xác thực SSH bằng khóa cần tệp private key."
+  },
+  "conn_secret_unreadable": {
+    "en": "A saved secret of this connection cannot be read ({field}). Enter it again and save.",
+    "vi": "Không đọc được một bí mật đã lưu của kết nối này ({field}). Hãy nhập lại và lưu."
+  },
+  "app_conn_duplicate": {
+    "en": "Duplicate",
+    "vi": "Nhân bản"
+  },
+  "app_conn_copy_label": {
+    "en": "{label} (copy)",
+    "vi": "{label} (bản sao)"
+  },
+  "app_rel_now": {
+    "en": "just now",
+    "vi": "vừa xong"
+  },
+  "app_rel_minutes": {
+    "en": "{count} min ago",
+    "vi": "{count} phút trước"
+  },
+  "app_rel_hours": {
+    "en": "{count} h ago",
+    "vi": "{count} giờ trước"
+  },
+  "app_rel_days": {
+    "en": "{count} d ago",
+    "vi": "{count} ngày trước"
+  },
+  "app_rel_months": {
+    "en": "{count} mo ago",
+    "vi": "{count} tháng trước"
+  },
+  "app_rel_years": {
+    "en": "{count} yr ago",
+    "vi": "{count} năm trước"
+  },
+  "app_cert_path_placeholder": {
+    "en": "Path to the PEM file",
+    "vi": "Đường dẫn tới tệp PEM"
+  },
+  "app_key_path_placeholder": {
+    "en": "Path to the private key file",
+    "vi": "Đường dẫn tới tệp private key"
+  },
+  "gridfs_open": {
+    "en": "Browse GridFS files",
+    "vi": "Duyệt tệp GridFS"
+  },
+  "gridfs_download_path": {
+    "en": "Save to",
+    "vi": "Lưu vào"
+  },
+  "gridfs_download_done": {
+    "en": "Downloaded to {path}",
+    "vi": "Đã tải về {path}"
+  },
+  "gridfs_tab": {
+    "en": "GridFS",
+    "vi": "GridFS"
+  },
+  "user_list_drop_body": {
+    "en": "Drop user {name}? This cannot be undone.",
+    "vi": "Xóa user {name}? Không thể hoàn tác."
+  },
+  "role_list_drop_body": {
+    "en": "Drop role {name}? This cannot be undone.",
+    "vi": "Xóa role {name}? Không thể hoàn tác."
+  },
+  "docs_document_inserted": {
+    "en": "Document inserted into {ns}",
+    "vi": "Đã thêm document vào {ns}"
+  },
+  "docs_document_saved": {
+    "en": "Document saved",
+    "vi": "Đã lưu document"
+  },
+  "gridfs_none_found": {
+    "en": "No GridFS bucket in this connection's databases.",
+    "vi": "Các database của kết nối này không có GridFS bucket."
+  },
+  "app_query_run_statement": {
+    "en": "Run statement at cursor",
+    "vi": "Chạy câu lệnh tại con trỏ"
+  },
+  "app_query_explain_unavailable": {
+    "en": "Explain needs a script whose result is a single find() or aggregate() cursor.",
+    "vi": "Explain cần một script có kết quả là một cursor find() hoặc aggregate() duy nhất."
+  },
+  "app_query_session_closed": {
+    "en": "The session of this tab is closed — reconnect it to run the script.",
+    "vi": "Phiên của tab này đã đóng — hãy kết nối lại để chạy script."
+  }
+}

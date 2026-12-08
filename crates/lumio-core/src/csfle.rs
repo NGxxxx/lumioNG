@@ -102,19 +102,19 @@ pub fn load_file(path: &Path) -> Result<CsfleFile, AppError> {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_json::from_str(&s).map_err(|e| AppError::Parse(e.to_string())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(CsfleFile::new()),
-        Err(e) => Err(AppError::Io(e.to_string())),
+        Err(e) => Err(AppError::io(e)),
     }
 }
 
 pub fn save_file(path: &Path, file: &CsfleFile) -> Result<(), AppError> {
     if file.is_empty() {
         return match std::fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(AppError::Io(e.to_string())),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(AppError::io(e)),
             _ => Ok(()),
         };
     }
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| AppError::Io(e.to_string()))?;
+        std::fs::create_dir_all(dir).map_err(AppError::io)?;
     }
     let s = serde_json::to_string_pretty(file).map_err(|e| AppError::Serialize(e.to_string()))?;
     crate::registry::write_atomic(path, s.as_bytes())

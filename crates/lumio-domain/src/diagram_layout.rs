@@ -1,7 +1,7 @@
 //! Geometry and static SVG output for the database relationship diagram. Port of `diagramLayout.ts`.
 use std::collections::HashMap;
 
-use crate::js_compat::js_num_str;
+use crate::js::js_num_str;
 use crate::namespaces::locale_compare;
 
 #[derive(Debug, Clone, PartialEq)]

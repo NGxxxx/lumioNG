@@ -1,0 +1,513 @@
+// Pipeline builder of a query tab (port of builder/BuilderPanel, StageCard, StagePicker,
+// TemplatePicker, FieldPicker, GroupForm, SortForm, ProjectForm and SimpleForms): the aggregate()
+// stages as cards, kept in sync with the script text by controllers/query/builder.rs.
+import { Button, LineEdit, ComboBox, TextEdit, ScrollView, CheckBox } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages } from "../../messages.slint";
+import { LinkButton } from "../../widgets.slint";
+import { SuggestInput } from "../../components/suggest_input.slint";
+import { QueryUi, StageRow, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
+
+component CardButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    width: 1.5 * Theme.rem;
+    height: 1.5 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    Text { text: root.text; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component FormLabel inherits Text {
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+// FieldPicker: a field-path input suggesting the fields that enter the selected card.
+component FieldPicker inherits SuggestInput {
+    suggestions: QueryUi.stage-fields;
+    placeholder-text: "field";
+    font-size: Theme.font-size * 0.95;
+}
+
+// $match form: one row per chip (field, operator, value).
+component MatchForm inherits VerticalLayout {
+    spacing: 0.25 * Theme.rem;
+    for chip[i] in QueryUi.match-chips: HorizontalLayout {
+        spacing: 0.25 * Theme.rem;
+        FieldPicker {
+            width: 9 * Theme.rem;
+            text: chip.field;
+            label: @tr("chips_field" => "Field");
+            edited(t) => { QueryUi.match-chip-edited(i, t, chip.op, chip.value); }
+        }
+        ComboBox {
+            width: 7 * Theme.rem;
+            model: QueryUi.chip-ops;
+            current-value: chip.op;
+            selected(v) => { QueryUi.match-chip-edited(i, chip.field, v, chip.value); }
+        }
+        LineEdit {
+            horizontal-stretch: 1;
+            text: chip.value;
+            accessible-label: @tr("chips_value" => "Value");
+            edited(t) => { QueryUi.match-chip-edited(i, chip.field, chip.op, t); }
+        }
+        CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.match-chip-remove(i); } }
+    }
+    HorizontalLayout {
+        alignment: start;
+        LinkButton { text: @tr("chips_add" => "+ Condition"); clicked => { QueryUi.match-chip-add(); } }
+    }
+}
+
+// $group / $sort / $project / $addFields / $set / $lookup / $unwind / $unset of the selected card.
+component StructForm inherits VerticalLayout {
+    in property <string> kind;
+    spacing: 0.25 * Theme.rem;
+
+    // ---- $group: group-by fields (or all documents) + named calculations ----
+    if root.kind == "group": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        FormLabel { text: @tr("builder_group_by" => "Group by"); }
+        CheckBox {
+            text: @tr("builder_group_all" => "All documents");
+            checked: QueryUi.form-check;
+            toggled => { QueryUi.form-edit(0, "check", self.checked ? "true" : "false"); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    for r[i] in QueryUi.form-rows: HorizontalLayout {
+        visible: r.kind == "by";
+        height: r.kind == "by" ? self.preferred-height : 0;
+        padding-left: Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        FieldPicker {
+            horizontal-stretch: 1;
+            text: r.a;
+            label: @tr("builder_group_by" => "Group by") + " " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "a", t); }
+        }
+        if r.removable: CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+    }
+    if root.kind == "group" && !QueryUi.form-check: HorizontalLayout {
+        padding-left: Theme.rem;
+        alignment: start;
+        LinkButton { text: @tr("builder_group_add_by" => "+ field"); clicked => { QueryUi.form-add("by"); } }
+    }
+    if root.kind == "group": FormLabel { text: @tr("builder_group_calcs" => "Calculate"); }
+    for r[i] in QueryUi.form-rows: HorizontalLayout {
+        visible: r.kind == "acc";
+        height: r.kind == "acc" ? self.preferred-height : 0;
+        padding-left: Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        ComboBox {
+            width: 8 * Theme.rem;
+            model: [
+                @tr("builder_op_count" => "count"), @tr("builder_op_sum" => "sum"), @tr("builder_op_avg" => "average"),
+                @tr("builder_op_min" => "min"), @tr("builder_op_max" => "max"), @tr("builder_op_first" => "first"),
+                @tr("builder_op_last" => "last"), @tr("builder_op_push" => "list"), @tr("builder_op_addToSet" => "distinct list"),
+            ];
+            current-index: r.idx;
+            selected => { QueryUi.form-edit(i, "idx", self.current-index); }
+        }
+        if r.idx != 0: FieldPicker {
+            horizontal-stretch: 1;
+            text: r.a;
+            label: @tr("builder_group_calcs" => "Calculate") + " " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "a", t); }
+        }
+        if r.idx == 0: Rectangle { horizontal-stretch: 1; }
+        FormLabel { text: @tr("builder_as" => "as"); }
+        LineEdit {
+            width: 7 * Theme.rem;
+            text: r.c;
+            accessible-label: @tr("builder_as" => "as") + " " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "c", t); }
+        }
+        CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+    }
+    if root.kind == "group": HorizontalLayout {
+        padding-left: Theme.rem;
+        alignment: start;
+        LinkButton { text: @tr("builder_group_add_calc" => "+ calculation"); clicked => { QueryUi.form-add("acc"); } }
+    }
+
+    // ---- $sort: ordered fields with direction ----
+    for r[i] in QueryUi.form-rows: HorizontalLayout {
+        visible: r.kind == "sort";
+        height: r.kind == "sort" ? self.preferred-height : 0;
+        spacing: 0.25 * Theme.rem;
+        FieldPicker {
+            horizontal-stretch: 1;
+            text: r.a;
+            label: "sort " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "a", t); }
+        }
+        ComboBox {
+            width: 9 * Theme.rem;
+            model: [@tr("builder_asc" => "↑ ascending"), @tr("builder_desc" => "↓ descending")];
+            current-index: r.idx;
+            selected => { QueryUi.form-edit(i, "idx", self.current-index); }
+        }
+        if r.removable: CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+    }
+    if root.kind == "sort": HorizontalLayout {
+        alignment: start;
+        LinkButton { text: @tr("builder_sort_add" => "+ sort field"); clicked => { QueryUi.form-add("sort"); } }
+    }
+
+    // ---- $project / $addFields / $set: per field keep / drop / rename / compute ----
+    for r[i] in QueryUi.form-rows: prow := HorizontalLayout {
+        visible: r.kind == "proj";
+        height: r.kind == "proj" ? self.preferred-height : 0;
+        spacing: 0.25 * Theme.rem;
+        property <bool> keep-drop: root.kind == "project";
+        // Mode of the row (project: keep, drop, rename, compute; set: rename, compute).
+        property <int> mode: self.keep-drop ? r.idx : r.idx + 2;
+        FieldPicker {
+            width: 9 * Theme.rem;
+            text: r.a;
+            label: "field " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "a", t); }
+        }
+        ComboBox {
+            width: 8 * Theme.rem;
+            model: prow.keep-drop
+                ? [@tr("builder_mode_include" => "keep"), @tr("builder_mode_exclude" => "drop"), @tr("builder_mode_rename" => "rename from"), @tr("builder_mode_expr" => "compute")]
+                : [@tr("builder_mode_rename" => "rename from"), @tr("builder_mode_expr" => "compute")];
+            current-index: r.idx;
+            selected => { QueryUi.form-edit(i, "idx", self.current-index); }
+        }
+        if prow.mode == 2: FieldPicker {
+            horizontal-stretch: 1;
+            text: r.c;
+            label: @tr("builder_mode_rename" => "rename from") + " " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "c", t); }
+        }
+        if prow.mode == 3: LineEdit {
+            horizontal-stretch: 1;
+            text: r.c;
+            placeholder-text: "{ \"$add\": [\"$a\", 1] }";
+            accessible-label: @tr("builder_mode_expr" => "compute") + " " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "c", t); }
+        }
+        if prow.mode < 2: Rectangle { horizontal-stretch: 1; }
+        CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+    }
+    if root.kind == "project" || root.kind == "addFields": HorizontalLayout {
+        alignment: start;
+        LinkButton { text: @tr("builder_project_add" => "+ field"); clicked => { QueryUi.form-add("proj"); } }
+    }
+
+    // ---- $lookup / $unwind: named fields ----
+    for r[i] in QueryUi.form-rows: kvrow := HorizontalLayout {
+        visible: r.kind == "kv";
+        height: r.kind == "kv" ? self.preferred-height : 0;
+        spacing: 0.5 * Theme.rem;
+        property <string> label: r.a == "from" ? @tr("builder_lookup_from" => "Join collection")
+            : r.a == "localField" ? @tr("builder_lookup_local" => "Local field")
+            : r.a == "foreignField" ? @tr("builder_lookup_foreign" => "Field in the other collection")
+            : r.a == "as" ? @tr("builder_lookup_as" => "Save as")
+            : @tr("builder_unwind_path" => "Array field");
+        FormLabel { text: kvrow.label; width: 11 * Theme.rem; }
+        SuggestInput {
+            horizontal-stretch: 1;
+            text: r.b;
+            label: kvrow.label;
+            font-size: Theme.font-size * 0.95;
+            suggestions: r.a == "from" ? QueryUi.builder-collections : r.a == "localField" || r.a == "path" ? QueryUi.stage-fields : [];
+            edited(t) => { QueryUi.form-edit(i, "c", t); }
+        }
+    }
+    if root.kind == "unwind": CheckBox {
+        text: @tr("builder_unwind_keep" => "Keep documents with an empty or missing array");
+        checked: QueryUi.form-check;
+        toggled => { QueryUi.form-edit(0, "check", self.checked ? "true" : "false"); }
+    }
+
+    // ---- $unset: field list ----
+    if root.kind == "unset": FormLabel { text: @tr("builder_unset_fields" => "Remove fields"); }
+    for r[i] in QueryUi.form-rows: HorizontalLayout {
+        visible: r.kind == "unset";
+        height: r.kind == "unset" ? self.preferred-height : 0;
+        spacing: 0.25 * Theme.rem;
+        FieldPicker {
+            horizontal-stretch: 1;
+            text: r.a;
+            label: @tr("builder_unset_fields" => "Remove fields") + " " + (i + 1);
+            edited(t) => { QueryUi.form-edit(i, "a", t); }
+        }
+        if r.removable: CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+    }
+    if root.kind == "unset": HorizontalLayout {
+        alignment: start;
+        LinkButton { text: @tr("builder_project_add" => "+ field"); clicked => { QueryUi.form-add("unset"); } }
+    }
+}
+
+// Template questions (TemplatePicker): one input per question, then Insert.
+component TemplateQuestions inherits Rectangle {
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+    height: box.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: @tr("builder_templates" => "Templates");
+    box := VerticalLayout {
+        padding: 0.5 * Theme.rem;
+        spacing: 0.375 * Theme.rem;
+        Text {
+            font-weight: 600;
+            color: Theme.fg;
+            text: QueryUi.tpl-picked == 0 ? @tr("builder_tpl_countBy" => "Count by field")
+                : QueryUi.tpl-picked == 1 ? @tr("builder_tpl_topN" => "Top N by field")
+                : QueryUi.tpl-picked == 2 ? @tr("builder_tpl_sumPerMonth" => "Sum per month")
+                : QueryUi.tpl-picked == 3 ? @tr("builder_tpl_join" => "Join another collection")
+                : QueryUi.tpl-picked == 4 ? @tr("builder_tpl_duplicates" => "Find duplicates")
+                : QueryUi.tpl-picked == 5 ? @tr("builder_tpl_latest" => "Latest N by date")
+                : QueryUi.tpl-picked == 6 ? @tr("builder_tpl_distinct" => "Distinct values")
+                : @tr("builder_tpl_countPerDay" => "Count per day");
+        }
+        for q[i] in QueryUi.tpl-questions: qrow := HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            property <string> label: q.key == "field" ? @tr("builder_tpl_field" => "Field")
+                : q.key == "n" ? @tr("builder_tpl_n" => "How many")
+                : q.key == "dateField" ? @tr("builder_tpl_date" => "Date field")
+                : q.key == "valueField" ? @tr("builder_tpl_value" => "Value field")
+                : q.key == "from" ? @tr("builder_lookup_from" => "Join collection")
+                : q.key == "localField" ? @tr("builder_lookup_local" => "Local field")
+                : q.key == "foreignField" ? @tr("builder_lookup_foreign" => "Field in the other collection")
+                : @tr("builder_lookup_as" => "Save as");
+            FormLabel { text: qrow.label; width: 11 * Theme.rem; }
+            SuggestInput {
+                horizontal-stretch: 1;
+                text: q.value;
+                label: qrow.label;
+                input-type: q.kind == "number" ? number : text;
+                suggestions: q.kind == "field" ? QueryUi.stage-fields : q.kind == "coll" ? QueryUi.builder-collections : [];
+                edited(t) => { QueryUi.tpl-edit(i, t); }
+                accepted => { QueryUi.tpl-apply(); }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 0.5 * Theme.rem;
+            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.tpl-cancel(); } }
+            Button {
+                text: @tr("builder_tpl_insert" => "Insert");
+                primary: true;
+                enabled: QueryUi.tpl-ready;
+                clicked => { QueryUi.tpl-apply(); }
+            }
+        }
+    }
+}
+
+// The operator picker of the selected card. `pick` follows the
+// card's stage: the ComboBox drops its `current-index` binding once the user picks.
+component StagePicker inherits HorizontalLayout {
+    in property <int> index;
+    in property <int> pick;
+    changed pick => { cb.current-index = root.pick; }
+    spacing: 0.375 * Theme.rem;
+    alignment: start;
+    Text { text: @tr("pipeline_tree_stage_picker_label" => "Stage type"); color: Theme.muted; vertical-alignment: center; }
+    cb := ComboBox {
+        width: 11 * Theme.rem;
+        model: QueryUi.stage-names;
+        current-index: root.pick;
+        accessible-label: @tr("pipeline_tree_stage_picker_label" => "Stage type");
+        selected(v) => { QueryUi.stage-rename(root.index, v); }
+    }
+}
+
+component StageCard inherits Rectangle {
+    in property <StageRow> stage;
+    in property <int> index;
+    in property <int> count;
+    in property <bool> selected;
+    border-width: 1px;
+    border-color: root.selected ? Theme.accent : Theme.border;
+    border-radius: Theme.radius;
+    background: root.stage.enabled ? Theme.panel : Theme.app-bg;
+    height: box.preferred-height;
+    accessible-role: groupbox;
+    accessible-label: root.stage.name;
+    TouchArea { clicked => { QueryUi.stage-select(root.index); } }
+    box := VerticalLayout {
+        padding: 0.5 * Theme.rem;
+        spacing: 0.375 * Theme.rem;
+        HorizontalLayout {
+            spacing: 0.375 * Theme.rem;
+            Text { text: (root.index + 1) + "."; color: Theme.muted; vertical-alignment: center; }
+            Text { text: root.stage.name; font-weight: 600; color: root.stage.enabled ? Theme.fg : Theme.muted; vertical-alignment: center; }
+            Text {
+                horizontal-stretch: 1;
+                text: root.stage.summary;
+                color: Theme.muted;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if root.stage.advanced: Text { text: @tr("builder_advanced" => "Advanced"); color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+            if root.stage.count.key != "" || root.stage.count.arg != "": Text {
+                text: Messages.text(root.stage.count);
+                color: root.stage.count-error ? Theme.error : Theme.muted;
+                vertical-alignment: center;
+                accessible-role: text;
+                accessible-label: root.stage.count-error ? @tr("builder_count_error" => "Couldn't count") : self.text;
+            }
+            CardButton {
+                text: root.stage.enabled ? "◉" : "○";
+                label: root.stage.enabled ? @tr("builder_disable" => "Disable stage") : @tr("builder_enable" => "Enable stage");
+                clicked => { QueryUi.stage-action(root.index, "toggle"); }
+            }
+            CardButton { text: "↑"; label: @tr("builder_move_up" => "Move up"); enabled: root.index > 0; clicked => { QueryUi.stage-action(root.index, "up"); } }
+            CardButton { text: "↓"; label: @tr("builder_move_down" => "Move down"); enabled: root.index < root.count - 1; clicked => { QueryUi.stage-action(root.index, "down"); } }
+            CardButton { text: "⧉"; label: @tr("builder_duplicate" => "Duplicate stage"); clicked => { QueryUi.stage-action(root.index, "duplicate"); } }
+            CardButton { text: "✂"; label: @tr("query_tab_menu_cut" => "Cut"); clicked => { QueryUi.stage-action(root.index, "cut"); } }
+            CardButton { text: "⎘"; label: @tr("query_tab_menu_copy" => "Copy"); clicked => { QueryUi.stage-action(root.index, "copy"); } }
+            CardButton { text: "⇩"; label: @tr("query_tab_menu_paste" => "Paste"); enabled: QueryUi.has-stage-clipboard; clicked => { QueryUi.stage-action(root.index, "paste"); } }
+            CardButton { text: "✕"; label: @tr("builder_delete" => "Delete stage"); clicked => { QueryUi.stage-action(root.index, "delete"); } }
+            if root.stage.form != "": LinkButton {
+                text: root.stage.show-form ? @tr("builder_edit_json" => "Edit as JSON") : @tr("builder_edit_form" => "Edit with form");
+                clicked => { QueryUi.stage-action(root.index, "form"); }
+            }
+        }
+        if root.stage.warning.key != "": Text { text: "⚠ " + Messages.text(root.stage.warning); color: Theme.warn-fg; wrap: word-wrap; }
+        if root.selected: StagePicker { index: root.index; pick: root.stage.pick; }
+        if root.stage.show-form && root.stage.form == "number": LineEdit {
+            text: root.stage.form-text;
+            input-type: number;
+            accessible-label: root.stage.name;
+            edited(t) => { QueryUi.stage-form-edited(root.index, t); }
+        }
+        if root.stage.show-form && root.stage.form == "text": SuggestInput {
+            text: root.stage.form-text;
+            label: root.stage.name;
+            suggestions: root.stage.name != "$count" && root.selected ? QueryUi.stage-fields : [];
+            edited(t) => { QueryUi.stage-form-edited(root.index, t); }
+        }
+        if root.stage.show-form && root.stage.form == "match" && QueryUi.match-stage == root.index: MatchForm { }
+        if root.stage.show-form && QueryUi.form-stage == root.index: StructForm { kind: root.stage.form; }
+        if root.stage.show-form && QueryUi.form-stage != root.index && root.stage.form != "number" && root.stage.form != "text" && root.stage.form != "match": Text {
+            text: root.stage.summary;
+            color: Theme.muted;
+            wrap: word-wrap;
+        }
+        if !root.stage.show-form: TextEdit {
+            height: max(4 * Theme.rem, min(12 * Theme.rem, self.preferred-height));
+            text: root.stage.body;
+            font-size: Theme.font-size * 0.95;
+            accessible-label: root.stage.name;
+            edited(t) => { QueryUi.stage-body-edited(root.index, t); }
+        }
+        if root.stage.invalid: Text { text: @tr("builder_invalid_json" => "Not valid JSON yet"); color: Theme.error; }
+    }
+}
+
+export component BuilderPanel inherits Rectangle {
+    background: Theme.bg;
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 0.375 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            alignment: start;
+            if QueryUi.builder-coll != "": Text {
+                text: @tr("builder_collection" => "Collection") + " " + QueryUi.builder-coll;
+                color: Theme.muted;
+                vertical-alignment: center;
+            }
+            add := ComboBox {
+                width: 11 * Theme.rem;
+                model: QueryUi.stage-names;
+                current-index: -1;
+                accessible-label: QueryUi.selected-stage < 0 ? @tr("builder_add_stage" => "+ Add stage") : @tr("builder_add_after" => "+ Add after stage {0}", QueryUi.selected-stage + 1);
+                selected(v) => {
+                    QueryUi.stage-add(v);
+                    self.current-index = -1;
+                }
+            }
+            tpl := ComboBox {
+                width: 11 * Theme.rem;
+                model: [
+                    @tr("builder_tpl_countBy" => "Count by field"),
+                    @tr("builder_tpl_topN" => "Top N by field"),
+                    @tr("builder_tpl_sumPerMonth" => "Sum per month"),
+                    @tr("builder_tpl_join" => "Join another collection"),
+                    @tr("builder_tpl_duplicates" => "Find duplicates"),
+                    @tr("builder_tpl_latest" => "Latest N by date"),
+                    @tr("builder_tpl_distinct" => "Distinct values"),
+                    @tr("builder_tpl_countPerDay" => "Count per day"),
+                ];
+                current-index: -1;
+                accessible-label: @tr("builder_templates" => "Templates");
+                selected => {
+                    QueryUi.stage-template(self.current-index);
+                    self.current-index = -1;
+                }
+            }
+            Button {
+                text: QueryUi.pipeline-copied ? @tr("builder_copied" => "Copied") : @tr("builder_copy_pipeline" => "Copy pipeline");
+                enabled: QueryUi.stages.length > 0;
+                clicked => { QueryUi.copy-pipeline(); }
+            }
+            Button { text: @tr("builder_explain" => "Explain"); clicked => { QueryUi.explain(); } }
+        }
+        if QueryUi.tpl-picked >= 0: HorizontalLayout {
+            padding-left: 0.5 * Theme.rem;
+            padding-right: 0.5 * Theme.rem;
+            TemplateQuestions { }
+        }
+        if QueryUi.builder-parse-error: Text {
+            text: @tr("pipeline_tree_parse_error" => "Can't display this script visually — edit it in Script instead.");
+            color: Theme.warn-fg;
+            wrap: word-wrap;
+        }
+        if QueryUi.builder-discarded > 0: HorizontalLayout {
+            padding-left: 0.5 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            Text {
+                text: @tr("builder_discarded" => "{0} disabled stage(s) were discarded because the script was edited directly.", QueryUi.builder-discarded);
+                color: Theme.warn-fg;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+            LinkButton { text: @tr("builder_dismiss" => "Dismiss"); clicked => { QueryUi.builder-dismiss(); } }
+        }
+        if QueryUi.stages.length == 0 && !QueryUi.builder-parse-error: Text {
+            text: @tr("builder_empty" => "Start with a filter, a group, or a template.");
+            color: Theme.muted;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 0.5 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+                alignment: start;
+                for s[i] in QueryUi.stages: StageCard {
+                    stage: s;
+                    index: i;
+                    count: QueryUi.stages.length;
+                    selected: i == QueryUi.selected-stage;
+                }
+                // "Next?" chips: likely next stages after the last enabled one.
+                if QueryUi.next-steps.length > 0 && !QueryUi.builder-parse-error: HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    alignment: start;
+                    Text { text: @tr("builder_next" => "Next?"); color: Theme.muted; vertical-alignment: center; }
+                    for step[k] in QueryUi.next-steps: Button { text: step; clicked => { QueryUi.next-step(k); } }
+                }
+            }
+        }
+    }
+}

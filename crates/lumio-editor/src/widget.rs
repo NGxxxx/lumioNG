@@ -1,13 +1,10 @@
 //! Slint glue for `ui/code_editor.slint`: a lazy line model over [`EditorCore`], event wiring
 //! (keys, IME commits, pointer), clipboard, and a debounced incremental reparse.
 //!
-//! Host independence: Slint generates distinct Rust types per crate, so the glue never names a
-//! generated type. The widget's public interface uses only builtin and anonymous struct types,
-//! which Slint maps to Rust tuples (fields in alphabetical order) — the `*Row` aliases below.
-//! The host connects its own component through [`EditorView`] (Rust → Slint) and forwards its
-//! callbacks to the `EditorWidget` input methods (Slint → Rust). [`crate::attach_code_editor!`]
-//! generates both for a host that forwards the interface with the `editor-` prefix (see the crate
-//! docs for the recipe).
+//! The glue never names a Slint-generated type (see the crate docs): the `*Row` aliases below are
+//! the anonymous-struct tuples (fields in alphabetical order), the host implements [`EditorView`]
+//! (Rust → Slint) and forwards its callbacks to the `EditorWidget` input methods (Slint → Rust);
+//! [`crate::attach_code_editor!`] generates both.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -394,6 +391,28 @@ impl EditorWidget {
 
     pub fn focus(&self) {
         self.view.focus();
+    }
+
+    /// Pushes the whole state (lines model, colours, view, search, completion) to the view again.
+    /// For hosts that show several widgets in one view and gate each widget's pushes to the one
+    /// on screen: call it on the widget that just became visible.
+    pub fn repush(&self) {
+        self.view.set_lines(ModelRc::from(self.model.clone()));
+        let (colors, chrome) = theme_rows(&self.core.borrow().theme);
+        self.view.set_colors(colors, chrome);
+        self.sync_view(false);
+        self.search_pushed.set((-1, -1, false));
+        self.push_search();
+        self.push_completion(true);
+    }
+
+    /// Replaces chars `from..to` with `text` (one undo step, like a paste) and puts the caret at
+    /// char offset `caret`.
+    pub fn replace_range(&self, from: usize, to: usize, text: &str, caret: usize) {
+        self.core.borrow_mut().buffer.set_selection(from, to);
+        self.text_committed(text);
+        let (line, col) = self.core.borrow().buffer.char_to_line_col(caret);
+        self.pointer(line as i32, col as i32, 0, false);
     }
 
     /// Read-only: edits are dropped (navigation, selection, copy and search still work), the

@@ -15,10 +15,6 @@ const BUNDLE_LOG_FILES: usize = 3;
 /// A runaway frontend message must not flood the log file.
 const MAX_FRONTEND_TEXT: usize = 4000;
 
-fn io(e: impl std::fmt::Display) -> AppError {
-    AppError::Io(e.to_string())
-}
-
 fn clip(s: &str) -> String {
     redact_text(&s.chars().take(MAX_FRONTEND_TEXT).collect::<String>())
 }
@@ -68,20 +64,20 @@ fn write_bundle<W: Write + Seek>(
     let mut zip = zip::ZipWriter::new(out);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut add = |name: &str, bytes: &[u8]| -> Result<(), AppError> {
-        zip.start_file(name, opts).map_err(io)?;
-        zip.write_all(bytes).map_err(io)
+        zip.start_file(name, opts).map_err(AppError::io)?;
+        zip.write_all(bytes).map_err(AppError::io)
     };
-    add("app.json", &serde_json::to_vec_pretty(app).map_err(io)?)?;
+    add("app.json", &serde_json::to_vec_pretty(app).map_err(AppError::io)?)?;
     for (name, bytes) in logs {
         add(&format!("logs/{name}"), redact_text(&String::from_utf8_lossy(bytes)).as_bytes())?;
     }
     let conns: Vec<Value> = connections.iter().map(redacted_connection).collect();
-    add("connections.json", &serde_json::to_vec_pretty(&conns).map_err(io)?)?;
+    add("connections.json", &serde_json::to_vec_pretty(&conns).map_err(AppError::io)?)?;
     let mut keys: Vec<&String> = settings_keys.iter().collect();
     keys.sort();
     keys.dedup();
-    add("settings-keys.json", &serde_json::to_vec_pretty(&keys).map_err(io)?)?;
-    zip.finish().map_err(io)?;
+    add("settings-keys.json", &serde_json::to_vec_pretty(&keys).map_err(AppError::io)?)?;
+    zip.finish().map_err(AppError::io)?;
     Ok(())
 }
 
@@ -102,7 +98,7 @@ fn newest_logs(dir: &Path, n: usize) -> Vec<(String, Vec<u8>)> {
 pub fn export_diagnostics(app: AppHandle, path: String, settings_keys: Vec<String>) -> Result<(), AppError> {
     let connections = registry::load(&crate::services::connection::registry_path(&app)?).unwrap_or_default();
     let logs = logging::log_dir().map(|d| newest_logs(d, BUNDLE_LOG_FILES)).unwrap_or_default();
-    let file = std::fs::File::create(&path).map_err(io)?;
+    let file = std::fs::File::create(&path).map_err(AppError::io)?;
     write_bundle(file, &build_info(None), &logs, &connections, &settings_keys)?;
     tracing::info!("diagnostics bundle exported");
     Ok(())
@@ -114,13 +110,13 @@ fn crash_dir() -> Result<PathBuf, AppError> {
 
 /// Crash reports written since the last call; each is moved to `crash/seen/` once returned.
 pub fn take_crash_reports() -> Result<Vec<CrashReport>, AppError> {
-    logging::take_crash_reports(&crash_dir()?).map_err(io)
+    logging::take_crash_reports(&crash_dir()?).map_err(AppError::io)
 }
 
 /// Opens the crash report folder in the system file manager.
 pub fn open_crash_folder() -> Result<(), AppError> {
     let dir = crash_dir()?;
-    std::fs::create_dir_all(&dir).map_err(io)?;
+    std::fs::create_dir_all(&dir).map_err(AppError::io)?;
     let opener = if cfg!(target_os = "windows") {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -128,7 +124,7 @@ pub fn open_crash_folder() -> Result<(), AppError> {
     } else {
         "xdg-open"
     };
-    std::process::Command::new(opener).arg(&dir).spawn().map(|_| ()).map_err(io)
+    std::process::Command::new(opener).arg(&dir).spawn().map(|_| ()).map_err(AppError::io)
 }
 
 /// Development aid: panics so the crash-report path can be exercised end to end. Debug builds only.

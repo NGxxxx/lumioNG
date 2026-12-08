@@ -194,7 +194,7 @@ mod tests {
         .into_iter()
         .map(|v| v.as_object().unwrap().clone())
         .collect();
-        let s = |v: Value| crate::js_compat::stringify(&v);
+        let s = |v: Value| crate::js::stringify(&v);
         assert_eq!(collect_ref_values(&docs, "userId", REF_VALUES_PER_CANDIDATE), vec![s(oid(10))]);
         assert_eq!(collect_ref_values(&docs, "tagIds", REF_VALUES_PER_CANDIDATE), vec![s(oid(20)), s(oid(21))]);
         assert_eq!(collect_ref_values(&docs, "tagIds", 1).len(), 1);

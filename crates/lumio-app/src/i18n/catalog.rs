@@ -1,12 +1,12 @@
 //! Rust-side lookup of the bundled catalog, for the few texts Rust itself must match on (command
 //! palette labels: ranking needs the text the user sees). Everything shown is still translated by
-//! `@tr` in Slint. Source: the same `po/vi/LC_MESSAGES/lumio-app.po` (msgctxt = key, msgid = English
+//! `@tr` in Slint. Source: the same `lumio-ui/po/vi/LC_MESSAGES/lumio-ui.po` (msgctxt = key, msgid = English
 //! in Slint's `{0}` form, msgstr = Vietnamese).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-const VI_PO: &str = include_str!("../../po/vi/LC_MESSAGES/lumio-app.po");
+const VI_PO: &str = include_str!("../../../lumio-ui/po/vi/LC_MESSAGES/lumio-ui.po");
 
 /// key → (English, Vietnamese).
 static CATALOG: LazyLock<HashMap<String, (String, String)>> = LazyLock::new(|| parse(VI_PO));

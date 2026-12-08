@@ -775,3 +775,6 @@ zune-jpeg v0.5.15  —  MIT OR Apache-2.0 OR Zlib
 zvariant v5.15.1  —  MIT
 zvariant_derive v5.15.1  —  MIT
 zvariant_utils v4.2.0  —  MIT
+
+== Vendored files (license header kept in the file) ==
+js-beautify v2.0.3  —  MIT  (crates/lumio-core/src/script/vendor/js_beautify.js)

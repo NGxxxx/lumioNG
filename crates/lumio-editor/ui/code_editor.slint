@@ -1,11 +1,8 @@
 // LumioNG code editor widget. Rendering only: all state lives in Rust (`EditorCore`), pushed by
 // the glue in `src/widget.rs`.
 //
-// HOST INTEGRATION: import with `import { CodeEditor } from "@lumio-editor/code_editor.slint";`
-// (library path set by the host's build.rs, see the crate docs). The public interface uses ONLY
-// builtin and anonymous struct types: Slint maps anonymous structs to Rust tuples (fields in
-// alphabetical order), and tuples are the same Rust type in every crate, so the glue works with
-// any host's generated component. Do not add named `struct`s to the public interface.
+// The public interface uses ONLY builtin and anonymous struct types (Rust tuples, the same type in
+// every crate; see the crate docs). Do not add named `struct`s to it.
 //
 // - Lines: a virtualized ListView over `lines` (a lazy Rust model); each line is a row of
 //   coloured Text runs placed at `col * char-width` (monospace layout).

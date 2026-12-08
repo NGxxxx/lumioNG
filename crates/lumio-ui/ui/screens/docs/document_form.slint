@@ -1,0 +1,287 @@
+// Document form (port of DocumentForm.svelte): insert / edit / duplicate one document in a field
+// tree or as JSON text (lumio-editor), with the changes Save would make, validity and field count.
+// Shown as a large window-level panel (see docs_host.slint).
+import { Button, TextEdit, ComboBox } from "std-widgets.slint";
+import { CodeEditor } from "@lumio-editor/code_editor.slint";
+import { Theme } from "../../theme.slint";
+import { ErrorText } from "../../widgets.slint";
+import { Modal } from "../../components/modal.slint";
+import { DocFormUi, DocEditorUi } from "docs_ui.slint";
+import { DocsMessages } from "docs_messages.slint";
+import { TreeEditor } from "tree_editor.slint";
+
+// Read-only formatted JSON (JsonPreviewDialog.svelte).
+export component JsonPreviewDialog inherits Modal {
+    in property <string> json;
+    card-width: 40 * Theme.rem;
+    title: @tr("tree_node_preview_json_title" => "Preview as formatted JSON");
+    enter => { root.dismiss(); }
+    TextEdit {
+        height: min(24 * Theme.rem, root.height - 10 * Theme.rem);
+        text: root.json;
+        read-only: true;
+        font-size: Theme.font-size * 0.95;
+    }
+    HorizontalLayout {
+        alignment: end;
+        Button {
+            text: @tr("common_close" => "Close");
+            primary: true;
+            clicked => { root.dismiss(); }
+        }
+    }
+}
+
+// "Encrypt with key…" (EncryptValueDialog): data key + algorithm; the encrypted value replaces the
+// field in the form (nothing is written before Save). Keys are created in the Encryption tab.
+component EncryptDialog inherits Modal {
+    property <int> key-index: 0;
+    property <int> algorithm: 0;
+    card-width: 30 * Theme.rem;
+    title: @tr("csfle_encrypt_title" => "Encrypt field");
+    dismiss => { DocFormUi.encrypt-cancel(); }
+    enter => { if DocFormUi.encrypt-keys.length > 0 && !DocFormUi.encrypt-busy { DocFormUi.encrypt-run(root.key-index, root.algorithm); } }
+    Text { text: @tr("csfle_encrypt_field" => "Field: {0}", DocFormUi.encrypt-path); color: Theme.fg; }
+    if DocFormUi.encrypt-loading: Text { text: @tr("common_running" => "Running…"); color: Theme.muted; }
+    if !DocFormUi.encrypt-loading && DocFormUi.encrypt-keys.length == 0: Text {
+        text: @tr("csfle_no_keys" => "The key vault has no data keys yet. Create one.");
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    if DocFormUi.encrypt-keys.length > 0: HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("csfle_key" => "Key"); color: Theme.muted; vertical-alignment: center; width: 7 * Theme.rem; }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: DocFormUi.encrypt-keys;
+            current-index <=> root.key-index;
+            enabled: !DocFormUi.encrypt-busy;
+        }
+    }
+    if DocFormUi.encrypt-keys.length > 0: HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("csfle_algorithm" => "Algorithm"); color: Theme.muted; vertical-alignment: center; width: 7 * Theme.rem; }
+        ComboBox {
+            horizontal-stretch: 1;
+            model: [@tr("csfle_alg_deterministic" => "Deterministic (same value, same ciphertext; equality can be queried)"), @tr("csfle_alg_random" => "Random (strongest; cannot be queried)")];
+            current-index <=> root.algorithm;
+            enabled: !DocFormUi.encrypt-busy;
+        }
+    }
+    if DocFormUi.encrypt-error.key != "" || DocFormUi.encrypt-error.arg != "": ErrorText { text: DocsMessages.text(DocFormUi.encrypt-error); }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            enabled: !DocFormUi.encrypt-busy;
+            clicked => { DocFormUi.encrypt-cancel(); }
+        }
+        Button {
+            text: @tr("csfle_encrypt_btn" => "Encrypt");
+            primary: true;
+            enabled: DocFormUi.encrypt-keys.length > 0 && !DocFormUi.encrypt-busy;
+            clicked => { DocFormUi.encrypt-run(root.key-index, root.algorithm); }
+        }
+    }
+}
+
+component SubTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    width: label.preferred-width + 1.375 * Theme.rem;
+    background: root.active ? Theme.panel : area.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text {
+        text: root.text;
+        color: root.active ? Theme.fg : Theme.muted;
+        font-weight: root.active ? 600 : 400;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+// The JSON tab: a CodeEditor bound to DocEditorUi.
+component JsonEditor inherits Rectangle {
+    editor := CodeEditor {
+        lines: DocEditorUi.lines;
+        view: DocEditorUi.view;
+        colors: DocEditorUi.colors;
+        chrome: DocEditorUi.chrome;
+        completion: DocEditorUi.completion;
+        search: DocEditorUi.search;
+        key(t, c, s, a, m) => { return DocEditorUi.key(t, c, s, a, m); }
+        text-committed(t) => { DocEditorUi.text-committed(t); }
+        pointer(l, c, k, s) => { DocEditorUi.pointer(l, c, k, s); }
+        command(n, a) => { DocEditorUi.command(n, a); }
+        search-changed(t, r, c, w) => { DocEditorUi.search-changed(t, r, c, w); }
+    }
+    property <int> shown-lines: editor.visible-lines;
+    changed shown-lines => { DocEditorUi.visible-lines = self.shown-lines; }
+    property <int> focus-seq: DocEditorUi.focus-seq;
+    changed focus-seq => { editor.focus-editor(); }
+    property <int> copy-seq: DocEditorUi.copy-seq;
+    changed copy-seq => { editor.copy-text(DocEditorUi.copy-text); }
+    property <int> paste-seq: DocEditorUi.paste-seq;
+    changed paste-seq => { editor.paste-text(); }
+    property <int> scroll-seq: DocEditorUi.scroll-seq;
+    changed scroll-seq => { editor.scroll-to-caret(); }
+    property <int> search-seq: DocEditorUi.search-seq;
+    changed search-seq => { editor.open-search(DocEditorUi.search-text, DocEditorUi.search-replace); }
+    init => {
+        DocEditorUi.visible-lines = editor.visible-lines;
+        editor.focus-editor();
+    }
+}
+
+export component DocumentFormScreen inherits Rectangle {
+    background: Theme.backdrop;
+
+    // Clicks outside the card do nothing (the form may hold edits).
+    TouchArea { }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape && !DocFormUi.saving {
+                DocFormUi.cancel();
+                return accept;
+            }
+            if event.text == "s" && event.modifiers.control {
+                DocFormUi.save();
+                return accept;
+            }
+            reject
+        }
+
+        card := Rectangle {
+            x: 2 * Theme.rem;
+            y: 1.5 * Theme.rem;
+            width: root.width - 4 * Theme.rem;
+            height: root.height - 3 * Theme.rem;
+            background: Theme.panel;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000059;
+            clip: true;
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 0.75 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+
+                Text {
+                    text: (DocFormUi.insert-mode ? @tr("document_form_title_insert" => "New document") : @tr("document_form_title_edit" => "Edit document")) + " — " + DocFormUi.ns;
+                    font-size: Theme.font-size * 1.15;
+                    font-weight: 600;
+                    color: Theme.fg;
+                    accessible-role: text;
+                }
+
+                HorizontalLayout {
+                    height: 1.75 * Theme.rem;
+                    spacing: 0.125 * Theme.rem;
+                    alignment: start;
+                    SubTab {
+                        text: @tr("document_form_tab_json" => "JSON");
+                        active: DocFormUi.view == "json";
+                        clicked => { DocFormUi.show-json(); }
+                    }
+                    SubTab {
+                        text: @tr("document_form_tab_tree" => "Field tree");
+                        active: DocFormUi.view == "tree";
+                        clicked => { DocFormUi.show-tree(); }
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.bg;
+                    border-radius: Theme.radius;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+                    if DocFormUi.view == "tree": TreeEditor {
+                        padding-top: 0.375 * Theme.rem;
+                    }
+                    if DocFormUi.view == "json": JsonEditor { }
+                }
+
+                if DocFormUi.changes.length > 0: VerticalLayout {
+                    spacing: 0.125 * Theme.rem;
+                    Text {
+                        text: DocFormUi.changes.length == 1 ? @tr("peek_changes_one" => "1 change") : @tr("peek_changes_other" => "{0} changes", DocFormUi.changes.length);
+                        color: Theme.muted;
+                    }
+                    for c[i] in DocFormUi.changes: Text {
+                        visible: i < 6;
+                        height: i < 6 ? self.preferred-height : 0;
+                        text: c;
+                        color: Theme.muted;
+                        font-size: Theme.font-size * 0.9;
+                        overflow: elide;
+                    }
+                }
+                if DocFormUi.changed-note: Text {
+                    text: @tr("document_form_changed_note" => "This document was changed by an undo. Reopen it to see the current version.");
+                    color: Theme.warn-fg;
+                    wrap: word-wrap;
+                }
+                if DocFormUi.csfle-warning: Text {
+                    text: @tr("csfle_edit_warning" => "Encrypted fields are shown decrypted. Saving writes them back as plain text unless you encrypt them again with \"Encrypt with key…\".");
+                    color: Theme.warn-fg;
+                    wrap: word-wrap;
+                }
+                if DocFormUi.error.key != "" || DocFormUi.error.arg != "": ErrorText {
+                    text: DocsMessages.text(DocFormUi.error) + (DocFormUi.error-detail == "" ? "" : ": " + DocFormUi.error-detail);
+                }
+                if DocFormUi.view == "tree" && !DocFormUi.tree-valid: ErrorText {
+                    text: @tr("document_form_invalid_fields_error" => "Some fields are invalid — fix them before saving.");
+                }
+
+                HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        color: Theme.muted;
+                        text: DocFormUi.view == "tree"
+                            ? (DocFormUi.tree-valid ? @tr("document_form_status_valid" => "Valid") : @tr("document_form_status_invalid" => "Invalid")) + " · " + @tr("document_form_status_fields" => "{0} fields", DocFormUi.field-count)
+                            : (DocFormUi.json-valid ? @tr("document_form_status_valid_json" => "Valid JSON") + " · " + @tr("document_form_status_fields" => "{0} fields", DocFormUi.field-count) : @tr("document_form_status_invalid_json" => "Invalid JSON"));
+                    }
+                    Button {
+                        text: @tr("common_cancel" => "Cancel");
+                        enabled: !DocFormUi.saving;
+                        clicked => { DocFormUi.cancel(); }
+                    }
+                    Button {
+                        text: DocFormUi.saving ? @tr("document_form_saving" => "Saving…") : @tr("common_save" => "Save");
+                        primary: true;
+                        enabled: !DocFormUi.saving && (DocFormUi.view != "tree" || DocFormUi.tree-valid);
+                        clicked => { DocFormUi.save(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if DocFormUi.encrypt-open: EncryptDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if DocFormUi.preview-text != "": JsonPreviewDialog {
+        width: root.width;
+        height: root.height;
+        json: DocFormUi.preview-text;
+        dismiss => { DocFormUi.preview-text = ""; }
+    }
+
+    init => { keys.focus(); }
+}

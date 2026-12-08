@@ -58,6 +58,8 @@ struct StatusBar {
     session: Option<String>,
     version: String,
     uptime: Option<(f64, Instant)>,
+    /// The server's clock (`localTime`, epoch ms) when it was read.
+    clock: Option<(i64, Instant)>,
     at: Option<Instant>,
     busy: bool,
 }
@@ -69,7 +71,7 @@ struct State {
     status: StatusBar,
 }
 
-/// Legacy `isPermissionError`.
+/// The error is a missing-privilege error.
 pub fn is_permission_error(e: &AppError) -> bool {
     let t = raw_error_text(e).to_lowercase();
     ["unauthorized", "unauthorised", "not authorized", "requires authentication"].iter().any(|k| t.contains(k))
@@ -109,7 +111,7 @@ pub fn health_msg(h: &lumio_domain::server_health::Health) -> Msg {
     }
 }
 
-/// Detail rows of the Overview "Details" (legacy HostTab table).
+/// Detail rows of the Overview "Details".
 pub fn detail_rows(h: &HostInfo) -> Vec<(String, String)> {
     let s = |v: &Option<String>| v.clone().unwrap_or_else(|| "—".into());
     let mb = |v: Option<f64>| format!("{} MB", opt_num(v));
@@ -559,7 +561,7 @@ impl Host {
         });
     }
 
-    /// Kill from Current Operations (legacy plain confirm), then reload the list.
+    /// Kill from Current Operations (plain confirm), then reload the list.
     fn kill_op(self: &Arc<Self>, i: usize) {
         let target = {
             let st = lock(&self.st);
@@ -631,6 +633,9 @@ impl Host {
                         return;
                     }
                     st.status.busy = false;
+                    if let Ok(t) = &res {
+                        st.status.clock = lumio_domain::local_time::server_local_time_ms(t).map(|ms| (ms, Instant::now()));
+                    }
                     if let Some(s) = res.ok().and_then(|t| parse_sample(&t, epoch_ms())) {
                         st.status.version = s.version.unwrap_or_default();
                         st.status.uptime = Some((s.uptime, Instant::now()));
@@ -648,6 +653,12 @@ impl Host {
         g.set_status_version(st.status.version.as_str().into());
         let uptime = st.status.uptime.map(|(u, at)| format_uptime(Some(u + at.elapsed().as_secs_f64()))).unwrap_or_default();
         g.set_status_uptime(uptime.into());
+        // Server time, advanced locally between reads, in the OS time zone.
+        let clock = st.status.clock.map(|(ms, at)| {
+            let now = ms + at.elapsed().as_millis() as i64;
+            lumio_domain::local_time::format_local_clock(now, &crate::local_time::utc_offset_minutes)
+        });
+        g.set_status_time(clock.unwrap_or_default().into());
     }
 
     /// Pushes the shown Host tab to the window. UI thread only.

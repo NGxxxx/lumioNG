@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::doc::Doc;
 use crate::extjson::BsonType;
-use crate::js_compat::stringify;
+use crate::js::stringify;
 use crate::schema::get_by_path;
 
 /// Stable key for a (db, coll) pair: the JSON-encoded tuple, unambiguous for any names.

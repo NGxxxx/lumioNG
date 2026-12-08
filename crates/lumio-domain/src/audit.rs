@@ -84,7 +84,7 @@ pub fn filter_by_connection<'a, T>(entries: &'a [T], wanted: &str, label: impl F
 pub fn filter_text(f: Option<&Value>) -> String {
     match f {
         None | Some(Value::Null) => String::new(),
-        Some(v) => crate::js_compat::stringify(v),
+        Some(v) => crate::js::stringify(v),
     }
 }
 

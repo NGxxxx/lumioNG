@@ -2,8 +2,7 @@
 //! Port of `users.ts`. List parsers return `Err` where the TS code threw (invalid JSON).
 use serde_json::Value;
 
-use crate::js::trim;
-use crate::js_compat::{js_string, stringify};
+use crate::js::{trim, js_string, stringify};
 use crate::json_util::parse_obj;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -7,8 +7,7 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value};
 
 pub use crate::extjson::is_encrypted_binary;
-use crate::js::trim;
-use crate::js_compat::stringify;
+use crate::js::{trim, stringify};
 
 /// Non-secret encryption settings of one saved connection.
 #[derive(Debug, Clone, PartialEq, Eq)]

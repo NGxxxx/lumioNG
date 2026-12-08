@@ -5,8 +5,7 @@ use std::sync::LazyLock;
 use regex::{Regex, RegexBuilder};
 use serde_json::{json, Value};
 
-use crate::js::trim;
-use crate::js_compat::stringify_pretty;
+use crate::js::{trim, stringify_pretty};
 use crate::json_util::parse_obj_opt;
 
 const ATLAS_SUFFIX: &str = ".mongodb.net";

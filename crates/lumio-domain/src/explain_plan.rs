@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::extjson::num_from_ext;
+use crate::json_util::num;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExplainStage {
@@ -35,10 +35,6 @@ pub struct ExplainSummary {
     pub total_time_ms: Option<f64>,
     pub total_docs_examined: Option<f64>,
     pub total_docs_returned: Option<f64>,
-}
-
-fn num(o: &Map<String, Value>, k: &str) -> Option<f64> {
-    o.get(k).and_then(num_from_ext)
 }
 
 fn stage_name(stage: &Map<String, Value>) -> String {

@@ -1,5 +1,5 @@
 //! Pure JSON/JSONL import helpers: parse one line/element, count and detect the file shape without
-//! materializing documents. Streaming glue lives in `commands/import_export.rs`.
+//! materializing documents. Streaming glue lives in `services/import_export/import.rs`.
 use crate::error::AppError;
 use crate::json_bson::canonical_string_to_doc;
 use mongodb::bson::Document;
@@ -24,7 +24,7 @@ pub(crate) fn parse_array_element(text: &str) -> Result<Document, String> {
 pub(crate) fn count_jsonl_lines<R: std::io::BufRead>(reader: R) -> Result<u64, AppError> {
     let mut n = 0u64;
     for line in reader.lines() {
-        let line = line.map_err(|e| AppError::Io(e.to_string()))?;
+        let line = line.map_err(AppError::io)?;
         if !line.trim().is_empty() {
             n += 1;
         }
@@ -35,10 +35,10 @@ pub(crate) fn count_jsonl_lines<R: std::io::BufRead>(reader: R) -> Result<u64, A
 /// Peeks the first non-whitespace byte to choose the JSON-array vs. JSONL producer; an empty file is treated as JSONL.
 pub(crate) fn detect_json_array(path: &str) -> Result<bool, AppError> {
     use std::io::BufRead as _;
-    let file = std::fs::File::open(path).map_err(|e| AppError::Io(e.to_string()))?;
+    let file = std::fs::File::open(path).map_err(AppError::io)?;
     let mut reader = std::io::BufReader::new(file);
     loop {
-        let buf = reader.fill_buf().map_err(|e| AppError::Io(e.to_string()))?;
+        let buf = reader.fill_buf().map_err(AppError::io)?;
         let Some(&b) = buf.first() else {
             return Ok(false);
         };

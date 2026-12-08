@@ -1,0 +1,192 @@
+// State + callbacks of the collection admin screen (controllers/docs/admin.rs): indexes, search
+// indexes, schema, collection info + validator.
+import { Msg } from "../../messages.slint";
+
+export struct IndexRowData {
+    name: string,
+    keys: string,
+    flags: string,
+    size: string,
+    // 0..1 of the largest index (size bar).
+    size-ratio: float,
+    uses: string,
+    // index_status_* suffix: "inUse" | "rare" | "unused" | "hidden" | "protectedId" | …
+    status: string,
+    redundant: string,
+    hidden: bool,
+    can-drop: bool,
+    can-hide: bool,
+    highlight: bool,
+}
+
+export struct IndexFieldRow {
+    field: string,
+    desc: bool,
+}
+
+export struct SearchRowData {
+    name: string,
+    vector: bool,
+    status: string,
+    queryable: bool,
+    definition: string,
+}
+
+export struct SchemaRowData {
+    path: string,
+    type: string,
+    presence: string,
+    mixed: bool,
+}
+
+// One field of the validator's schema tree (ValidatorEditor); the root row is drawn by the view.
+export struct SchemaTreeRow {
+    name: string,
+    types: string,
+    required: bool,
+    depth: int,
+    // An array's items ("Array items"), not a named field.
+    items: bool,
+}
+
+// One label / value line of the info panel; `label` is a message key (collection_info_*).
+export struct InfoRow {
+    label: Msg,
+    value: string,
+}
+
+export global AdminUi {
+    in property <string> ns;
+    // "indexes" | "search" | "schema" | "info".
+    in-out property <string> tab: "indexes";
+    in property <bool> loading;
+    in property <Msg> error;
+
+    // ---- indexes ----
+    in property <[IndexRowData]> index-rows;
+    in property <int> unused-count;
+    in property <string> unused-size;
+    in property <string> since;
+    // Days of usage data when below the confidence limit, else -1.
+    in property <int> low-days: -1;
+    in property <string> replica-host;
+    in property <bool> sharded;
+    in property <bool> usage-denied;
+    in-out property <bool> create-open;
+    in property <[IndexFieldRow]> create-fields;
+    in-out property <bool> create-unique;
+    in-out property <string> create-name;
+    in-out property <bool> create-advanced;
+    in-out property <bool> create-sparse;
+    in-out property <bool> create-ttl-on;
+    in-out property <string> create-ttl: "0";
+    in-out property <string> create-partial;
+    in-out property <string> create-collation;
+    in property <Msg> create-error;
+    in property <bool> busy;
+    // Index waiting for the hide confirmation ("" = none).
+    in-out property <string> pending-hide;
+    // Drop on a hideable index: the "hide instead?" advice for this index ("" = closed).
+    in-out property <string> drop-advice;
+    callback drop-anyway();
+    callback hide-instead();
+    // The session is Atlas / search capable: the Search indexes tab shows.
+    in property <bool> atlas;
+    callback refresh();
+    callback field-edited(int, string);
+    callback dir-changed(int, bool);
+    callback add-field();
+    callback remove-field(int);
+    callback create();
+    callback drop(int);
+    callback hide(int);
+    callback confirm-hide();
+
+    // ---- search indexes ----
+    in property <bool> search-unsupported;
+    in property <bool> search-loaded;
+    in property <[SearchRowData]> search-rows;
+    in-out property <bool> search-editor-open;
+    in property <bool> search-edit-mode;
+    in-out property <string> search-name;
+    // 0 search, 1 vectorSearch.
+    in-out property <int> search-type;
+    in-out property <int> search-template;
+    in-out property <string> search-definition;
+    // A search_index_problem_* message (empty = none).
+    in property <Msg> search-problem;
+    callback search-new();
+    callback search-template-changed(int);
+    callback search-edit(int);
+    callback search-save();
+    callback search-drop(int);
+
+    // ---- schema ----
+    in-out property <string> sample-size: "100";
+    in property <int> sampled: -1;
+    in property <[SchemaRowData]> schema-rows;
+    callback resample();
+
+    // ---- info + validator ----
+    in property <[InfoRow]> storage;
+    in property <[InfoRow]> index-sizes;
+    in property <[InfoRow]> options;
+    in property <string> validator-json;
+    in property <string> raw-options;
+    in-out property <bool> validator-open;
+    in-out property <string> validator-text;
+    // 0 off, 1 moderate, 2 strict.
+    in-out property <int> validator-level: 2;
+    // 0 error, 1 warn.
+    in-out property <int> validator-action;
+    in property <Msg> validator-error;
+    // "" = not tested yet.
+    in property <string> violators;
+    in property <bool> violators-one;
+    callback edit-validator();
+    callback validator-from-sample();
+    callback validator-test();
+    callback validator-save();
+    // "tree" | "json".
+    in-out property <string> validator-tab: "tree";
+    callback validator-json-edited(string);
+    callback open-violators();
+    // ---- validator schema tree (selected node: v-selected = row, -1 = the root) ----
+    in property <[SchemaTreeRow]> v-rows;
+    in property <int> v-selected: -1;
+    // $jsonSchema is not an object: only the JSON tab edits it.
+    in property <bool> v-locked;
+    // The stored validator is unreadable: tree and Save are blocked until the JSON is fixed.
+    in property <bool> v-blocked;
+    in property <string> v-leaf;
+    in property <bool> v-is-items;
+    in property <bool> v-required;
+    // One flag per BSON_TYPES entry (lumio_domain::json_schema_model).
+    in property <[bool]> v-types;
+    in property <bool> v-can-add-items;
+    in property <string> v-extra;
+    in-out property <string> v-new-field;
+    in-out property <string> v-name;
+    in-out property <string> v-min;
+    in-out property <string> v-max;
+    in-out property <string> v-minlen;
+    in-out property <string> v-maxlen;
+    in-out property <string> v-pattern;
+    in-out property <string> v-desc;
+    in-out property <string> v-enum;
+    in property <bool> v-enum-error;
+    callback v-select(int);
+    callback v-add-field();
+    callback v-rename();
+    callback v-set-required(bool);
+    callback v-type(int, bool);
+    // ("minimum" | "maximum" | "minLength" | "maxLength", text)
+    callback v-number(string, string);
+    // ("pattern" | "description", text)
+    callback v-text(string, string);
+    callback v-enum-edited(string);
+    callback v-add-items();
+    callback v-remove();
+
+    callback close();
+}

@@ -7,10 +7,9 @@
 //! covers every platform. Not ported (unused or tied to CodeMirror features we do not have):
 //! syntax-tree selection (`Mod-i`), folding, multi-cursor and `Mod-u`/`Alt-u` selection history.
 //!
-//! Tab (HANDOFF ruling 10, a deliberate change from the legacy editor, which left Tab to focus
-//! navigation): Tab indents ([`EditorAction::InsertTab`]), Shift+Tab outdents, Tab accepts an open
-//! completion, and Escape followed by Tab/Shift+Tab is NOT handled so the toolkit moves focus
-//! (CodeMirror's `indentWithTab` escape hatch). A read-only editor never captures Tab.
+//! Tab (r10): Tab indents ([`EditorAction::InsertTab`]) or accepts an open completion, Shift+Tab
+//! outdents; Escape then Tab/Shift+Tab is NOT handled so focus moves (CodeMirror's `indentWithTab`
+//! escape hatch). A read-only editor never captures Tab.
 
 /// A key, independent of the UI toolkit (the widget glue converts Slint key text to this).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

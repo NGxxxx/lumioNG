@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::js_compat::stringify;
+use crate::js::stringify;
 
 fn c(coll: &str) -> String {
     format!("db.getCollection(\"{coll}\")")

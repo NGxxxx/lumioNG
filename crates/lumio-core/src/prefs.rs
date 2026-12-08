@@ -21,10 +21,6 @@ fn is_excluded(key: &str) -> bool {
     EXCLUDED_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
-fn io(e: impl std::fmt::Display) -> AppError {
-    AppError::Io(e.to_string())
-}
-
 pub fn prefs_path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }
@@ -33,7 +29,7 @@ pub fn prefs_path(dir: &Path) -> PathBuf {
 /// crash never leaves a half-written file.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(io)?;
+        std::fs::create_dir_all(parent).map_err(AppError::io)?;
     }
     crate::registry::write_atomic(path, bytes)
 }
@@ -79,16 +75,16 @@ fn serialize(entries: &Prefs) -> Result<Vec<u8>, AppError> {
 pub fn export(dir: &Path, path: &Path) -> Result<(), AppError> {
     let mut entries = load(dir);
     entries.retain(|k, _| !is_excluded(k));
-    std::fs::write(path, serialize(&entries)?).map_err(io)
+    std::fs::write(path, serialize(&entries)?).map_err(AppError::io)
 }
 
 /// Reads a settings file produced by `export`, dropping excluded keys. Does not touch the stored prefs.
 pub fn read_import(path: &Path) -> Result<Prefs, AppError> {
-    let len = std::fs::metadata(path).map_err(io)?.len();
+    let len = std::fs::metadata(path).map_err(AppError::io)?.len();
     if len > MAX_IMPORT_BYTES {
         return Err(AppError::Parse("settings file is too large".into()));
     }
-    let text = std::fs::read_to_string(path).map_err(io)?;
+    let text = std::fs::read_to_string(path).map_err(AppError::io)?;
     let mut entries = serde_json::from_str::<Prefs>(&text).map_err(|e| AppError::Parse(format!("not a settings file: {e}")))?;
     entries.retain(|k, _| !is_excluded(k));
     Ok(entries)

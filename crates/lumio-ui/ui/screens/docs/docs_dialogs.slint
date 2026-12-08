@@ -1,0 +1,143 @@
+// Destructive-operation confirmation (DestructiveDialog.svelte) and bulk update / delete many
+// (BulkDialog.svelte).
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { ErrorText, Notice } from "../../widgets.slint";
+import { Modal } from "../../components/modal.slint";
+import { GateUi, BulkUi } from "docs_ui.slint";
+import { DocsMessages } from "docs_messages.slint";
+
+export component DestructiveDialog inherits Modal {
+    property <string> typed;
+    property <bool> ready: !GateUi.counting && (GateUi.expected-name == "" || root.typed == GateUi.expected-name);
+    property <int> seq: GateUi.seq;
+    changed seq => { root.typed = ""; }
+
+    title: DocsMessages.text(GateUi.title);
+    dismiss => { GateUi.cancel(); }
+    enter => { if root.ready { GateUi.confirm(); } }
+
+    if GateUi.detail != "": Text {
+        text: GateUi.detail;
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    if GateUi.counting: Text {
+        text: @tr("destructive_counting" => "Counting documents…");
+        color: Theme.muted;
+    }
+    if !GateUi.counting && GateUi.count-failed: Text {
+        text: @tr("destructive_count_failed" => "Couldn't count documents.");
+        color: Theme.warn-fg;
+    }
+    if !GateUi.counting && !GateUi.count-failed && GateUi.count-kind != "": Text {
+        wrap: word-wrap;
+        color: Theme.fg;
+        text: GateUi.count-kind == "match"
+            ? (GateUi.count-one ? @tr("destructive_count_match_one" => "{0} matching document in {1}", GateUi.count, GateUi.target) : @tr("destructive_count_match" => "{0} matching documents in {1}", GateUi.count, GateUi.target))
+            : GateUi.count-kind == "coll"
+            ? (GateUi.count-one ? @tr("destructive_count_coll_one" => "{0} holds {1} document ({2})", GateUi.target, GateUi.count, GateUi.size) : @tr("destructive_count_coll" => "{0} holds {1} documents ({2})", GateUi.target, GateUi.count, GateUi.size))
+            : GateUi.count-kind == "db"
+            ? @tr("destructive_count_db" => "{0} holds {1} collections, {2} documents", GateUi.target, GateUi.collections, GateUi.count)
+            : (GateUi.count-one ? @tr("destructive_count_total_one" => "{0} document in total", GateUi.count) : @tr("destructive_count_total" => "{0} documents in total", GateUi.count));
+    }
+    if GateUi.prod: Text {
+        text: @tr("destructive_on_prod" => "This runs on PROD.");
+        color: Theme.error;
+        font-weight: 600;
+    }
+    if GateUi.irreversible: Text {
+        text: @tr("destructive_irreversible" => "This cannot be undone.");
+        color: Theme.warn-fg;
+    }
+    if GateUi.expected-name != "": Text {
+        text: @tr("destructive_type_prompt" => "Type {0} to confirm", GateUi.expected-name);
+        color: Theme.muted;
+    }
+    if GateUi.expected-name != "": name := LineEdit {
+        text <=> root.typed;
+        accessible-label: @tr("destructive_type_prompt" => "Type {0} to confirm", GateUi.expected-name);
+        accepted => { if root.ready { GateUi.confirm(); } }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { GateUi.cancel(); }
+        }
+        Button {
+            text: DocsMessages.text(GateUi.action);
+            primary: true;
+            enabled: root.ready;
+            clicked => { GateUi.confirm(); }
+        }
+    }
+}
+
+export component BulkDialog inherits Modal {
+    // A filter run needs a count first (or a failed count, then typing is required).
+    property <bool> can-run: !BulkUi.running && (BulkUi.scope == "selection" || BulkUi.count != "" || BulkUi.count-failed);
+    card-width: 32 * Theme.rem;
+    title: BulkUi.scope == "selection"
+        ? (BulkUi.mode == "update" ? @tr("bulk_dialog_title_update_selection" => "Update selected") : @tr("bulk_dialog_title_delete_selection" => "Delete selected"))
+        : (BulkUi.mode == "update" ? @tr("bulk_dialog_title_update_filter" => "Update many") : @tr("bulk_dialog_title_delete_filter" => "Delete many"));
+    dismiss => { BulkUi.close(); }
+    enter => { if root.can-run { BulkUi.run(); } }
+
+    Text { text: BulkUi.ns; color: Theme.muted; }
+    if BulkUi.scope == "selection": Text {
+        text: @tr("bulk_dialog_rows_selected" => "{0} rows selected.", BulkUi.selection-count);
+        color: Theme.fg;
+    }
+    if BulkUi.scope == "filter": Text { text: @tr("bulk_dialog_applied_filter" => "Applied filter:"); color: Theme.muted; }
+    if BulkUi.scope == "filter": LineEdit {
+        text <=> BulkUi.filter;
+        enabled: !BulkUi.running;
+        edited => { BulkUi.filter-changed(); }
+        accessible-label: @tr("bulk_dialog_applied_filter" => "Applied filter:");
+    }
+    if BulkUi.filter-error.key != "" || BulkUi.filter-error.arg != "": ErrorText { text: DocsMessages.text(BulkUi.filter-error); }
+    if BulkUi.scope == "filter" && (BulkUi.filter == "" || BulkUi.filter == "{}" || BulkUi.filter == "{ }"): Notice {
+        text: @tr("bulk_dialog_empty_warning" => "Empty filter — Run will ask you to type the collection name to confirm, since this affects the ENTIRE collection.");
+    }
+    if BulkUi.mode == "update": Text { text: @tr("bulk_dialog_update_label" => "Update document (operator)"); color: Theme.muted; }
+    if BulkUi.mode == "update": TextEdit {
+        height: 6 * Theme.rem;
+        text <=> BulkUi.update-text;
+        enabled: !BulkUi.running;
+        placeholder-text: "{ \"$set\": { \"field\": value } }";
+        accessible-label: @tr("bulk_dialog_update_label" => "Update document (operator)");
+    }
+    if BulkUi.update-error.key != "" || BulkUi.update-error.arg != "": ErrorText { text: DocsMessages.text(BulkUi.update-error); }
+    if BulkUi.scope == "filter": HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        alignment: start;
+        Button {
+            text: @tr("common_count" => "Count");
+            enabled: !BulkUi.counting && !BulkUi.running;
+            clicked => { BulkUi.count-now(); }
+        }
+        if BulkUi.count != "": Text {
+            text: @tr("bulk_dialog_matched" => "Matched {0} documents.", BulkUi.count);
+            color: Theme.fg;
+            vertical-alignment: center;
+        }
+    }
+    if BulkUi.result.key != "" || BulkUi.result.arg != "": Text { text: DocsMessages.text(BulkUi.result); color: Theme.ok-fg; wrap: word-wrap; }
+    if BulkUi.error.key != "" || BulkUi.error.arg != "": ErrorText { text: DocsMessages.text(BulkUi.error); }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_close" => "Close");
+            clicked => { BulkUi.close(); }
+        }
+        Button {
+            text: BulkUi.running ? @tr("common_running" => "Running…") : BulkUi.mode == "update" ? @tr("common_update" => "Update") : @tr("common_delete" => "Delete");
+            primary: true;
+            enabled: root.can-run;
+            clicked => { BulkUi.run(); }
+        }
+    }
+}

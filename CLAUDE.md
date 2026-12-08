@@ -1,8 +1,8 @@
 # LumioNG — Structure & Conventions
 
 MongoDB GUI, **pure Rust, native UI with Slint** (no webview). Positioning: lightweight, fast, table-first.
-Migration from the old Tauri + SvelteKit app is in progress — read
-`docs/superpowers/plans/2026-12-07-slint-migration-roadmap.md` and `docs/superpowers/HANDOFF.md` first.
+The migration from the old Tauri + SvelteKit app (0.6.0) is in its parity/release phase — read
+`docs/superpowers/HANDOFF.md` (state, rulings, build rules) and `docs/superpowers/PARITY.md` (gaps) first.
 
 ---
 
@@ -13,15 +13,19 @@ crates/
   lumio-core/     # backend, UI-free: MongoDB, script (QuickJS), MCP, vault, audit, import/export, tunnels
     src/core.rs   #   Core: managed state, Paths, EventSink, URL opener (the former Tauri AppHandle)
     src/services/ #   one file per domain = the former Tauri commands, same names and parameters
-  lumio-domain/   # (Phase 3+) PURE logic ported from legacy/web/src/lib/domain. No Slint, no tokio.
-  lumio-editor/   # (Phase 5) code editor widget
-  lumio-app/      # (Phase 2+) the binary: .slint UI, controllers (ported stores), core↔UI bridge
+  lumio-domain/   # PURE logic ported from legacy/web/src/lib/domain. No Slint, no tokio.
+  lumio-editor/   # code editor widget (ropey + tree-sitter), `.slint` library `@lumio-editor`
+  lumio-grid/     # virtualized data grid + DocStore, `.slint` library `@lumio-grid`
+  lumio-ui/       # the .slint UI (ui/) + bundled po/ catalogs, compiled to Rust; re-exported by lumio-app
+  lumio-app/      # the binary `lumio-ng`: controllers (ported stores), core↔UI bridge
 legacy/web/       # the old SvelteKit frontend — READ-ONLY porting reference, deleted in Phase 9
 ```
 
-**Dependency direction (must not be violated):** `lumio-app → {lumio-editor, lumio-core, lumio-domain}`,
-`lumio-editor → lumio-domain`. `lumio-domain` depends on nothing of ours. Slint types appear only in
-`lumio-app` and `lumio-editor`; `lumio-core` never depends on Slint.
+**Dependency direction (must not be violated):** `lumio-app → {lumio-ui, lumio-editor, lumio-grid, lumio-core, lumio-domain}`,
+`lumio-ui → {lumio-grid, lumio-editor}` (only for their `.slint` libraries), `lumio-editor → lumio-domain`,
+`lumio-grid → lumio-domain`. `lumio-domain` depends on nothing of ours. Slint types appear only in
+`lumio-ui`, `lumio-app`, `lumio-editor` and `lumio-grid`; `lumio-core` never depends on Slint. `lumio-ui` holds no Rust
+logic (just `slint::include_modules!()`); `lumio-app` names its items as `crate::X` through `use lumio_ui::*;`.
 
 **Threading:** Slint owns the main thread; async work runs on a tokio runtime owned by `lumio-app`.
 UI → core: spawn the service future on the runtime. Core → UI: `slint::invoke_from_event_loop` /
@@ -49,4 +53,7 @@ change, and keep `prefs.json` key names unchanged (users upgrade from 0.6.0).
 - Before reporting "done": run and verify **green** (never assume):
   - `cargo test --workspace`
   - `cargo clippy --workspace --all-targets -- -D warnings`
+- On the 14 GB dev machine run cargo serialized and memory-capped (see HANDOFF "Current state"); clippy per crate.
+- `crates/lumio-ui/ui/messages.slint` is generated (`scripts/messages_slint.sh`); new message keys go in
+  `crates/lumio-ui/po/extra.json` (then `scripts/messages_to_po.sh`).
 - `docs/MONGOSH_COMPAT.md` is generated: `UPDATE_COMPAT_DOC=1 cargo test -p lumio-core prelude_compat_doc_is_in_sync`.

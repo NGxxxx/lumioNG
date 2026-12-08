@@ -3,7 +3,7 @@ use crate::doc::Doc;
 
 /// A document's `_id` serialized back to a Canonical Extended JSON string; `None` if absent.
 pub fn id_json(doc: &Doc) -> Option<String> {
-    doc.get("_id").map(crate::js_compat::stringify)
+    doc.get("_id").map(crate::js::stringify)
 }
 
 #[cfg(test)]

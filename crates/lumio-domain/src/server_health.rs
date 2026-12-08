@@ -1,6 +1,6 @@
 //! One-line health verdict for the Overview strip: a message key + string params only (no text).
 //! Port of `serverHealth.ts`.
-use crate::js_compat::js_num_str;
+use crate::js::js_num_str;
 use crate::json_util::js_round;
 use crate::server_metrics::{Rates, Sample, SlowOp};
 

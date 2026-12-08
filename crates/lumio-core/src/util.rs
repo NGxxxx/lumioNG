@@ -18,14 +18,14 @@ pub(crate) fn now_ms() -> i64 {
 }
 
 /// Runs blocking work (file I/O, hashing, key derivation, OS keychain calls) on tokio's blocking pool,
-/// so neither the async runtime nor Tauri's main thread stalls on it.
+/// so neither the async runtime nor the UI thread stalls on it.
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, AppError> + Send + 'static) -> Result<T, AppError> {
-    tokio::task::spawn_blocking(f).await.map_err(|e| AppError::Io(e.to_string()))?
+    tokio::task::spawn_blocking(f).await.map_err(AppError::io)?
 }
 
 /// The app's config directory (`connections.json`, `prefs.json`, saved queries...).
 pub(crate) fn config_dir(app: &crate::core::AppHandle) -> Result<std::path::PathBuf, AppError> {
-    app.path().app_config_dir().map_err(|e| AppError::Io(e.to_string()))
+    app.path().app_config_dir().map_err(AppError::io)
 }
 
 #[cfg(test)]

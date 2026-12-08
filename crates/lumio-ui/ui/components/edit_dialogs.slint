@@ -1,0 +1,556 @@
+// Collection editing UI: cell edit dialog, delete confirmation (confirm policy: typed name when
+// required), discard / undo-conflict questions, pending-edits bar and the DocPeek drawer. State in CollUi.
+import { Button, LineEdit, TextEdit, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { CollUi, PeekData, PeekField } from "../coll_ui.slint";
+import { Messages } from "../messages.slint";
+import { Modal } from "modal.slint";
+import { ConfirmDialog } from "dialogs.slint";
+
+export component EditValueDialog inherits Modal {
+    title: @tr("grid_edit_value_title" => "Edit value");
+    card-width: CollUi.edit-multiline ? 36 * Theme.rem : 26 * Theme.rem;
+    dismiss => { CollUi.edit-open = false; }
+    enter => { if !CollUi.edit-multiline { CollUi.edit-commit(CollUi.edit-text); } }
+
+    Text {
+        text: CollUi.edit-path;
+        color: Theme.muted;
+        font-family: "monospace";
+    }
+    if !CollUi.edit-multiline: LineEdit {
+        text <=> CollUi.edit-text;
+        accessible-label: CollUi.edit-path;
+        init => { self.focus(); self.select-all(); }
+    }
+    if CollUi.edit-multiline: TextEdit {
+        height: 14 * Theme.rem;
+        text <=> CollUi.edit-text;
+        accessible-label: CollUi.edit-path;
+    }
+    if CollUi.edit-error.key != "": Text {
+        text: Messages.text(CollUi.edit-error);
+        color: Theme.error;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { CollUi.edit-open = false; }
+        }
+        Button {
+            text: @tr("toolbar_save" => "Save");
+            primary: true;
+            clicked => { CollUi.edit-commit(CollUi.edit-text); }
+        }
+    }
+}
+
+export component DeleteDocsDialog inherits Modal {
+    property <string> typed;
+    property <bool> ok: CollUi.delete-expected == "" || root.typed == CollUi.delete-expected;
+    title: Messages.text(CollUi.delete-title);
+    dismiss => { CollUi.delete-open = false; }
+    enter => { if root.ok { CollUi.delete-confirm(); } }
+
+    Text {
+        text: Messages.text(CollUi.delete-action);
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    if CollUi.delete-expected != "": Text {
+        text: @tr("destructive_type_prompt" => "Type {0} to confirm", CollUi.delete-expected);
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    if CollUi.delete-expected != "": LineEdit {
+        accessible-label: @tr("destructive_type_prompt" => "Type {0} to confirm", CollUi.delete-expected);
+        edited(t) => { root.typed = t; }
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: @tr("common_cancel" => "Cancel");
+            clicked => { CollUi.delete-open = false; }
+        }
+        Button {
+            text: Messages.text(CollUi.delete-action);
+            primary: true;
+            enabled: root.ok;
+            clicked => { CollUi.delete-confirm(); }
+        }
+    }
+}
+
+// Pending edits bar (PendingEditsBar): count + Commit / Discard (asks first); Undo when available.
+export component PendingEditsBar inherits Rectangle {
+    background: Theme.warn-bg;
+    height: CollUi.pending-count > 0 || CollUi.undo-available ? 2.125 * Theme.rem : 0;
+    visible: self.height > 0;
+    HorizontalLayout {
+        padding-left: 0.625 * Theme.rem;
+        padding-right: 0.625 * Theme.rem;
+        padding-top: 0.25 * Theme.rem;
+        padding-bottom: 0.25 * Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        if CollUi.pending-count > 0: Text {
+            text: CollUi.pending-count == 1 ? @tr("pending_count_one" => "1 unsaved change") : @tr("pending_count" => "{0} unsaved changes", CollUi.pending-count);
+            color: Theme.fg;
+            vertical-alignment: center;
+        }
+        if CollUi.pending-count > 0: Button {
+            text: @tr("pending_discard" => "Discard");
+            enabled: !CollUi.busy;
+            clicked => { CollUi.discard-confirm-open = true; }
+        }
+        if CollUi.pending-count > 0: Button {
+            text: @tr("pending_commit" => "Commit");
+            primary: true;
+            enabled: !CollUi.busy;
+            clicked => { CollUi.commit-pending(); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if CollUi.undo-available: Button {
+            text: @tr("undo_last" => "Undo last change");
+            enabled: !CollUi.busy;
+            clicked => { CollUi.undo(); }
+        }
+    }
+}
+
+// Window-level overlays of the collection tabs (hosted once in app.slint).
+export component CollOverlays inherits Rectangle {
+    if CollUi.edit-open: EditValueDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if CollUi.delete-open: DeleteDocsDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if CollUi.discard-confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("pending_discard_title" => "Discard changes?");
+        message: CollUi.pending-count == 1
+            ? @tr("pending_discard_message_one" => "Discard 1 unsaved change? The cell goes back to its stored value.")
+            : @tr("pending_discard_message" => "Discard {0} unsaved changes? The cells go back to their stored values.", CollUi.pending-count);
+        confirm-label: @tr("pending_discard" => "Discard");
+        danger: true;
+        dismiss => { CollUi.discard-confirm-open = false; }
+        confirm => {
+            CollUi.discard-confirm-open = false;
+            CollUi.discard-pending();
+        }
+    }
+    if CollUi.undo-conflict-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("undo_conflict_title" => "Document changed");
+        message: @tr("undo_conflict_message" => "This document changed since your edit. Overwrite it with the earlier version?");
+        confirm-label: @tr("undo_overwrite" => "Overwrite");
+        danger: true;
+        dismiss => { CollUi.undo-cancel(); }
+        confirm => { CollUi.undo-overwrite(); }
+    }
+}
+
+// A small text button of the drawer header / footer.
+export component PeekButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    in property <bool> on;
+    in property <bool> danger;
+    in property <bool> primary;
+    callback clicked();
+    min-width: t.preferred-width + 0.875 * Theme.rem;
+    height: 1.625 * Theme.rem;
+    border-radius: Theme.radius;
+    border-width: root.primary ? 0 : 1px;
+    border-color: root.danger ? Theme.error : Theme.border;
+    background: root.primary ? (root.enabled ? Theme.accent : Theme.hover) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : transparent;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    t := Text {
+        text: root.text;
+        color: root.primary ? Theme.on-accent : root.danger ? Theme.error : Theme.fg;
+        font-size: Theme.font-size * 0.92;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// DocPeek drawer: view a document as fields or JSON, edit it as JSON with the
+// change list before Save, follow references (→), pin beside the grid or float over it, resize from
+// the left edge. State and actions in Rust (controllers/peek.rs); `action` ids:
+// copy-id, open-tab, pin, unpin, close, back, tab-fields, tab-json, copy, edit, save, discard,
+// duplicate, delete, open-ref-tab, retry, confirm-save, confirm-discard, confirm-stay, diff,
+// bulk-copy, bulk-export, bulk-delete.
+export component DocPeekDrawer inherits Rectangle {
+    in property <PeekData> data;
+    in-out property <string> draft;
+    callback action(string);
+    callback toggle(int);
+    callback follow(int, length, length);
+    callback draft-edited(string);
+    callback resize(length);
+
+    property <bool> bulk: root.data.selection > 1 && root.data.changes.length == 0 && !root.data.is-ref;
+
+    background: Theme.popover;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: root.data.pinned ? 0 : 24px;
+    drop-shadow-color: #0000002e;
+    accessible-role: groupbox;
+    accessible-label: @tr("peek_title" => "Document");
+
+    // Esc closes (asks first with unsaved edits); Backspace / Alt+Left goes back along the reference trail.
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.action("close");
+                return accept;
+            }
+            if !root.data.edit && root.data.can-back && (event.text == Key.Backspace || (event.modifiers.alt && event.text == Key.LeftArrow)) {
+                root.action("back");
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // ---- header: title, short id (copies the _id), open in tab, pin, close ----
+            Rectangle {
+                height: 2.625 * Theme.rem;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 0.875 * Theme.rem;
+                    padding-right: 0.375 * Theme.rem;
+                    padding-top: 0.5 * Theme.rem;
+                    padding-bottom: 0.5 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    Text {
+                        text: @tr("peek_title" => "Document");
+                        font-weight: 600;
+                        color: Theme.fg;
+                        vertical-alignment: center;
+                    }
+                    if root.data.short-id != "": Rectangle {
+                        width: id-text.preferred-width + 0.5 * Theme.rem;
+                        border-radius: Theme.radius-sm;
+                        background: id-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: @tr("peek_copy_id" => "Copy document id");
+                        accessible-action-default => { root.action("copy-id"); }
+                        id-text := Text {
+                            text: root.data.short-id;
+                            color: id-ta.has-hover ? Theme.fg : Theme.muted;
+                            font-size: Theme.font-size * 0.92;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        id-ta := TouchArea { mouse-cursor: pointer; clicked => { root.action("copy-id"); } }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if !root.data.is-ref && root.data.text != "": PeekButton {
+                        text: "⧉";
+                        label: @tr("peek_open_tab" => "Open in tab");
+                        clicked => { root.action("open-tab"); }
+                    }
+                    PeekButton {
+                        text: "📌";
+                        label: root.data.pinned ? @tr("peek_unpin" => "Unpin") : @tr("peek_pin" => "Pin");
+                        on: root.data.pinned;
+                        clicked => { root.action(root.data.pinned ? "unpin" : "pin"); }
+                    }
+                    PeekButton {
+                        text: "×";
+                        label: @tr("peek_close" => "Close");
+                        clicked => { root.action("close"); }
+                    }
+                }
+            }
+
+            // ---- reference trail ----
+            if root.data.crumbs != "": Rectangle {
+                height: 1.875 * Theme.rem;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 0.625 * Theme.rem;
+                    padding-right: 0.625 * Theme.rem;
+                    padding-top: 0.125 * Theme.rem;
+                    padding-bottom: 0.125 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    PeekButton {
+                        text: "←";
+                        label: @tr("ref_back" => "Back");
+                        enabled: root.data.can-back && root.data.changes.length == 0;
+                        clicked => { root.action("back"); }
+                    }
+                    Text {
+                        text: root.data.crumbs;
+                        color: Theme.muted;
+                        font-size: Theme.font-size * 0.85;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            // ---- several rows selected: act on the selection ----
+            if root.bulk: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 0.875 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+                Text {
+                    text: root.data.selection == 1 ? @tr("peek_selected_count_one" => "{0} document selected", root.data.selection) : @tr("peek_selected_count" => "{0} documents selected", root.data.selection);
+                    color: Theme.fg;
+                }
+                HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    alignment: start;
+                    PeekButton { text: @tr("peek_copy_json" => "Copy JSON"); clicked => { root.action("bulk-copy"); } }
+                    PeekButton { text: @tr("peek_export_selection" => "Export selection"); clicked => { root.action("bulk-export"); } }
+                    PeekButton { text: @tr("peek_delete_selected" => "Delete selected"); danger: true; clicked => { root.action("bulk-delete"); } }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+
+            if !root.bulk && !root.data.edit: HorizontalLayout {
+                padding-left: 0.625 * Theme.rem;
+                padding-top: 0.375 * Theme.rem;
+                spacing: 0.25 * Theme.rem;
+                alignment: start;
+                PeekButton { text: @tr("peek_fields" => "Fields"); on: root.data.tab == 0; clicked => { root.action("tab-fields"); } }
+                PeekButton { text: "JSON"; on: root.data.tab == 1; clicked => { root.action("tab-json"); } }
+            }
+
+            if !root.bulk: VerticalLayout {
+                vertical-stretch: 1;
+                padding: 0.5 * Theme.rem;
+                spacing: 0.375 * Theme.rem;
+                if root.data.selection > 1: Text {
+                    text: @tr("peek_still_editing" => "You're still editing this document — save or discard to act on the selection.");
+                    color: Theme.warn-fg;
+                    wrap: word-wrap;
+                    font-size: Theme.font-size * 0.92;
+                }
+                if root.data.stale: Text {
+                    text: @tr("peek_stale_note" => "This document is no longer in this page of results — your unsaved edits are kept.");
+                    color: Theme.warn-fg;
+                    wrap: word-wrap;
+                    font-size: Theme.font-size * 0.92;
+                }
+                if root.data.error.key != "" || root.data.error.arg != "": HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    Text {
+                        text: Messages.text(root.data.error);
+                        color: Theme.error;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    if root.data.text == "" && !root.data.loading: PeekButton {
+                        text: @tr("peek_retry" => "Retry");
+                        clicked => { root.action("retry"); }
+                    }
+                }
+                if root.data.loading: Text {
+                    text: @tr("common_loading" => "Loading…");
+                    color: Theme.muted;
+                }
+                // Edit: the document as Extended JSON text.
+                if !root.data.loading && root.data.edit: TextEdit {
+                    vertical-stretch: 1;
+                    text <=> root.draft;
+                    font-size: Theme.font-size * 0.95;
+                    accessible-label: @tr("peek_edit" => "Edit");
+                    edited(t) => { root.draft-edited(t); }
+                }
+                if !root.data.loading && root.data.edit && root.data.draft-error.key != "": Text {
+                    text: Messages.text(root.data.draft-error);
+                    color: Theme.error;
+                    wrap: word-wrap;
+                }
+                if !root.data.loading && !root.data.edit && root.data.tab == 1 && root.data.text != "": VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 0.25 * Theme.rem;
+                    HorizontalLayout {
+                        alignment: end;
+                        PeekButton { text: @tr("cell_copy" => "Copy"); clicked => { root.action("copy"); } }
+                    }
+                    TextEdit {
+                        vertical-stretch: 1;
+                        read-only: true;
+                        text: root.data.text;
+                        font-size: Theme.font-size * 0.95;
+                        accessible-label: "JSON";
+                    }
+                }
+                if !root.data.loading && !root.data.edit && root.data.tab == 0: ListView {
+                    vertical-stretch: 1;
+                    for f[i] in root.data.fields: Rectangle {
+                        height: 1.5 * Theme.rem;
+                        background: row-ta.has-hover ? Theme.row-hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: f.key;
+                        accessible-value: f.value;
+                        accessible-action-default => { if f.expandable { root.toggle(i); } }
+                        row-ta := TouchArea {
+                            enabled: f.expandable;
+                            clicked => { root.toggle(i); }
+                        }
+                        HorizontalLayout {
+                            padding-left: (0.25 + f.depth * 0.875) * Theme.rem;
+                            padding-right: 0.25 * Theme.rem;
+                            spacing: 0.375 * Theme.rem;
+                            Text {
+                                text: (f.expandable ? (f.open ? "▾ " : "▸ ") : "") + f.key;
+                                color: Theme.th-fg;
+                                vertical-alignment: center;
+                                min-width: 4 * Theme.rem;
+                            }
+                            Text {
+                                text: f.value;
+                                color: f.expandable ? Theme.muted : Theme.fg;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                            if f.followable: Rectangle {
+                                width: 1.375 * Theme.rem;
+                                border-radius: Theme.radius-sm;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                background: go-ta.has-hover ? Theme.menu-hover : transparent;
+                                accessible-role: button;
+                                accessible-label: @tr("ref_follow" => "Open the referenced document");
+                                accessible-action-default => { root.follow(i, self.absolute-position.x, self.absolute-position.y + self.height); }
+                                Text { text: "→"; color: Theme.accent; horizontal-alignment: center; vertical-alignment: center; }
+                                go-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.follow(i, parent.absolute-position.x, parent.absolute-position.y + parent.height); }
+                                }
+                            }
+                            Text {
+                                text: f.ty;
+                                color: Theme.placeholder;
+                                font-size: Theme.font-size * 0.8;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- edit: change list ----
+            if !root.bulk && root.data.edit: VerticalLayout {
+                padding-left: 0.625 * Theme.rem;
+                padding-right: 0.625 * Theme.rem;
+                spacing: 0.25 * Theme.rem;
+                if root.data.changes.length == 0: Text {
+                    text: @tr("peek_no_changes" => "No changes yet");
+                    color: Theme.muted;
+                }
+                if root.data.changes.length > 0: Rectangle {
+                    height: diff-label.preferred-height + 0.25 * Theme.rem;
+                    accessible-role: button;
+                    accessible-label: diff-label.text;
+                    accessible-action-default => { root.action("diff"); }
+                    diff-label := Text {
+                        x: 0;
+                        text: (root.data.diff-open ? "▾ " : "▸ ") + (root.data.changes.length == 1 ? @tr("peek_changes_one" => "1 change") : @tr("peek_changes_other" => "{0} changes", root.data.changes.length));
+                        color: Theme.fg;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.action("diff"); } }
+                }
+                if root.data.diff-open: VerticalLayout {
+                    for c in root.data.changes: Text {
+                        text: c;
+                        color: Theme.muted;
+                        font-size: Theme.font-size * 0.9;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // ---- unsaved edits question, or the footer ----
+            if root.data.confirm != 0: Rectangle {
+                background: Theme.warn-bg;
+                HorizontalLayout {
+                    padding: 0.5 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    Text {
+                        text: @tr("peek_dirty_message" => "Save your changes to this document?");
+                        color: Theme.fg;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    PeekButton { text: @tr("peek_save" => "Save"); primary: true; enabled: !root.data.saving && root.data.can-save; clicked => { root.action("confirm-save"); } }
+                    PeekButton { text: @tr("peek_discard" => "Discard"); clicked => { root.action("confirm-discard"); } }
+                    PeekButton { text: @tr("peek_stay" => "Stay"); clicked => { root.action("confirm-stay"); } }
+                }
+            }
+            if !root.bulk && root.data.confirm == 0 && root.data.text != "": Rectangle {
+                height: 2.625 * Theme.rem;
+                Rectangle { y: 0; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 0.625 * Theme.rem;
+                    padding-right: 0.625 * Theme.rem;
+                    padding-top: 0.5 * Theme.rem;
+                    padding-bottom: 0.5 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    alignment: start;
+                    if root.data.edit: PeekButton {
+                        text: @tr("peek_save" => "Save");
+                        primary: true;
+                        enabled: !root.data.saving && root.data.can-save;
+                        clicked => { root.action("save"); }
+                    }
+                    if root.data.edit: PeekButton { text: @tr("peek_discard" => "Discard"); clicked => { root.action("discard"); } }
+                    if !root.data.edit && root.data.can-edit: PeekButton { text: @tr("peek_edit" => "Edit"); clicked => { root.action("edit"); } }
+                    if !root.data.edit && root.data.is-ref: PeekButton {
+                        text: @tr("ref_open_tab" => "Open in {0} tab", root.data.ref-coll);
+                        clicked => { root.action("open-ref-tab"); }
+                    }
+                    if !root.data.edit && !root.data.is-ref && root.data.can-duplicate: PeekButton { text: @tr("peek_duplicate" => "Duplicate"); clicked => { root.action("duplicate"); } }
+                    if !root.data.edit && !root.data.is-ref && root.data.can-edit: PeekButton {
+                        text: @tr("peek_delete" => "Delete");
+                        danger: true;
+                        clicked => { root.action("delete"); }
+                    }
+                }
+            }
+        }
+    }
+
+    // Drag the left edge to resize (Rust clamps to the minimum and half the window).
+    Rectangle {
+        x: 0;
+        width: 6px;
+        background: drag.has-hover || drag.pressed ? Theme.accent.with-alpha(0.35) : transparent;
+        drag := TouchArea {
+            mouse-cursor: col-resize;
+            moved => {
+                if self.pressed {
+                    root.resize(root.width - (self.mouse-x - self.pressed-x));
+                }
+            }
+        }
+    }
+}

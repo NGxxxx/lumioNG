@@ -1,9 +1,9 @@
 //! Parse serverStatus/buildInfo/hostInfo into a curated structure for the Host tab, current ops,
 //! uptime text. Port of `host.ts`. Parsers return `Err` where the TS code threw (invalid JSON).
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::extjson::{date_iso_from_ext, num_from_ext};
-use crate::json_util::{obj, parse_obj, str_of};
+use crate::json_util::{num, obj, parse_obj, str_of};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkInfo {
@@ -27,10 +27,6 @@ pub struct HostInfo {
     pub network: NetworkInfo,
     pub hostname: Option<String>,
     pub os: Option<String>,
-}
-
-fn num(o: &Map<String, Value>, k: &str) -> Option<f64> {
-    o.get(k).and_then(num_from_ext)
 }
 
 /// Curate serverStatus (+ buildInfo, optional hostInfo). `server_status_json` is `None` when the

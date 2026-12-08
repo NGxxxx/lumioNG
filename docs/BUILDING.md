@@ -127,19 +127,13 @@ installed at build time and shipped with the app. The official release builds do
    export MONGOCRYPT_LIB_DIR=/usr/local/lib
    ```
 
-2. Build the app with the feature. The feature lives on `lumio-core`; Cargo passes it through from the
-   workspace root:
+2. Build the app with the feature:
 
    ```sh
-   cargo build --release -p lumio-app --features lumio-core/csfle
+   cargo build --release -p lumio-app --features csfle
    ```
 
-   To get a shorter `--features csfle`, add this one line to `crates/lumio-app/Cargo.toml` (not done yet):
-
-   ```toml
-   [features]
-   csfle = ["lumio-core/csfle"]
-   ```
+   (`lumio-app`'s `csfle` feature forwards to `lumio-core/csfle`; `--features lumio-core/csfle` works too.)
 
 3. Ship the library: the binary then needs `libmongocrypt.so.0` and `libkms_message.so.0` (`mongocrypt.dll` on
    Windows) at run time. The AppImage should pick them up automatically (linuxdeploy copies linked libraries; not yet

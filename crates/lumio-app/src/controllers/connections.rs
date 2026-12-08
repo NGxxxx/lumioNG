@@ -1,6 +1,5 @@
-//! Saved connections, the session manager and the Welcome tab (port of
-//! `legacy/web/src/lib/stores/connections.svelte.ts`, `SessionManager.svelte`, `SessionList.svelte`,
-//! `WelcomePane.svelte`, `TestConnectionDialog.svelte`). The form values live in `ConnUi.form`
+//! Saved connections, the session manager and the Welcome tab (port of `connections.svelte.ts`,
+//! `SessionManager.svelte`, `WelcomePane.svelte`, `TestConnectionDialog.svelte`). The form values live in `ConnUi.form`
 //! (`crate::conn_form` reads and writes them); this controller owns the saved list and the flows:
 //! connect, save (with the vault retry), duplicate, delete, test + diagnosis, paste-to-fill.
 
@@ -22,6 +21,7 @@ use super::toasts;
 use super::vault::Vault;
 use crate::bridge::{lock, Bridge};
 use crate::conn_form::{self, ConnectRequest};
+use crate::controllers::now_ms;
 use crate::msg::{error_msg, friendly_msg, msg, raw};
 use crate::{AppWindow, ConnForm, ConnUi, DiagRow, Msg, SavedRow, ToastLevel};
 
@@ -51,10 +51,6 @@ pub fn last_connected_msg(at: Option<i64>, now: i64) -> Msg {
 pub fn matches_filter(c: &SavedConnection, filter: &str) -> bool {
     let f = filter.trim().to_lowercase();
     f.is_empty() || c.label.to_lowercase().contains(&f) || c.host.to_lowercase().contains(&f)
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 pub fn saved_row(c: &SavedConnection, now: i64) -> SavedRow {

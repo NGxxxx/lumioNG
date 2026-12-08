@@ -1,12 +1,12 @@
-//! UI language: Slint bundled translations (`po/<lang>/LC_MESSAGES/lumio-app.po`, compiled in by
-//! `build.rs`). English is the source language of every `@tr(...)`, so it needs no catalog.
+//! UI language: Slint bundled translations (`crates/lumio-ui/po/<lang>/LC_MESSAGES/lumio-ui.po`, compiled in by
+//! lumio-ui's `build.rs`). English is the source language of every `@tr(...)`, so it needs no catalog.
 //!
 //! The 0.6.0 choice lived in the webview's localStorage and cannot be read, so the start-up language
 //! comes from the OS locale (roadmap compatibility contract, item 6).
 
 pub mod catalog;
 #[cfg(test)]
-mod po_gen;
+pub(crate) mod po_gen;
 
 /// Maps an OS locale (`vi_VN.UTF-8`, `vi-VN`, `en_US`, …) to a shipped language: `vi*` → `vi`, else `en`.
 pub fn language_for_locale(locale: Option<&str>) -> &'static str {

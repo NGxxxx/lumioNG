@@ -1,0 +1,656 @@
+// App shell: menu bar, namespace sidebar, tab strip (Welcome + one tab per opened collection),
+// status bar, toasts and modal dialogs. State lives in Rust (src/controllers); this file only lays
+// out the components and forwards callbacks.
+// Every @tr uses a message key from legacy/web/messages or po/extra.json as its context
+// (checked by the i18n::po_gen tests).
+import { Palette, LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Messages, Msg } from "messages.slint";
+import { ConnUi, SessionsUi, VaultUi, ConnForm, SavedRow, DiagRow, NsRow } from "conn_ui.slint";
+import { TabBar, TabItem } from "components/tab_bar.slint";
+import { StatusBar } from "components/status_bar.slint";
+import { ToastHost, Toast, ToastLevel } from "components/toast_host.slint";
+import { AboutDialog } from "components/about_dialog.slint";
+import { WelcomePane, EmptyState } from "components/welcome_pane.slint";
+import { ShellToolbar, ToolbarItem } from "components/shell_toolbar.slint";
+import { CollectionView } from "components/collection_view.slint";
+import { CollUi, GridMenuRow, SortKeyRow, FieldChoice } from "coll_ui.slint";
+import { CollOverlays } from "components/edit_dialogs.slint";
+import { NamespacePanel } from "components/namespace_panel.slint";
+import { SessionManager } from "components/session_manager.slint";
+import { ConfirmDialog, TestConnectionDialog, VaultDialog } from "components/dialogs.slint";
+// Startup offer to restore the previous session's tabs (controllers/workspace.rs).
+import { WorkspaceDialog, WorkspaceUi } from "components/workspace_dialog.slint";
+export { WorkspaceUi }
+import { ShellUi, CommandPalette, ShortcutsDialog, QuitDialog, TitleBar, PaletteRow, LabelPart, ShortcutRow } from "components/shell_dialogs.slint";
+import { ServerUi, HostUi, UsersUi, GridfsUi, ServerTab, KeyValue, TableRow, SlowRow, ProfRow } from "screens/server/server_ui.slint";
+import { ServerTabBar, ServerView, ServerOverlays, DecryptBanner, ToolsOverlays } from "screens/server/server_view.slint";
+import { WatchUi, CompareUi, ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow } from "screens/server/server_ui.slint";
+
+export { ToolbarItem }
+export { Theme, Msg, TabItem, Toast, ToastLevel, CollUi, GridMenuRow, SortKeyRow, FieldChoice, ConnUi, SessionsUi, VaultUi, ConnForm, SavedRow, DiagRow, NsRow, ShellUi, PaletteRow, LabelPart, ShortcutRow, ServerUi, HostUi, UsersUi, GridfsUi, ServerTab, KeyValue, TableRow, SlowRow, ProfRow }
+// Documents & collection admin screens (controllers/docs).
+import { DocsHost, DocsUi, GateUi, BulkUi, DocFormUi, DocEditorUi, TreeRowData, ImportUi, ExportUi, CsvColumnRow, SqlTableRow, BatchRow, ImportResultRow, PickRow, ExportRow, AdminUi, IndexRowData, IndexFieldRow, SearchRowData, SchemaRowData, InfoRow, DbUi, NameUi, DbCollRow, DbIndexRow, DiagramNodeData, DiagramEdgeData } from "screens/docs/docs_host.slint";
+export { DocsUi, GateUi, BulkUi, DocFormUi, DocEditorUi, TreeRowData, ImportUi, ExportUi, CsvColumnRow, SqlTableRow, BatchRow, ImportResultRow, PickRow, ExportRow, AdminUi, IndexRowData, IndexFieldRow, SearchRowData, SchemaRowData, InfoRow, DbUi, NameUi, DbCollRow, DbIndexRow, DiagramNodeData, DiagramEdgeData }
+export { WatchUi, CompareUi, ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow }
+// Per-connection CSFLE settings (Encryption tab of the connection form, controllers/csfle_settings.rs).
+import { CsfleFormUi } from "components/csfle_settings.slint";
+export { CsfleFormUi }
+import { SuggestUtil, SuggestItem } from "components/suggest_input.slint";
+export { SuggestUtil, SuggestItem }
+// Query tabs (controllers/query).
+import { QueryTabBar, QueryView, QueryOverlays, QueryUi, QueryEditorUi, QueryTabItem, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion } from "screens/query/query_view.slint";
+export { QueryUi, QueryEditorUi, QueryTabItem, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion }
+
+export component AppWindow inherits Window {
+    title: "LumioNG";
+    // Title bar / taskbar / Alt+Tab icon (the .exe icon itself is embedded by build.rs on Windows).
+    icon: @image-url("../../../assets/icons/128x128.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    background: Theme.bg;
+    default-font-size: Theme.font-size;
+    // Own frame by default, resize edges unless maximized (ruling 360).
+    no-frame: !ShellUi.native-frame;
+    resize-border-width: ShellUi.native-frame || ShellUi.maximized ? 0 : 6px;
+    changed width => { ShellUi.sync-maximized(); }
+    changed height => { ShellUi.sync-maximized(); }
+
+    // ---- appearance / language (controllers/appearance.rs, controllers/shell.rs) ----
+    // Keys as stored in prefs.json: theme "latte"/"mocha", ui-size "small"/"default"/…, language "en"/"vi".
+    in property <string> theme-key: "mocha";
+    in property <string> ui-size-key: "default";
+    in property <string> language-key: "en";
+    callback set-theme(string);
+    callback set-ui-size(string);
+    callback set-language(string);
+    callback quit();
+    in property <string> app-version;
+    callback open-palette();
+    callback open-shortcuts();
+
+    // ---- tabs (controllers/collection_tabs.rs): index 0 is Welcome ----
+    in property <[TabItem]> tabs;
+    in property <int> current-tab;
+    callback select-tab(int);
+    callback close-tab(int);
+    // The shown collection tab's grid models (controllers/grid_bridge.rs), forwarded to lumio-grid.
+    in property table-header <=> coll.table-header;
+    in property table-rows <=> coll.table-rows;
+    in property table-selected <=> coll.table-selected;
+    in property table-state <=> coll.table-state;
+    callback table-event <=> coll.table-event;
+    in property tree-rows <=> coll.tree-rows;
+    in property tree-selected <=> coll.tree-selected;
+    in property tree-state <=> coll.tree-state;
+    callback tree-event <=> coll.tree-event;
+    in property json-rows <=> coll.json-rows;
+    in property json-selected <=> coll.json-selected;
+    in property json-state <=> coll.json-state;
+    callback json-event <=> coll.json-event;
+    public function focus-view() { coll.focus-view(); }
+    public function show-grid-menu() { grid-menu.show(); }
+    public function close-grid-menu() { grid-menu.close(); }
+    // Clipboard (Slint has no clipboard API in Rust, ruling 19): through a hidden TextInput.
+    public function copy-text(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+        clip.text = "";
+    }
+
+    // ---- status + toasts (controllers/toasts.rs) ----
+    in property <Msg> status;
+    in property <[Toast]> toasts;
+    callback dismiss-toast(int);
+    callback toast-action(int);
+
+    // Keep the std-widgets (buttons, lists, table) in the same light/dark scheme as our tokens.
+    property <bool> dark: Theme.dark;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    // Modal stack: overlays take the keyboard while open; when the last one closes, the root key
+    // handler gets it back (so "?" keeps working after a dialog).
+    out property <bool> any-overlay: ShellUi.modal != "" || ConnUi.manager-open || ConnUi.test-open || ConnUi.confirm-delete-open
+        || SessionsUi.confirm-open || CollUi.confirm-show-all-open || CollUi.edit-open || CollUi.delete-open || VaultUi.dialog != ""
+        || ServerUi.overlay-open || DocsUi.screen != "" || GateUi.open || NameUi.mode != "" || WorkspaceUi.stage != "" || QueryUi.dialog != "";
+    changed any-overlay => { if !self.any-overlay { keys.focus(); } }
+    // A server tab shown (strip, sidebar, menu) hides the query tab covering the content.
+    property <int> server-active: ServerUi.active;
+    changed server-active => { if self.server-active >= 0 { QueryUi.deactivate(); } }
+
+    // Enabled states of the menu items; Rust re-checks before running.
+    property <bool> has-session: SessionsUi.session-count > 0;
+    property <bool> coll-current: root.current-tab > 0;
+    property <bool> coll-shown: root.coll-current && ServerUi.active < 0 && QueryUi.active < 0;
+    property <bool> query-shown: QueryUi.active >= 0;
+    property <int> tab-total: root.tabs.length - 1 + ServerUi.tabs.length + QueryUi.tabs.length;
+    function run(id: string) { ShellUi.run(id); }
+    // Go to menu check marks: the destination on screen.
+    property <bool> on-host: ServerUi.kind == "host" && QueryUi.active < 0;
+    property <bool> on-admin: root.coll-shown && DocsUi.screen == "admin";
+    // The shown tab or the session count changed: Rust refreshes the panel header and status bar.
+    property <string> context-key: root.current-tab + "/" + ServerUi.active + "/" + QueryUi.active + "/" + SessionsUi.session-count + "/" + DocsUi.screen;
+    changed context-key => { ShellUi.context-changed(); }
+
+    // The built-in MenuBar must be a direct child of the Window (native on macOS, drawn by Slint elsewhere).
+    // Every item runs a command id through controllers/commands.rs; `@keys` both shows and triggers the shortcut.
+    // The top-level titles are shared with the TitleBar laid over the menu row (ruling 361).
+    property <[string]> menu-titles: [
+        @tr("menu_file" => "File"), @tr("menu_view" => "View"), @tr("menu_query" => "Query"),
+        @tr("menu_go_to" => "Go to"), @tr("menu_tools" => "Tools"), @tr("menu_help" => "Help"),
+    ];
+    MenuBar {
+        Menu {
+            title: root.menu-titles[0];
+            MenuItem { title: @tr("menu_session_manager" => "Session manager"); activated => { root.run("file.sessionManager"); } }
+            MenuItem { title: @tr("menu_refresh" => "Refresh"); shortcut: @keys(F5); enabled: root.has-session; activated => { root.run("file.refresh"); } }
+            MenuItem { title: @tr("tab_bar_new_query" => "New aggregate query"); shortcut: @keys(Control + T); activated => { QueryUi.command("new"); } }
+            MenuItem { title: @tr("menu_new_document" => "New document"); shortcut: @keys(Control + Alt + N); enabled: root.coll-shown; activated => { root.run("file.newDocument"); } }
+            MenuItem { title: @tr("menu_import" => "Import…"); shortcut: @keys(Control + Alt + I); enabled: root.has-session; activated => { root.run("file.import"); } }
+            MenuItem { title: @tr("menu_export" => "Export…"); shortcut: @keys(Control + Alt + E); enabled: root.coll-shown; activated => { root.run("file.export"); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("menu_quit" => "Quit"); role: MenuItemRole.quit; activated => { root.run("file.quit"); } }
+        }
+        Menu {
+            title: root.menu-titles[1];
+            MenuItem { title: @tr("palette_title" => "Command palette"); shortcut: @keys(Control + K); activated => { root.open-palette(); } }
+            MenuSeparator { }
+            // Appearance
+            Menu {
+                title: @tr("menu_theme" => "Theme");
+                MenuItem { title: @tr("theme_light" => "Light"); checked: root.theme-key == "latte"; activated => { root.set-theme("latte"); } }
+                MenuItem { title: @tr("theme_dark" => "Dark"); checked: root.theme-key == "mocha"; activated => { root.set-theme("mocha"); } }
+            }
+            Menu {
+                title: @tr("menu_ui_size" => "UI size");
+                MenuItem { title: @tr("ui_size_small" => "Small"); checked: root.ui-size-key == "small"; activated => { root.set-ui-size("small"); } }
+                MenuItem { title: @tr("ui_size_default" => "Default"); checked: root.ui-size-key == "default"; activated => { root.set-ui-size("default"); } }
+                MenuItem { title: @tr("ui_size_large" => "Large"); checked: root.ui-size-key == "large"; activated => { root.set-ui-size("large"); } }
+                MenuItem { title: @tr("ui_size_larger" => "Larger"); checked: root.ui-size-key == "larger"; activated => { root.set-ui-size("larger"); } }
+            }
+            Menu {
+                title: @tr("menu_density" => "Density");
+                MenuItem { title: @tr("density_compact" => "Compact"); checked: ShellUi.density == "compact"; activated => { ShellUi.set-density("compact"); } }
+                MenuItem { title: @tr("density_comfortable" => "Comfortable"); checked: ShellUi.density == "comfortable"; activated => { ShellUi.set-density("comfortable"); } }
+                MenuItem { title: @tr("density_spacious" => "Spacious"); checked: ShellUi.density == "spacious"; activated => { ShellUi.set-density("spacious"); } }
+            }
+            Menu {
+                title: @tr("menu_language" => "Language");
+                // Language names are shown in their own language, untranslated.
+                MenuItem { title: "English"; checked: root.language-key == "en"; activated => { root.set-language("en"); } }
+                MenuItem { title: "Tiếng Việt"; checked: root.language-key == "vi"; activated => { root.set-language("vi"); } }
+            }
+            MenuItem {
+                title: @tr("menu_native_frame" => "Use system window frame");
+                checkable: true;
+                checked: ShellUi.native-frame;
+                activated => { ShellUi.set-native-frame(!ShellUi.native-frame); }
+            }
+            MenuSeparator { }
+            // Navigator
+            Menu {
+                title: @tr("menu_sort_collections" => "Sort collections");
+                MenuItem { title: @tr("sort_mode_default" => "Default"); checked: ShellUi.collection-sort == "default"; activated => { ShellUi.set-collection-sort("default"); } }
+                MenuItem { title: @tr("sort_mode_asc" => "A → Z"); checked: ShellUi.collection-sort == "asc"; activated => { ShellUi.set-collection-sort("asc"); } }
+                MenuItem { title: @tr("sort_mode_desc" => "Z → A"); checked: ShellUi.collection-sort == "desc"; activated => { ShellUi.set-collection-sort("desc"); } }
+            }
+            MenuItem {
+                title: @tr("menu_show_system_databases" => "Show system databases");
+                checkable: true;
+                checked: ShellUi.show-system-dbs;
+                activated => { ShellUi.set-show-system-dbs(!ShellUi.show-system-dbs); }
+            }
+            MenuSeparator { }
+            // Editing: cell edits are always reviewed before saving (ruling 49).
+            MenuItem { title: @tr("menu_stage_edits" => "Review cell edits before saving"); checkable: true; checked: true; enabled: false; }
+            MenuItem {
+                title: @tr("menu_wrap_long_lines" => "Wrap long lines");
+                checkable: true;
+                checked: ShellUi.wrap-long-lines;
+                activated => { ShellUi.set-wrap(!ShellUi.wrap-long-lines); }
+            }
+            MenuItem { title: @tr("cmd_query_history" => "Query history"); shortcut: @keys(Control + Shift + H); enabled: root.query-shown; activated => { root.run("query.history"); } }
+            MenuItem { title: @tr("toolbar_saved_queries" => "Saved queries"); activated => { QueryUi.command("saved"); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("menu_reset_to_default" => "Reset to default"); activated => { root.run("view.resetToDefault"); } }
+        }
+        Menu {
+            title: root.menu-titles[2];
+            MenuItem { title: @tr("menu_run_query" => "Run query"); shortcut: @keys(F9); enabled: root.query-shown; activated => { root.run("query.run"); } }
+            MenuItem { title: @tr("menu_run_selection" => "Run selection"); shortcut: @keys(Control + F9); enabled: root.query-shown && QueryUi.has-selection; activated => { root.run("query.runSelection"); } }
+            MenuItem { title: @tr("menu_stop" => "Stop"); enabled: root.query-shown && QueryUi.running; activated => { root.run("query.stop"); } }
+            MenuItem { title: @tr("menu_explain" => "Explain"); shortcut: @keys(Control + Shift + F9); enabled: root.query-shown; activated => { root.run("query.explain"); } }
+            MenuItem { title: @tr("menu_aggregate" => "Aggregate"); shortcut: @keys(Control + Alt + A); enabled: root.coll-current; activated => { root.run("query.aggregate"); } }
+            MenuItem { title: @tr("menu_watch_changes" => "Watch changes"); shortcut: @keys(Control + Alt + W); enabled: root.has-session; activated => { root.run("query.watch"); } }
+            MenuItem { title: @tr("menu_save_query" => "Save query"); enabled: root.query-shown; activated => { root.run("query.save"); } }
+        }
+        Menu {
+            title: root.menu-titles[3];
+            MenuItem { title: @tr("nav_overview" => "Overview"); shortcut: @keys(Control + Digit1); enabled: root.has-session; checked: root.on-host; activated => { root.run("goto.host"); } }
+            MenuItem { title: @tr("palette_group_databases" => "Databases"); shortcut: @keys(Control + Digit2); enabled: root.has-session; checked: DocsUi.screen == "database"; activated => { root.run("goto.database"); } }
+            MenuItem { title: @tr("view_data" => "Data"); shortcut: @keys(Control + Digit3); enabled: root.coll-current; checked: root.coll-shown && DocsUi.screen != "admin" && DocsUi.screen != "database"; activated => { root.run("goto.data"); } }
+            MenuItem { title: @tr("view_schema" => "Schema"); shortcut: @keys(Control + Digit4); enabled: root.coll-current; checked: root.on-admin && AdminUi.tab == "schema"; activated => { root.run("goto.schema"); } }
+            MenuItem { title: @tr("view_indexes" => "Indexes"); enabled: root.coll-current; checked: root.on-admin && AdminUi.tab == "indexes"; activated => { root.run("goto.indexes"); } }
+            MenuItem { title: @tr("view_info" => "Info"); enabled: root.coll-current; checked: root.on-admin && AdminUi.tab == "info"; activated => { root.run("goto.info"); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("menu_next_tab" => "Next tab"); shortcut: @keys(Control + Tab); enabled: root.tab-total > 1; activated => { root.run("goto.nextTab"); } }
+            // Ctrl+Shift+Tab goes through the root key handler (Shift+Tab may arrive as Backtab).
+            MenuItem { title: @tr("menu_previous_tab" => "Previous tab"); enabled: root.tab-total > 1; activated => { root.run("goto.prevTab"); } }
+            MenuItem { title: @tr("cmd_close_tab" => "Close tab"); shortcut: @keys(Control + F4); enabled: root.current-tab > 0 || ServerUi.active >= 0 || QueryUi.active >= 0; activated => { root.run("view.closeWorkTab"); } }
+        }
+        // MCP, audit log, settings export / import, plus the server / admin screens of the focused session (r34).
+        Menu {
+            title: root.menu-titles[4];
+            MenuItem {
+                title: @tr("menu_mcp_server" => "MCP server") + (ToolsUi.mcp-state == "running" ? "  " + ToolsUi.mcp-url : ToolsUi.mcp-state == "error" ? "  (" + @tr("mcp_status_error" => "error") + ")" : "");
+                checkable: true;
+                checked: ToolsUi.mcp-enabled;
+                activated => { root.run("tools.toggleMcp"); }
+            }
+            MenuItem { title: @tr("menu_mcp_settings" => "MCP settings…"); activated => { root.run("tools.mcpSettings"); } }
+            MenuItem { title: @tr("menu_audit_log" => "Audit log…"); activated => { root.run("tools.auditLog"); } }
+            MenuItem { title: @tr("menu_export_settings" => "Export settings…"); activated => { root.run("tools.exportSettings"); } }
+            MenuItem { title: @tr("menu_import_settings" => "Import settings…"); activated => { root.run("tools.importSettings"); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("nav_overview" => "Overview"); activated => { ServerUi.command("host"); } }
+            MenuItem { title: @tr("host_tab_current_ops" => "Current Operations"); activated => { ServerUi.command("ops"); } }
+            MenuItem { title: @tr("users_roles_toggle_users" => "Users"); activated => { ServerUi.command("users"); } }
+            MenuItem { title: @tr("users_roles_toggle_roles" => "Roles"); activated => { ServerUi.command("roles"); } }
+            MenuItem { title: @tr("gridfs_tab" => "GridFS"); activated => { ServerUi.command("gridfs"); } }
+            MenuItem { title: @tr("menu_watch_changes" => "Watch changes"); activated => { ServerUi.command("watch"); } }
+            MenuItem { title: @tr("menu_compare" => "Compare / sync…"); activated => { ServerUi.command("compare"); } }
+            MenuItem { title: @tr("csfle_tab" => "Encryption"); activated => { ServerUi.command("csfle"); } }
+            MenuItem { title: @tr("command_log_title" => "Command log"); activated => { ServerUi.command("cmdlog"); } }
+            MenuItem { title: @tr("atlas_browser_toggle" => "Browse Atlas clusters…"); activated => { ServerUi.command("atlas"); } }
+        }
+        Menu {
+            title: root.menu-titles[5];
+            MenuItem { title: @tr("menu_keyboard_shortcuts" => "Keyboard shortcuts"); activated => { root.open-shortcuts(); } }
+            MenuItem { title: @tr("menu_mongosh_compat" => "mongosh compatibility"); activated => { QueryUi.command("compat"); } }
+            MenuItem { title: @tr("menu_about" => "About"); role: MenuItemRole.about; shortcut: @keys(F1); activated => { ShellUi.modal = "about"; } }
+            MenuItem { title: @tr("menu_export_diagnostics" => "Export diagnostics…"); activated => { root.run("help.exportDiagnostics"); } }
+        }
+    }
+
+    // Root key handler: "?" opens the shortcut sheet when no text field has the key (fields accept
+    // printable characters first, so typing "?" in a field never reaches this). Global shortcuts
+    // (F5, Ctrl+Tab, Ctrl+1…4…) are taken before the focused widget.
+    keys := FocusScope {
+      capture-key-pressed(event) => {
+        if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta || event.text == Key.F5 || event.text == Key.F9)
+            && ShellUi.global-key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.modifiers.meta) {
+            return accept;
+        }
+        reject
+      }
+      key-pressed(event) => {
+        if event.text == "?" && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && ShellUi.modal == "" {
+            root.open-shortcuts();
+            return accept;
+        }
+        // Ctrl+S / Cmd+S on a shown query tab: Save query. Not a menu
+        // shortcut: those fire before any field, and the document form keeps its own Ctrl+S.
+        if event.text == "s" && event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && QueryUi.active >= 0 && ShellUi.modal == "" {
+            QueryUi.save();
+            return accept;
+        }
+        reject
+      }
+      // Title bar laid over the MenuBar row (`menu-row` = its height); macOS: a row of its own (ruling 361).
+      property <length> menu-row: self.absolute-position.y;
+      if !ShellUi.native-menu-bar: TitleBar {
+          y: -keys.menu-row;
+          height: keys.menu-row;
+          menu-titles: root.menu-titles;
+          window-buttons: !ShellUi.native-frame;
+          title: root.title;
+          version: root.app-version;
+          close => { root.quit(); }
+          palette => { root.open-palette(); }
+      }
+      VerticalLayout {
+        if ShellUi.native-menu-bar && !ShellUi.native-frame: TitleBar {
+            height: 2 * Theme.rem;
+            background: Theme.app-bg;
+            window-buttons: true;
+            title: root.title;
+            version: root.app-version;
+            close => { root.quit(); }
+            palette => { root.open-palette(); }
+        }
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Namespace sidebar: open sessions and their trees. Width dragged on the splitter
+            // (160–600 px; 0 = the default 18 rem), saved in prefs `sidebar-width-px`.
+            Rectangle {
+                width: ShellUi.sidebar-width > 0 ? ShellUi.sidebar-width : 18 * Theme.rem;
+                background: Theme.app-bg;
+                NamespacePanel { }
+            }
+
+            // Sidebar splitter: the gutter doubles as the drag handle.
+            Rectangle {
+                width: 0.375 * Theme.rem;
+                background: split-area.has-hover || split-area.pressed ? Theme.accent.with-alpha(0.35) : transparent;
+                Rectangle { x: (parent.width - 1px) / 2; width: 1px; background: Theme.border; }
+                split-area := TouchArea {
+                    mouse-cursor: col-resize;
+                    // The handle moves with the edge, so each move adds the offset from the press point.
+                    moved => {
+                        if self.pressed {
+                            ShellUi.sidebar-width = clamp((ShellUi.sidebar-width > 0 ? ShellUi.sidebar-width : 18 * Theme.rem) + self.mouse-x - self.pressed-x, 160px, 600px);
+                        }
+                    }
+                    pointer-event(e) => {
+                        if e.kind == PointerEventKind.up && ShellUi.sidebar-width > 0 {
+                            ShellUi.sidebar-resized(ShellUi.sidebar-width);
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                // In a raised box so the close buttons' tooltips drop over the view below.
+                Rectangle {
+                    z: 10;
+                    HorizontalLayout {
+                        TabBar {
+                            horizontal-stretch: ServerUi.tabs.length > 0 || QueryUi.tabs.length > 0 ? 0 : 1;
+                            tabs: root.tabs;
+                            current: ServerUi.active >= 0 || QueryUi.active >= 0 ? -1 : root.current-tab;
+                            select(i) => { ServerUi.deactivate(); QueryUi.deactivate(); root.select-tab(i); }
+                            close(i) => { root.close-tab(i); }
+                        }
+                        if ServerUi.tabs.length > 0: ServerTabBar { horizontal-stretch: QueryUi.tabs.length > 0 ? 0 : 1; }
+                        if QueryUi.tabs.length > 0: QueryTabBar { horizontal-stretch: 1; }
+                    }
+                }
+
+                if ToolsUi.decrypt-reason != "": DecryptBanner { }
+
+                // Panel header of the shown view: breadcrumb + actions.
+                if ShellUi.toolbar-crumb.length > 0 || ShellUi.toolbar-items.length > 0: ShellToolbar {
+                    items: ShellUi.toolbar-items;
+                    primary: ShellUi.toolbar-primary;
+                    more: ShellUi.toolbar-more;
+                    crumb: ShellUi.toolbar-crumb;
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.panel;
+
+                    if root.current-tab == 0 && ServerUi.active < 0 && QueryUi.active < 0 && !root.has-session: WelcomePane {
+                        new-connection => { ConnUi.manager-open = true; }
+                    }
+                    // With a session open and nothing shown: a hint and the palette button.
+                    if root.current-tab == 0 && ServerUi.active < 0 && QueryUi.active < 0 && root.has-session: EmptyState {
+                        open-palette => { root.open-palette(); }
+                    }
+
+                    // Always instantiated (the window forwards its grid models); hidden on Welcome.
+                    coll := CollectionView {
+                        width: parent.width;
+                        height: parent.height;
+                        visible: root.current-tab > 0 && ServerUi.active < 0 && QueryUi.active < 0;
+                    }
+
+                    if ServerUi.active >= 0 && QueryUi.active < 0: ServerView {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+
+                    if QueryUi.active >= 0: QueryView {
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                }
+            }
+        }
+
+        StatusBar {
+            status: root.status;
+            busy: CollUi.busy || QueryUi.running;
+            connected: SessionsUi.session-count > 0;
+        }
+      }
+      init => { self.focus(); }
+    }
+
+    ToastHost {
+        width: min(22 * Theme.rem, root.width - 2 * Theme.rem);
+        height: self.preferred-height;
+        x: root.width - self.width - Theme.rem;
+        y: root.height - self.height - 2.75 * Theme.rem;
+        toasts: root.toasts;
+        dismiss(id) => { root.dismiss-toast(id); }
+        action(id) => { root.toast-action(id); }
+    }
+
+    clip := TextInput { width: 0; height: 0; visible: false; }
+
+    // Grid context / header menu, opened by Rust at the click position (CollUi.menu-x/y).
+    // Closes on an outside click only (the reference menu's filter box takes clicks); a row click
+    // closes it explicitly before running the row.
+    grid-menu := PopupWindow {
+        close-policy: close-on-click-outside;
+        x: min(CollUi.menu-x, root.width - self.width);
+        y: min(CollUi.menu-y, max(0px, root.height - menu-box.preferred-height));
+        width: 16 * Theme.rem;
+        menu-box := Rectangle {
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.border;
+            border-radius: Theme.radius;
+            VerticalLayout {
+                padding: 0.25 * Theme.rem;
+                if CollUi.menu-filter-shown: LineEdit {
+                    text <=> CollUi.menu-filter;
+                    placeholder-text: @tr("ref_filter_placeholder" => "Filter collections");
+                    accessible-label: self.placeholder-text;
+                    init => { self.focus(); }
+                    edited(t) => { CollUi.menu-filter-edited(t); }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            grid-menu.close();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                for row in CollUi.menu: Rectangle {
+                    height: 1.75 * Theme.rem;
+                    border-radius: Theme.radius-sm;
+                    background: item-ta.has-hover && row.enabled && !row.heading ? Theme.menu-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: Messages.text(row.label);
+                    accessible-enabled: row.enabled && !row.heading;
+                    accessible-action-default => {
+                        grid-menu.close();
+                        CollUi.menu-action(row.id);
+                    }
+                    Text {
+                        x: row.heading ? 0.5 * Theme.rem : 1.25 * Theme.rem;
+                        width: parent.width - self.x - (row.pin > 0 ? 2 : 0.5) * Theme.rem;
+                        text: Messages.text(row.label);
+                        color: row.heading || !row.enabled ? Theme.muted : Theme.fg;
+                        font-size: row.heading ? Theme.font-size * 0.85 : Theme.font-size;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    item-ta := TouchArea {
+                        enabled: row.enabled && !row.heading;
+                        clicked => {
+                            grid-menu.close();
+                            CollUi.menu-action(row.id);
+                        }
+                    }
+                    // Filter history: pin / unpin.
+                    if row.pin > 0: Rectangle {
+                        x: parent.width - self.width - 0.25 * Theme.rem;
+                        width: 1.5 * Theme.rem;
+                        accessible-role: button;
+                        accessible-label: row.pin == 2 ? @tr("chips_unpin" => "Unpin") : @tr("chips_pin" => "Pin");
+                        accessible-action-default => {
+                            grid-menu.close();
+                            CollUi.menu-pin(row.id);
+                        }
+                        Text {
+                            text: "📌";
+                            opacity: row.pin == 2 || pin-ta.has-hover ? 1 : 0.3;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        pin-ta := TouchArea {
+                            clicked => {
+                                grid-menu.close();
+                                CollUi.menu-pin(row.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Cell edit, delete confirmation, discard / undo-conflict / unsaved-drawer questions.
+    CollOverlays {
+        width: root.width;
+        height: root.height;
+    }
+
+    if CollUi.confirm-show-all-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("result_table_show_all_title" => "Show all?");
+        message: @tr("result_table_show_all_message" => "{0} rows may slow down the UI. Show all anyway?", CollUi.confirm-show-all-count);
+        confirm-label: @tr("result_table_show_all_confirm" => "Show all");
+        dismiss => { CollUi.confirm-show-all-open = false; }
+        confirm => {
+            CollUi.confirm-show-all-open = false;
+            CollUi.show-all(true);
+        }
+    }
+
+    if ConnUi.manager-open: SessionManager {
+        width: root.width;
+        height: root.height;
+    }
+
+    if ConnUi.confirm-delete-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("session_manager_delete_title" => "Delete connection");
+        message: @tr("session_manager_delete_message" => "Delete saved connection \"{0}\"? This removes the saved profile only, not any data.", ConnUi.confirm-delete-label);
+        confirm-label: @tr("session_manager_btn_delete" => "Delete");
+        danger: true;
+        dismiss => { ConnUi.confirm-delete-open = false; }
+        confirm => { ConnUi.confirm-delete(); }
+    }
+
+    if ConnUi.test-open: TestConnectionDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if SessionsUi.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("namespace_panel_disconnect_confirm_title" => "Disconnect session?");
+        // Plus the running-tasks and uncommitted-edits warnings.
+        message: @tr("namespace_panel_disconnect_confirm_message" => "Disconnect \"{0}\"? Unsaved query tabs stay open but can't run anymore.", SessionsUi.confirm-label)
+            + (ToolsUi.jobs-running > 0 ? " " + @tr("jobs_running_warning" => "{0} running task(s) will be cancelled.", ToolsUi.jobs-running) : "")
+            + (SessionsUi.confirm-pending == 1 ? " " + @tr("pending_quit_warning_one" => "1 cell edit has not been committed and will be lost.")
+                : SessionsUi.confirm-pending > 1 ? " " + @tr("pending_quit_warning" => "{0} cell edits have not been committed and will be lost.", SessionsUi.confirm-pending) : "");
+        confirm-label: @tr("namespace_panel_menu_disconnect" => "Disconnect");
+        danger: true;
+        dismiss => { SessionsUi.confirm-open = false; }
+        confirm => { SessionsUi.confirm-disconnect(); }
+    }
+
+    // Below the vault dialog: a locked vault asks for its password first.
+    if WorkspaceUi.stage != "": WorkspaceDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if VaultUi.dialog == "unlock" || VaultUi.dialog == "setup": VaultDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if VaultUi.dialog == "reset": ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("vault_reset_title" => "Erase saved passwords?");
+        message: @tr("vault_reset_message" => "This permanently deletes every saved connection password, SSH password and key passphrase. Your connections stay, but you will have to enter their passwords again. This cannot be undone and there is no recovery.");
+        confirm-label: @tr("vault_reset_confirm" => "Erase saved passwords");
+        danger: true;
+        dismiss => { VaultUi.back-to-unlock(); }
+        confirm => { VaultUi.reset(); }
+    }
+
+    ServerOverlays {
+        width: root.width;
+        height: root.height;
+    }
+
+    ToolsOverlays {
+        width: root.width;
+        height: root.height;
+    }
+
+    if ShellUi.modal == "palette": CommandPalette {
+        width: root.width;
+        height: root.height;
+        close => { ShellUi.modal = ""; }
+    }
+
+    if ShellUi.modal == "shortcuts": ShortcutsDialog {
+        width: root.width;
+        height: root.height;
+        dismiss => { ShellUi.modal = ""; }
+        enter => { ShellUi.modal = ""; }
+    }
+
+    DocsHost {
+        width: root.width;
+        height: root.height;
+    }
+
+    QueryOverlays {
+        width: root.width;
+        height: root.height;
+    }
+
+    if ShellUi.modal == "about": AboutDialog {
+        width: root.width;
+        height: root.height;
+        version: root.app-version;
+        dismiss => { ShellUi.modal = ""; }
+    }
+
+    // View › Reset to default.
+    if ShellUi.modal == "reset": ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("page_reset_default_title" => "Reset to default?");
+        message: @tr("page_reset_default_message" => "Clears all UI preferences (theme, language, layout, etc.) and reloads. Saved connections and queries are kept.");
+        confirm-label: @tr("page_reset_default_confirm" => "Reset");
+        danger: true;
+        dismiss => { ShellUi.modal = ""; }
+        confirm => { ShellUi.confirm-reset(); }
+    }
+
+    // Quit (File › Quit, title bar ✕, the system close button while work would be lost): last, so it
+    // sits above any other dialog. Lines: message, running tasks, uncommitted cell edits.
+    if ShellUi.modal == "quit": QuitDialog {
+        width: root.width;
+        height: root.height;
+    }
+}

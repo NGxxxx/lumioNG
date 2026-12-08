@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use crate::extjson::num_from_ext;
-use crate::js_compat::{js_num_str, js_string, stringify_pretty};
-use crate::json_util::{js_round, locale_en, obj, parse_obj, to_fixed};
+use crate::js::{js_num_str, js_string, stringify_pretty};
+use crate::json_util::{js_round, locale_en, num, obj, parse_obj, to_fixed};
 
 /// Bytes: `None`→"—", <1KB→"N B", otherwise KB/MB/GB/TB with one decimal.
 pub fn format_bytes(n: Option<f64>) -> String {
@@ -51,10 +51,6 @@ pub struct CollStatsInfo {
     pub nindexes: Option<f64>,
     pub index_sizes: Vec<IndexSize>,
     pub capped: bool,
-}
-
-fn num(o: &serde_json::Map<String, Value>, k: &str) -> Option<f64> {
-    o.get(k).and_then(num_from_ext)
 }
 
 /// `String(d.x ?? "")`.

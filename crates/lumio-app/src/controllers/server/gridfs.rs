@@ -2,7 +2,7 @@
 //! `GridFsPreviewPanel.svelte`, `gridfsDownload.svelte.ts`): the `<bucket>.files` collection paged
 //! (50 per page, newest first) and searched by filename; preview of images and text up to 5 MB;
 //! download streamed by the core to a typed path, with progress and cancel.
-//! Upload / delete: 0.6.0 had none and the core has no command for them (not added: no new features).
+//! No upload / delete (none in 0.6.0 or the core).
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -38,7 +38,7 @@ pub struct Bucket {
     pub bucket: String,
 }
 
-/// The `queryPage` / `countDocuments` filter of a search term (legacy `filterJson`).
+/// The `queryPage` / `countDocuments` filter of a search term.
 pub fn filter_json(search: &str) -> String {
     let term = search.trim();
     if term.is_empty() {
@@ -96,12 +96,13 @@ struct State {
 
 pub struct Gridfs {
     b: Bridge,
+    jobs: Arc<super::jobs::Jobs>,
     st: Mutex<State>,
 }
 
 impl Gridfs {
-    pub fn new(b: Bridge) -> Arc<Gridfs> {
-        Arc::new(Gridfs { b, st: Mutex::new(State::default()) })
+    pub fn new(b: Bridge, jobs: Arc<super::jobs::Jobs>) -> Arc<Gridfs> {
+        Arc::new(Gridfs { b, jobs, st: Mutex::new(State::default()) })
     }
 
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
@@ -378,11 +379,19 @@ impl Gridfs {
         let (b, row) = target;
         let Some(id) = id_json(&row.doc) else { return };
         let total = row.length.map_or(0, |l| l as u64);
+        // Listed in the status bar's background tasks (the tab may be closed meanwhile).
+        let canceller = self.clone();
+        let job = self.jobs.register(row.filename.clone().unwrap_or_default(), Some(Box::new(move || canceller.cancel_download())));
         let me = self.clone();
         let progress = Sink::new(move |p: GridfsDownloadProgress| {
             let me = me.clone();
             let _ = me.b.ui.clone().upgrade_in_event_loop(move |ui| {
                 lock(&me.st).download.done = p.done;
+                let shown = match total {
+                    0 => format_bytes(Some(p.done as f64)),
+                    t => format!("{} / {}", format_bytes(Some(p.done as f64)), format_bytes(Some(t as f64))),
+                };
+                me.jobs.progress(job, shown);
                 me.push(&ui);
             });
         });
@@ -392,6 +401,12 @@ impl Gridfs {
             move |ui, res| {
                 lock(&me.st).download = Download::default();
                 me.push(ui);
+                let state = match &res {
+                    Ok(()) => "done",
+                    Err(e) if e.to_string().to_lowercase().contains("cancel") => "cancelled",
+                    Err(_) => "failed",
+                };
+                me.jobs.finish(job, state, false);
                 match res {
                     Ok(()) => toasts::push(ui, ToastLevel::Info, msg("gridfs_download_done", &[&path])),
                     Err(e) if e.to_string().to_lowercase().contains("cancel") => toasts::push(ui, ToastLevel::Info, msg("gridfs_download_cancelled", &[])),

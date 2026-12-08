@@ -34,6 +34,13 @@ impl std::fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
+impl AppError {
+    /// `AppError::Io` from any displayable error, for `.map_err(AppError::io)`.
+    pub(crate) fn io(e: impl std::fmt::Display) -> AppError {
+        AppError::Io(e.to_string())
+    }
+}
+
 /// Wire format `{ "kind": …, "message": … }` (no `message` for `NotConnected`). Every error that
 /// reaches the frontend is written to the log at `warn`, redacted, as it is serialized.
 impl Serialize for AppError {

@@ -1,5 +1,4 @@
 //! Pure logic ported from `legacy/web/src/lib/domain`. No Slint, no tokio, no MongoDB driver.
-mod js_compat;
 
 // Wave 2: query/console/io
 pub mod bulk;

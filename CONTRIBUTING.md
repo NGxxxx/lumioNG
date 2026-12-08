@@ -16,8 +16,8 @@ version and deployment type, and steps to reproduce.
 - Both gates must be green before review:
 
   ```sh
-  npm test && npm run check
-  cargo test --manifest-path src-tauri/Cargo.toml
+  cargo test --workspace
+  cargo clippy --workspace --all-targets -- -D warnings
   ```
 
 ## License

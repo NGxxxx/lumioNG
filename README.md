@@ -8,7 +8,7 @@
   <strong>An open-source MongoDB GUI client</strong> with a spreadsheet-style data grid, a visual
   aggregation pipeline builder, a mongosh-style query console, live server monitoring and built-in
   AI access through MCP.<br>
-  Lightweight (Rust + Tauri, no bundled Chromium), free for commercial use, no account, no telemetry.
+  Lightweight (pure Rust with a native Slint UI, no webview, no bundled Chromium), free for commercial use, no account, no telemetry.
 </p>
 
 <p align="center">
@@ -50,8 +50,8 @@ MongoDB Compass, Studio 3T, NoSQLBooster and Robo 3T.
 - **Pro features, free.** Tools that are often paid extras in other MongoDB GUIs — SSH tunnels,
   a visual aggregation builder, schema analysis, collection compare and sync, SQL import/export,
   live monitoring, an audit log — are all included, with no Pro tier, no trial and no feature limits.
-- **Light and fast.** A Rust core on the operating system's own webview (Tauri): no bundled
-  Chromium, no JVM, a small download. The grid virtualizes rows *and* columns, so result sets with
+- **Light and fast.** Pure Rust with a native [Slint](https://slint.dev) UI: no webview, no bundled
+  Chromium, no JVM, a single small executable. The grid virtualizes rows *and* columns, so result sets with
   tens of thousands of documents still scroll smoothly.
 - **Table-first.** Documents read like a spreadsheet: typed columns, nested fields flattened to the
   depth you choose, inline editing and filter chips you type like `status:paid total>2500`.
@@ -182,14 +182,14 @@ allowed on connections labelled production. See the [MCP guide](docs/MCP.md).
 
 ## Build from source
 
-Prerequisites: [Node.js](https://nodejs.org/) 20+, [Rust](https://www.rust-lang.org/tools/install)
-(stable) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for your OS (on Linux:
-WebKitGTK 4.1, i.e. Ubuntu 22.04+ or equivalent).
+Prerequisites: [Rust](https://www.rust-lang.org/tools/install) (stable) and, on Linux, a few
+development packages (fontconfig, xkbcommon, xcb, Kerberos, libclang). No Node.js and no webview
+libraries are needed. The full guide — per-OS prerequisites, installers (`cargo-packager`), releases,
+the opt-in `csfle` feature and third-party notices — is in [docs/BUILDING.md](docs/BUILDING.md).
 
 ```sh
-npm install
-npm run tauri dev     # run in development
-npm run tauri build   # build the installers for the current OS
+cargo run -p lumio-app                       # run the app (debug)
+cargo build --release -p lumio-app           # target/release/lumio-ng
 ```
 
 Release builds for all three platforms are produced by GitHub Actions
@@ -198,12 +198,11 @@ Release builds for all three platforms are produced by GitHub Actions
 <details>
 <summary><strong>Kerberos (GSSAPI) authentication</strong></summary>
 
-The `gssapi-auth` driver feature is on by default on Linux and Windows (see `src-tauri/Cargo.toml`):
+The `gssapi-auth` driver feature is on by default on Linux and Windows (see `crates/lumio-core/Cargo.toml`):
 
 - **Linux** links the system Kerberos library. To build you need `libkrb5-dev`, `libclang-dev` and
   `pkg-config` (Debian/Ubuntu: `sudo apt install libkrb5-dev libclang-dev pkg-config`). At runtime the
-  app needs `libgssapi_krb5.so.2` (package `libgssapi-krb5-2` on Debian/Ubuntu, `krb5-libs` on Fedora);
-  the `.deb` and `.rpm` packages declare it as a dependency.
+  app needs `libgssapi_krb5.so.2` (package `libgssapi-krb5-2` on Debian/Ubuntu, `krb5-libs` on Fedora).
 - **Windows** uses the built-in SSPI, so nothing extra is needed.
 - **macOS** is built without Kerberos (the GSS framework build has not been verified), so GSSAPI
   authentication is unavailable there.
@@ -213,57 +212,40 @@ The `gssapi-auth` driver feature is on by default on Linux and Windows (see `src
 <details>
 <summary><strong>Client-side field level encryption (libmongocrypt)</strong></summary>
 
-Encryption support is **opt-in**: a plain `cargo build` / `npm run tauri build` needs no native library and
-the Encryption tab is hidden. To include it, build with the `csfle` Cargo feature. That links the native
-[libmongocrypt](https://github.com/mongodb/libmongocrypt) library, which the `mongocrypt-sys` crate does
-not build for you. Build it once (CMake and a C compiler; OpenSSL headers on Linux), install it where
-the linker and the loader find it, and point `MONGOCRYPT_LIB_DIR` at it:
-
-```sh
-git clone --branch 1.18.2 https://github.com/mongodb/libmongocrypt.git
-cmake -S libmongocrypt -B libmongocrypt/build -DCMAKE_BUILD_TYPE=Release -DENABLE_ONLINE_TESTS=OFF \
-  -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/usr/local
-cmake --build libmongocrypt/build --target install && sudo ldconfig
-export MONGOCRYPT_LIB_DIR=/usr/local/lib
-npm run tauri build -- --features csfle      # or: cargo build --features csfle
-```
-
-A build with the feature needs `libmongocrypt.so.0` and `libkms_message.so.0` (`mongocrypt.dll` on Windows)
-next to the app at run time, so **release bundles must ship the library** (or link it statically with a
-Cargo `links` override). Builds without the feature have no such dependency. The feature has been
-exercised on Linux only; Windows and macOS are not verified. The official release builds do not
-include it.
+Encryption support is **opt-in**: a plain `cargo build -p lumio-app` needs no native library and the
+Encryption tab is hidden. `cargo build -p lumio-app --features csfle` links the native
+[libmongocrypt](https://github.com/mongodb/libmongocrypt) library, which you build and install
+yourself; see [docs/BUILDING.md §4](docs/BUILDING.md). The official release builds do not include it.
 
 </details>
 
 ## Development
 
 ```sh
-npm test                                          # frontend unit and component tests (Vitest)
-npm run check                                     # svelte-check: 0 errors, 0 warnings
-cargo test --manifest-path src-tauri/Cargo.toml   # backend tests
+cargo test --workspace                                  # all tests (domain, core, widgets, headless UI)
+cargo clippy --workspace --all-targets -- -D warnings   # lints (CI fails on warnings)
 ```
 
 Tests that need a real MongoDB are marked `#[ignore]`; run them against a disposable server with
-`LUMIO_TEST_MONGO_URI=mongodb://localhost:27017 cargo test --manifest-path src-tauri/Cargo.toml -- --ignored`.
+`LUMIO_TEST_MONGO_URI=mongodb://localhost:27017 cargo test -p lumio-core -- --ignored`.
 
 | Layer | Choice |
 |---|---|
-| Shell | Tauri 2 — Rust backend, native webview (WebView2 / WebKitGTK / WKWebView) |
-| Frontend | SvelteKit + Svelte 5 (runes) + TypeScript |
-| Data grid | Custom table on TanStack Virtual (row and column virtualization) |
-| Editor | CodeMirror 6 |
-| Driver | Official `mongodb` Rust crate |
+| UI | [Slint](https://slint.dev) 1.x — native rendering, no webview (`crates/lumio-ui` UI, `crates/lumio-app` controllers) |
+| Data grid | Own virtualized grid widget (rows and columns, `crates/lumio-grid`) |
+| Editor | Own code editor widget: ropey buffer + tree-sitter highlighting, IME support (`crates/lumio-editor`) |
+| Logic | Pure Rust domain crate, no UI and no async (`crates/lumio-domain`) |
+| Backend | `crates/lumio-core`: official `mongodb` Rust crate, QuickJS script engine, MCP server, vault, import/export |
 
-Rust stays thin — connect, query, serialize to Canonical Extended JSON — and all display logic lives
-in Svelte. The architecture is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); coding
-conventions are in [CLAUDE.md](CLAUDE.md).
+The architecture is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); coding conventions
+are in [CLAUDE.md](CLAUDE.md).
 
 ## Documentation
 
 | Document | Contents |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtimes, IPC contract, frontend layering, feature flows |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crates, threading model, data contract, feature flows |
+| [docs/BUILDING.md](docs/BUILDING.md) | Prerequisites, build, test, installers, releases |
 | [docs/MCP.md](docs/MCP.md) | Connecting AI assistants through the built-in MCP server |
 | [docs/MONGOSH_COMPAT.md](docs/MONGOSH_COMPAT.md) | mongosh methods supported by the query console |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Bug reports, feature requests, pull requests |

@@ -9,8 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::bsontree::has_input;
 use crate::extjson::describe_value;
-use crate::js::is_js_whitespace;
-use crate::js_compat::{stringify, stringify_pretty};
+use crate::js::{is_js_whitespace, stringify, stringify_pretty};
 use crate::mongo_ops::PIPELINE_STAGES;
 use crate::mongosh_literal::parse_mongosh_value;
 use crate::query_statement::method_head_at_byte;

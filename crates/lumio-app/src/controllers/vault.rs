@@ -1,4 +1,4 @@
-//! Master-password vault (port of `legacy/web/src/lib/stores/vault.svelte.ts`): only relevant when
+//! Master-password vault (port of `vault.svelte.ts`): only relevant when
 //! the OS has no keychain. The dialog is `unlock` while locked, `setup` when offered a first
 //! password, `reset` for "forgot".
 
@@ -105,6 +105,11 @@ impl Vault {
                 }
             },
         );
+    }
+
+    /// The vault holds sealed secrets right now (workspace restore asks for the password first).
+    pub fn is_locked(&self) -> bool {
+        lock(&self.st).status == Some(VaultStatus::Locked)
     }
 
     /// Before connecting a saved connection: true when the connect must wait for an unlock (opens it).

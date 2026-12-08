@@ -1,5 +1,5 @@
-//! UI preferences (`prefs.json`, shared with 0.6.0 — same file, same keys), the native counterpart of
-//! `legacy/web/src/lib/stores/prefs.svelte.ts`: read once at start-up, writes land in memory at once and
+//! UI preferences (`prefs.json`, shared with 0.6.0 — same file, same keys; port of `prefs.svelte.ts`):
+//! read once at start-up, writes land in memory at once and
 //! are saved by a single writer task (so two quick changes cannot reach the disk out of order).
 
 use std::collections::HashMap;
@@ -63,6 +63,11 @@ impl Prefs {
         self.lock().get(key).cloned()
     }
 
+    /// Names of the stored settings (the diagnostics bundle lists names only, never values).
+    pub fn keys(&self) -> Vec<String> {
+        self.lock().keys().cloned().collect()
+    }
+
     /// Stores `value` and schedules a save; an unchanged value does not rewrite the file.
     pub fn set(&self, key: &str, value: &str) {
         let snapshot = {
@@ -80,11 +85,24 @@ impl Prefs {
         let _ = self.tx.send((generation, snapshot));
     }
 
+    /// Replaces every stored setting with `entries` and schedules a save (View › Reset to default,
+    /// Tools › Import settings). An explicit replace also saves when `prefs.json` could not be read
+    /// at start-up.
+    pub fn replace_all(&self, entries: Map) {
+        let snapshot = {
+            let mut map = self.lock();
+            *map = entries;
+            map.clone()
+        };
+        let generation = self.changed.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = self.tx.send((generation, snapshot));
+    }
+
     /// Waits (briefly) until every change is on disk. Called once after the event loop ends, before the
     /// runtime is dropped and the writer task with it. Waiting for the writer instead of writing here
     /// keeps a single writer, so an older snapshot can never land after a newer one.
     pub fn flush(&self) {
-        if self.load_failed {
+        if self.load_failed && self.changed.load(Ordering::SeqCst) == 0 {
             return;
         }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -126,6 +144,20 @@ mod tests {
         assert_eq!(saved.get("theme").map(String::as_str), Some("mocha"));
         assert_eq!(saved.get("ui-size").map(String::as_str), Some("large"));
         assert_eq!(saved.get("grid-layout:x").map(String::as_str), Some("{}"));
+        let _ = std::fs::remove_dir_all(config.parent().unwrap());
+    }
+
+    #[test]
+    fn replace_all_drops_every_old_key_and_saves() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let (core, config) = temp_core("replace");
+        std::fs::write(config.join("prefs.json"), r#"{"theme":"latte","grid-density":"compact"}"#).unwrap();
+        let prefs = Prefs::load(&rt, &core);
+        prefs.replace_all(Map::from([("__migrated_v1".to_string(), "1".to_string())]));
+        assert_eq!(prefs.get("theme"), None);
+        prefs.flush();
+        let saved: Map = serde_json::from_str(&std::fs::read_to_string(config.join("prefs.json")).unwrap()).unwrap();
+        assert_eq!(saved, Map::from([("__migrated_v1".to_string(), "1".to_string())]));
         let _ = std::fs::remove_dir_all(config.parent().unwrap());
     }
 

@@ -1,0 +1,156 @@
+// State + callbacks of the server / admin screens (controllers/server). Rust pushes the state of the
+// shown server tab only; every global here is written by Rust and read by the screens.
+import { Msg } from "../../messages.slint";
+import { TableRow } from "table.slint";
+import { UsersUi } from "users_view.slint";
+import { GridfsUi } from "gridfs_view.slint";
+import { WatchUi } from "watch_view.slint";
+import { CompareUi } from "compare_view.slint";
+import { ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow } from "tools_view.slint";
+
+export { TableRow, UsersUi, GridfsUi, WatchUi, CompareUi, ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow }
+
+// One server tab in the strip. `kind`: "host" | "gridfs".
+export struct ServerTab {
+    kind: string,
+    // Session label (plus a detail such as db.bucket); the kind's name is translated by the strip.
+    title: string,
+    color: color,
+}
+
+export struct KeyValue {
+    k: string,
+    v: string,
+}
+
+export global ServerUi {
+    in property <[ServerTab]> tabs;
+    // Index of the shown server tab; -1 = a collection / Welcome tab is shown.
+    in property <int> active: -1;
+    // Kind of the shown server tab ("" when none).
+    in property <string> kind;
+    callback select(int);
+    callback close(int);
+    // A collection / Welcome tab was shown.
+    callback deactivate();
+
+    // ---- status bar: the focused session's server ----
+    in property <string> status-version;
+    in property <string> status-uptime;
+    // The server's clock, "HH:MM:SS" in the OS time zone ("" = unknown).
+    in property <string> status-time;
+
+    // ---- confirm of a destructive server action (kill op, drop user…) ----
+    in property <bool> confirm-open;
+    in property <Msg> confirm-title;
+    in property <Msg> confirm-message;
+    // Extra line under the message (target detail), "" = none.
+    in property <string> confirm-detail;
+    in property <Msg> confirm-action;
+    // The user types this to confirm ("" = a plain confirm).
+    in property <string> confirm-expect;
+    in property <bool> confirm-prod;
+    callback confirm();
+    callback cancel-confirm();
+
+    // ---- typed file path (exports; no file dialogs) ----
+    in property <bool> path-open;
+    in property <Msg> path-title;
+    in-out property <string> path-value;
+    callback path-accept();
+    callback path-cancel();
+
+    // Menu bar / palette entries of the server screens ("host", "users", "gridfs", "watch", "compare"…).
+    callback command(string);
+
+    // Any server overlay is open (the window's modal stack).
+    out property <bool> overlay-open: confirm-open || path-open || UsersUi.form-mode != "" || GridfsUi.overlay-open || ToolsUi.overlay-open;
+}
+
+export struct SlowRow {
+    opid: string,
+    secs: string,
+    op: string,
+    ns: string,
+    who: string,
+}
+
+export struct ProfRow {
+    ms: string,
+    op: string,
+    ns: string,
+    plan: string,
+    at: string,
+}
+
+// The Host tab of the shown session: Overview dashboard, Current Operations, Topology.
+export global HostUi {
+    // "overview" | "ops" | "topology" | "users" | "roles".
+    in property <string> section: "overview";
+    callback set-section(string);
+    in property <string> title;
+    in property <string> uri;
+    in property <bool> read-only;
+
+    // ---- overview ----
+    in property <Msg> health;
+    // 0 ok, 1 warn, 2 error.
+    in property <int> tone;
+    // Refresh interval in ms; 0 = paused.
+    in property <int> interval: 2000;
+    callback set-interval(int);
+    // "version · engine · host"; uptime separately (translated "up …").
+    in property <string> facts;
+    in property <string> uptime;
+    in property <bool> denied;
+    in property <bool> stale;
+    in property <int> samples;
+    in property <string> ops-value: "—";
+    in property <string> ops-path;
+    in property <string> conns-value: "—";
+    in property <string> conns-limit;
+    in property <string> conns-pct;
+    // 0..1 share of the connection limit; < 0 = unknown.
+    in property <float> conns-meter: -1;
+    in property <string> conns-path;
+    in property <string> net-value: "—";
+    in property <string> net-in;
+    in property <string> net-out;
+    in property <string> net-path;
+    in property <string> mem-value: "—";
+    in property <string> mem-path;
+    // Slow-op threshold in seconds (1, 5, 30).
+    in property <int> threshold: 1;
+    callback set-threshold(int);
+    in property <[SlowRow]> slow;
+    callback kill-slow(int);
+    in property <bool> profiler-shown;
+    in property <bool> profiler-off;
+    in property <[ProfRow]> profiler;
+
+    // ---- details (serverStatus / buildInfo / hostInfo) ----
+    in property <[KeyValue]> details;
+    in property <[KeyValue]> opcounters;
+    in property <Msg> details-error;
+    in property <bool> details-loading;
+    callback refresh-details();
+
+    // ---- current operations ----
+    in property <[TableRow]> ops;
+    in property <bool> ops-loading;
+    in property <bool> ops-loaded;
+    in property <Msg> ops-error;
+    callback refresh-ops();
+    callback kill-op(int);
+
+    // ---- topology ----
+    // "" (not loaded) | "standalone" | "replicaSet" | "mongos".
+    in property <string> topo-kind;
+    in property <string> topo-name;
+    // Balancer mode; "" = unavailable.
+    in property <string> topo-balancer;
+    in property <[TableRow]> topo-rows;
+    in property <bool> topo-loading;
+    in property <Msg> topo-error;
+    callback refresh-topology();
+}

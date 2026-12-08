@@ -1,0 +1,312 @@
+// The collection tab's filter as removable condition chips + a quick-syntax input, the JSON escape
+// hatch, and the condition editor (field → operator → typed value(s)). Rendering only; parsing and
+// state live in Rust (controllers/collection_chips.rs).
+import { Button, LineEdit } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { CollUi, ChipRow, FieldSugg } from "../coll_ui.slint";
+import { Messages } from "../messages.slint";
+import { Select } from "../widgets.slint";
+
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> dashed;
+    callback clicked();
+    min-width: t.preferred-width + 0.75 * Theme.rem;
+    height: 1.25 * Theme.rem;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.fg : Theme.border;
+    background: ta.has-hover && !root.dashed ? Theme.menu-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    t := Text {
+        text: root.text;
+        color: ta.has-hover ? Theme.fg : Theme.muted;
+        font-size: Theme.font-size * 0.85;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// One chip: a click on the body edits it, × removes it.
+component Chip inherits Rectangle {
+    in property <ChipRow> chip;
+    in property <bool> zero;
+    callback edit();
+    callback remove();
+    border-radius: Theme.radius-sm;
+    background: Theme.menu-hover;
+    border-width: 1px;
+    border-color: root.zero ? Theme.warn-fg : Theme.border;
+    height: 1.5 * Theme.rem;
+    min-width: row.preferred-width;
+    row := HorizontalLayout {
+        Rectangle {
+            min-width: body.preferred-width;
+            accessible-role: button;
+            accessible-label: root.chip.field + " " + Messages.text(root.chip.op) + " " + root.chip.value;
+            accessible-description: root.chip.slow ? @tr("chips_slow" => "No index on this field — may be slow on a large collection") : "";
+            accessible-action-default => { root.edit(); }
+            body := HorizontalLayout {
+                padding-left: 0.375 * Theme.rem;
+                padding-right: 0.25 * Theme.rem;
+                spacing: 0.3125 * Theme.rem;
+                if root.chip.slow: Rectangle {
+                    width: 0.375 * Theme.rem;
+                    height: self.width;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: self.width / 2;
+                    background: Theme.warn-fg;
+                }
+                Text { text: root.chip.field; color: Theme.fg; vertical-alignment: center; font-size: Theme.font-size * 0.92; }
+                Text { text: Messages.text(root.chip.op); color: Theme.muted; vertical-alignment: center; font-size: Theme.font-size * 0.92; }
+                if root.chip.value != "": Text {
+                    text: root.chip.value;
+                    color: Theme.fg;
+                    vertical-alignment: center;
+                    font-size: Theme.font-size * 0.92;
+                    overflow: elide;
+                    max-width: 14 * Theme.rem;
+                }
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.edit(); } }
+        }
+        Rectangle {
+            width: 1.1 * Theme.rem;
+            accessible-role: button;
+            accessible-label: @tr("chips_remove" => "Remove condition");
+            accessible-action-default => { root.remove(); }
+            Text { text: "×"; color: x-ta.has-hover ? Theme.fg : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+            x-ta := TouchArea { mouse-cursor: pointer; clicked => { root.remove(); } }
+        }
+    }
+}
+
+// Chips mode: the chips, "or" joins, the quick input, the zero-match note and the history button.
+export component FilterChips inherits Rectangle {
+    border-width: 1px;
+    border-color: quick.has-focus ? Theme.accent : Theme.border;
+    border-radius: Theme.radius;
+    background: Theme.bg;
+    min-height: 1.875 * Theme.rem;
+    HorizontalLayout {
+        padding-left: 0.25 * Theme.rem;
+        padding-right: 0.25 * Theme.rem;
+        padding-top: 0.125 * Theme.rem;
+        padding-bottom: 0.125 * Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        for chip[i] in CollUi.chips: HorizontalLayout {
+            spacing: 0.25 * Theme.rem;
+            Chip {
+                y: (parent.height - self.height) / 2;
+                chip: chip;
+                zero: CollUi.zero-result && i == CollUi.chips.length - 1;
+                edit => { CollUi.edit-chip(i); }
+                remove => { CollUi.remove-chip(i); }
+            }
+            if chip.or-next: SmallButton {
+                y: (parent.height - self.height) / 2;
+                text: @tr("chips_or" => "or");
+                label: @tr("chips_or_title" => "Match either value (joins into one “is any of”)");
+                dashed: true;
+                clicked => { CollUi.join-or(i); }
+            }
+        }
+        // Backspace in the empty input removes the last chip; ↓ opens the editor.
+        FocusScope {
+            horizontal-stretch: 1;
+            min-width: 9 * Theme.rem;
+            capture-key-pressed(event) => {
+                if CollUi.quick-text == "" && event.text == Key.Backspace && CollUi.chips.length > 0 {
+                    CollUi.quick-backspace();
+                    return accept;
+                }
+                if CollUi.quick-text == "" && event.text == Key.DownArrow {
+                    CollUi.quick-down();
+                    return accept;
+                }
+                reject
+            }
+            quick := LineEdit {
+                width: parent.width;
+                text <=> CollUi.quick-text;
+                placeholder-text: CollUi.chips.length > 0 ? @tr("chips_add" => "+ Condition") : @tr("chips_add" => "+ Condition") + " — " + @tr("chips_add_hint" => "field, or status:shipped · total>100");
+                accessible-label: @tr("chips_add" => "+ Condition");
+                accessible-description: CollUi.quick-error ? @tr("chips_quick_invalid" => "Couldn't read that — try status:shipped or total>100") : @tr("chips_add_hint" => "field, or status:shipped · total>100");
+                edited(t) => { CollUi.quick-edited(t); }
+                accepted(t) => { CollUi.quick-accepted(t); }
+            }
+        }
+        if CollUi.quick-error: Text {
+            text: "⚠";
+            color: Theme.error;
+            vertical-alignment: center;
+            accessible-role: text;
+            accessible-label: @tr("chips_quick_invalid" => "Couldn't read that — try status:shipped or total>100");
+        }
+        if CollUi.zero-result: Text {
+            text: "⚠ " + @tr("chips_zero" => "No documents match");
+            color: Theme.warn-fg;
+            font-size: Theme.font-size * 0.85;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 1.5 * Theme.rem;
+            border-radius: Theme.radius-sm;
+            background: hist-ta.has-hover ? Theme.menu-hover : transparent;
+            accessible-role: button;
+            accessible-label: @tr("chips_history" => "Recent filters");
+            accessible-action-default => { CollUi.open-history(self.absolute-position.x, self.absolute-position.y + self.height); }
+            Text { text: "🕘"; color: hist-ta.has-hover ? Theme.fg : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+            hist-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { CollUi.open-history(parent.absolute-position.x, parent.absolute-position.y + parent.height); }
+            }
+        }
+    }
+}
+
+// Add or edit one condition: field (with suggestions), operator, typed value(s), date presets,
+// values seen on the page. Esc cancels; Enter applies (Enter in the field picks the suggestion).
+export component ChipEditor inherits Rectangle {
+    background: Theme.popover;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: #0000002e;
+    accessible-role: groupbox;
+    accessible-label: @tr("chips_add" => "+ Condition");
+
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                CollUi.ce-cancel();
+                return accept;
+            }
+            if event.text == Key.Return && !CollUi.ce-field-open {
+                CollUi.ce-apply();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 0.625 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                alignment: start;
+                VerticalLayout {
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: @tr("chips_field" => "Field"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    LineEdit {
+                        width: 12 * Theme.rem;
+                        text <=> CollUi.ce-field;
+                        accessible-label: @tr("chips_field" => "Field");
+                        init => { if CollUi.ce-adding { self.focus(); } }
+                        edited(t) => { CollUi.ce-field-edited(t); }
+                        accepted => { CollUi.ce-field-accept(); }
+                    }
+                }
+                if CollUi.ce-field != "" && !CollUi.ce-field-open: VerticalLayout {
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: @tr("chips_operator" => "Operator"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    Select {
+                        accessible-label: @tr("chips_operator" => "Operator");
+                        values: CollUi.ce-op-values;
+                        labels: CollUi.ce-op-labels;
+                        value <=> CollUi.ce-op;
+                        changed value => { CollUi.ce-op-changed(self.value); }
+                    }
+                }
+                if CollUi.ce-field != "" && !CollUi.ce-field-open && CollUi.ce-count == 3: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: @tr("chips_value" => "Value") + " (" + @tr("chips_values_hint" => "comma-separated") + ")"; color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    LineEdit {
+                        min-width: 9 * Theme.rem;
+                        text <=> CollUi.ce-list;
+                        accessible-label: @tr("chips_value" => "Value");
+                        edited(t) => { CollUi.ce-value-edited(2, t); }
+                    }
+                }
+                if CollUi.ce-field != "" && !CollUi.ce-field-open && (CollUi.ce-count == 1 || CollUi.ce-count == 2): VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: @tr("chips_value" => "Value"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    LineEdit {
+                        min-width: 8 * Theme.rem;
+                        text <=> CollUi.ce-v0;
+                        accessible-label: @tr("chips_value" => "Value");
+                        edited(t) => { CollUi.ce-value-edited(0, t); }
+                    }
+                }
+                if CollUi.ce-field != "" && !CollUi.ce-field-open && CollUi.ce-count == 2: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: @tr("chips_value_to" => "to"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                    LineEdit {
+                        min-width: 8 * Theme.rem;
+                        text <=> CollUi.ce-v1;
+                        accessible-label: @tr("chips_value_to" => "to");
+                        edited(t) => { CollUi.ce-value-edited(1, t); }
+                    }
+                }
+            }
+            // Field suggestions (path · type · presence).
+            if CollUi.ce-field-open && CollUi.ce-suggestions.length > 0: VerticalLayout {
+                for s in CollUi.ce-suggestions: Rectangle {
+                    height: 1.5 * Theme.rem;
+                    border-radius: Theme.radius-sm;
+                    background: s-ta.has-hover ? Theme.menu-hover : transparent;
+                    accessible-role: list-item;
+                    accessible-label: s.path;
+                    accessible-action-default => { CollUi.ce-pick-field(s.path); }
+                    HorizontalLayout {
+                        padding-left: 0.375 * Theme.rem;
+                        padding-right: 0.375 * Theme.rem;
+                        spacing: 0.75 * Theme.rem;
+                        Text { text: s.path; color: Theme.fg; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Text { text: s.meta; color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+                    }
+                    s-ta := TouchArea { mouse-cursor: pointer; clicked => { CollUi.ce-pick-field(s.path); } }
+                }
+            }
+            if CollUi.ce-field != "" && !CollUi.ce-field-open && (CollUi.ce-date || CollUi.ce-known.length > 0): HorizontalLayout {
+                spacing: 0.25 * Theme.rem;
+                alignment: start;
+                if CollUi.ce-date: Button { text: @tr("chips_last_7" => "Last 7 days"); clicked => { CollUi.ce-quick-days(7); } }
+                if CollUi.ce-date: Button { text: @tr("chips_last_30" => "Last 30 days"); clicked => { CollUi.ce-quick-days(30); } }
+                for k in CollUi.ce-known: SmallButton {
+                    y: (parent.height - self.height) / 2;
+                    text: k;
+                    clicked => { CollUi.ce-pick-known(k); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 0.375 * Theme.rem;
+                alignment: end;
+                if CollUi.ce-error.key != "": Text {
+                    text: Messages.text(CollUi.ce-error);
+                    color: Theme.error;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: right;
+                }
+                Button {
+                    text: @tr("chips_cancel" => "Cancel");
+                    clicked => { CollUi.ce-cancel(); }
+                }
+                Button {
+                    text: @tr("chips_apply" => "Apply");
+                    primary: true;
+                    enabled: CollUi.ce-field != "" && !CollUi.ce-field-open && CollUi.ce-op != "";
+                    clicked => { CollUi.ce-apply(); }
+                }
+            }
+        }
+    }
+}

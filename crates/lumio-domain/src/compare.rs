@@ -7,8 +7,7 @@ use serde_json::{json, Value};
 
 use crate::doc::Doc;
 use crate::doc_diff::{diff_docs, DocChange};
-use crate::js::trim;
-use crate::js_compat::{js_string, stringify};
+use crate::js::{trim, js_string, stringify};
 
 /// A collection on a given session (the two sides may be on different clusters).
 #[derive(Debug, Clone, PartialEq, Eq)]

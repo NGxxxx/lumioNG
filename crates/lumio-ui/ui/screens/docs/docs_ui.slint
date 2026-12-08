@@ -1,0 +1,233 @@
+// State + callbacks of the documents & collection-admin screens, set and handled by Rust
+// (src/controllers/docs). Globals, like conn_ui.slint, so nested components bind without chains.
+import { Msg } from "../../messages.slint";
+import { SuggestItem } from "../../components/suggest_input.slint";
+
+// One row of the document tree editor (port of TreeEditor.svelte rows).
+export struct TreeRowData {
+    // 0 field, 1 "add field / add item" row.
+    kind: int,
+    key: string,
+    depth: int,
+    // BSON type name shown as a badge ("string", "int", "array[3]", "object"…).
+    badge: string,
+    // 0 read-only display, 1 one-line text, 2 bool, 3 multi-line text.
+    input: int,
+    // Edit text of a leaf ("true"/"false" for a bool).
+    text: string,
+    // Display text of a value without an input cell.
+    summary: string,
+    expandable: bool,
+    open: bool,
+    locked: bool,
+    removable: bool,
+    // Validation error of the typed text (empty key and arg = none).
+    error: Msg,
+    // Adder row: the container is an array (no name field).
+    is-array: bool,
+    // A string leaf whose text is itself JSON: offers a formatted preview.
+    nested-json: bool,
+    // Current field-search match.
+    hit: bool,
+    // CSFLE: stored as ciphertext ("Encrypted" badge) / offers "Encrypt with key…".
+    encrypted: bool,
+    encryptable: bool,
+}
+
+// Hosting: which documents screen is open ("" = none). One at a time, above the tabs.
+export global DocsUi {
+    in-out property <string> screen;
+    // Sidebar context menu: (row index of SessionsUi.rows, action id).
+    callback sidebar-action(int, string);
+    callback close-screen();
+}
+
+// Document form: insert / edit / duplicate (DocumentForm.svelte + TreeEditor.svelte).
+export global DocFormUi {
+    in property <string> ns;
+    in property <bool> insert-mode;
+    // "tree" | "json".
+    in property <string> view: "tree";
+    in property <[TreeRowData]> rows;
+    in property <bool> tree-valid: true;
+    in property <bool> json-valid: true;
+    in property <int> field-count;
+    in property <bool> all-expanded;
+    in property <Msg> error;
+    // Parser detail under `error` (raw text).
+    in property <string> error-detail;
+    in property <bool> saving;
+    // Edit mode: what Save would change (one line per change).
+    in property <[string]> changes;
+    // Type names offered by the "add" rows, in ADDABLE_TYPES order.
+    in property <[string]> add-types;
+    // Sampled top-level field names not in the document yet (root "add field" suggestions).
+    in property <[SuggestItem]> field-suggestions;
+    // Field search: matches and the current one (index into the matches, -1 = none).
+    in property <int> match-count;
+    in property <int> match-index: -1;
+    // Row to scroll into view after a search jump (-1 = none); bumped with `scroll-seq`.
+    in property <int> scroll-row: -1;
+    in property <int> scroll-seq;
+    // JSON preview dialog of a nested-JSON string ("" = closed).
+    in-out property <string> preview-text;
+
+    callback toggle(int);
+    callback expand-all();
+    callback leaf-edited(int, string);
+    callback remove(int);
+    // (adder row index, new field name, type index) -> error (empty = added).
+    callback add(int, string, int) -> Msg;
+    callback preview(int);
+    callback search(string);
+    callback search-step(int);
+    callback show-json();
+    callback show-tree();
+    callback save();
+    callback cancel();
+
+    // CSFLE (encrypting session): edit warning, "changed by an undo" note.
+    in property <bool> csfle-warning;
+    in property <bool> changed-note;
+    // "Encrypt with key…" dialog of one field.
+    in property <bool> encrypt-open;
+    in property <string> encrypt-path;
+    in property <bool> encrypt-loading;
+    in property <bool> encrypt-busy;
+    // Data keys of the key vault (labels).
+    in property <[string]> encrypt-keys;
+    in property <Msg> encrypt-error;
+    callback encrypt(int);
+    // (key index, algorithm: 0 deterministic, 1 random)
+    callback encrypt-run(int, int);
+    callback encrypt-cancel();
+}
+
+// The JSON tab's code editor (lumio-editor CodeEditor), driven by `lumio_editor::widget::EditorWidget`.
+// Same anonymous struct types as the widget's interface (Rust sees them as tuples).
+export global DocEditorUi {
+    in property <[{
+        number: int,
+        runs: [{text: string, col: int, color: color}],
+        marks: [{col: int, len: int, current: bool}],
+        sel-start: int,
+        sel-end: int,
+        caret: int,
+        bracket-a: int,
+        bracket-b: int,
+    }]> lines;
+    in property <{
+        caret-line: int,
+        caret-col: int,
+        line-count: int,
+        max-line-len: int,
+        has-selection: bool,
+        read-only: bool,
+    }> view: { line-count: 1 };
+    in property <{
+        bg: color,
+        fg: color,
+        gutter-fg: color,
+        gutter-border: color,
+        selection: color,
+        bracket: color,
+        match: color,
+        match-current: color,
+    }> colors: {
+        bg: #ffffff, fg: #1a1b1e, gutter-fg: #6b6e75, gutter-border: #ebebee, selection: #d4d5f7,
+        bracket: #328c8252, match: #ffd70066, match-current: #ff990088,
+    };
+    in property <{
+        panel: color,
+        border: color,
+        menu-hover: color,
+        field-bg: color,
+        field-border: color,
+        accent: color,
+        muted: color,
+    }> chrome: {
+        panel: #ffffff, border: #ebebee, menu-hover: #f0f0f1, field-bg: #f6f6f7, field-border: #e0e1e5,
+        accent: #5b5fe0, muted: #6b6e75,
+    };
+    in property <{
+        open: bool,
+        line: int,
+        col: int,
+        selected: int,
+        items: [{label: string, detail: string}],
+    }> completion;
+    in property <{
+        open: bool,
+        count: int,
+        current: int,
+    }> search;
+    // Written by the hosting component.
+    in-out property <int> visible-lines: 20;
+    // Requests to the widget instance (a global cannot call into an element): bump the counter.
+    in property <int> focus-seq;
+    in property <int> copy-seq;
+    in property <string> copy-text;
+    in property <int> paste-seq;
+    in property <int> scroll-seq;
+    in property <int> search-seq;
+    in property <string> search-text;
+    in property <bool> search-replace;
+
+    callback key(string, bool, bool, bool, bool) -> bool;
+    callback text-committed(string);
+    callback pointer(int, int, int, bool);
+    callback command(string, int);
+    callback search-changed(string, string, bool, bool);
+}
+
+// Confirmation of a destructive operation (DestructiveDialog.svelte + destructiveGate store).
+export global GateUi {
+    in property <bool> open;
+    in property <Msg> title;
+    in property <Msg> action;
+    // Bumped per request: resets the typed name.
+    in property <int> seq;
+    in property <bool> counting;
+    in property <bool> count-failed;
+    // "" (no count line) | "match" | "coll" | "db" | "total".
+    in property <string> count-kind;
+    in property <string> count;
+    in property <bool> count-one;
+    in property <string> target;
+    in property <string> size;
+    in property <string> collections;
+    // Extra line (index name, ids…), raw.
+    in property <string> detail;
+    in property <bool> irreversible;
+    in property <bool> prod;
+    // Name to type ("" = no typing needed).
+    in property <string> expected-name;
+    callback confirm();
+    callback cancel();
+}
+
+// Bulk update / delete many (BulkDialog.svelte + collectionBulk store).
+export global BulkUi {
+    in property <string> ns;
+    // "update" | "delete".
+    in property <string> mode;
+    // "filter" | "selection".
+    in property <string> scope;
+    in property <int> selection-count;
+    in-out property <string> filter: "{}";
+    in-out property <string> update-text;
+    in property <Msg> update-error;
+    in property <Msg> filter-error;
+    in property <bool> counting;
+    in property <bool> running;
+    // Matched count ("" = not counted).
+    in property <string> count;
+    in property <bool> count-failed;
+    in property <Msg> result;
+    in property <Msg> error;
+    callback count-now();
+    callback run();
+    callback close();
+    // The typed filter changed (drops the count).
+    callback filter-changed();
+}

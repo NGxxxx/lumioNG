@@ -1,0 +1,236 @@
+// Sidebar (port of NamespacePanel.svelte + NamespaceTree.svelte): filter box, then one block per
+// open session — header (colour, label, environment, status, manage, close) and its database /
+// collection tree. Rust flattens everything into SessionsUi.rows (controllers/sessions.rs).
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { SessionsUi, NsRow } from "../conn_ui.slint";
+import { Messages } from "../messages.slint";
+import { EnvBadge, StatusDot } from "../widgets.slint";
+import { Tooltip } from "tooltip.slint";
+import { DocsUi } from "../screens/docs/docs_ui.slint";
+import { QueryUi } from "../screens/query/query_ui.slint";
+
+component IconButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label;
+    callback clicked();
+    width: 1.25 * Theme.rem;
+    height: self.width;
+    border-radius: Theme.radius-sm;
+    background: area.has-hover ? Theme.menu-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Text { text: root.text; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    area := TouchArea { clicked => { root.clicked(); } }
+    // Hints of the icon-only buttons.
+    Tooltip { text: root.label; shown: area.has-hover; before: true; host-width: root.width; host-height: root.height; }
+}
+
+component Caret inherits Text {
+    in property <bool> open;
+    text: root.open ? "▾" : "▸";
+    color: Theme.muted;
+    width: 0.875 * Theme.rem;
+    vertical-alignment: center;
+}
+
+component TreeRow inherits Rectangle {
+    in property <NsRow> entry;
+    height: entry.kind == 3 ? 3 * Theme.rem : 1.75 * Theme.rem;
+    background: entry.kind == 0 && entry.active ? Theme.selected : area.has-hover && entry.kind <= 2 ? Theme.row-hover : transparent;
+    accessible-role: list-item;
+    accessible-label: entry.kind == 5 ? @tr("nav_overview" => "Overview") : entry.text;
+    accessible-expandable: entry.kind <= 1;
+    accessible-expanded: entry.expanded;
+    accessible-action-default => { SessionsUi.row-clicked(root.index); }
+
+    in property <int> index;
+
+    area := TouchArea {
+        clicked => { SessionsUi.row-clicked(root.index); }
+    }
+
+    // Session header.
+    if entry.kind == 0: HorizontalLayout {
+        padding-left: 0.375 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        spacing: 0.375 * Theme.rem;
+        Rectangle {
+            width: 0.875 * Theme.rem;
+            Caret { open: entry.expanded; }
+            TouchArea { clicked => { SessionsUi.toggle(root.index); } }
+        }
+        Rectangle {
+            width: 0.5 * Theme.rem;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: entry.color;
+        }
+        Text { text: entry.text; color: Theme.fg; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        EnvBadge { env: entry.env; y: (parent.height - self.height) / 2; }
+        StatusDot { status: entry.status; y: (parent.height - self.height) / 2; }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            text: "⇅";
+            label: @tr("toolbar_session_manager" => "Session manager");
+            clicked => { SessionsUi.manage(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            text: "✕";
+            label: @tr("namespace_panel_close_session" => "Close session");
+            clicked => { SessionsUi.close-session(root.index); }
+        }
+    }
+
+    // "Overview": the session's Host tab (controllers/server).
+    if entry.kind == 5: HorizontalLayout {
+        padding-left: 1.25 * Theme.rem;
+        spacing: 0.375 * Theme.rem;
+        Text { text: "▤"; color: Theme.muted; vertical-alignment: center; }
+        Text { text: @tr("nav_overview" => "Overview"); color: Theme.fg; vertical-alignment: center; overflow: elide; }
+    }
+
+    // Database.
+    if entry.kind == 1: HorizontalLayout {
+        padding-left: 1.25 * Theme.rem;
+        spacing: 0.375 * Theme.rem;
+        Caret { open: entry.expanded; }
+        Text { text: entry.text; color: Theme.fg; vertical-alignment: center; overflow: elide; }
+    }
+
+    // Collection.
+    if entry.kind == 2: HorizontalLayout {
+        padding-left: 2.75 * Theme.rem;
+        Text { text: entry.text; color: entry.active ? Theme.accent : Theme.fg; vertical-alignment: center; overflow: elide; }
+    }
+
+    // Error line of a session's tree.
+    if entry.kind == 3: HorizontalLayout {
+        padding-left: 1.25 * Theme.rem;
+        padding-right: 0.5 * Theme.rem;
+        Text { text: Messages.text(entry.msg); color: Theme.error; wrap: word-wrap; vertical-alignment: center; }
+    }
+
+    // Footer: counts.
+    if entry.kind == 4: HorizontalLayout {
+        padding-left: 1.25 * Theme.rem;
+        Text {
+            text: @tr("namespace_tree_footer" => "{0} databases · {1} collections", entry.n1, entry.n2);
+            color: Theme.muted;
+            font-size: Theme.font-size * 0.85;
+            vertical-alignment: center;
+        }
+    }
+
+    // Right-click menu (Slint's built-in ContextMenuArea; last child so it sees the right button first).
+    if entry.kind == 0: ContextMenuArea {
+        Menu {
+            MenuItem { title: @tr("menu_refresh" => "Refresh"); activated => { SessionsUi.menu-action(root.index, "refresh"); } }
+            MenuItem { title: @tr("namespace_panel_menu_manage_sessions" => "Manage sessions…"); activated => { SessionsUi.manage(); } }
+            MenuItem { title: @tr("session_reconnect_action" => "Reconnect"); activated => { SessionsUi.menu-action(root.index, "reconnect"); } }
+            MenuItem { title: @tr("namespace_panel_menu_new_aggregate" => "New aggregate…"); activated => { QueryUi.sidebar-new(root.index); } }
+            MenuItem { title: @tr("menu_watch_changes" => "Watch changes"); activated => { SessionsUi.menu-action(root.index, "watch"); } }
+            MenuItem { title: @tr("menu_compare" => "Compare / sync…"); activated => { SessionsUi.menu-action(root.index, "compare"); } }
+            MenuItem { title: @tr("namespace_panel_menu_disconnect" => "Disconnect"); activated => { SessionsUi.menu-action(root.index, "disconnect"); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("namespace_panel_menu_new_db" => "New database…"); activated => { DocsUi.sidebar-action(root.index, "new-db"); } }
+        }
+    }
+    if entry.kind == 1: ContextMenuArea {
+        Menu {
+            MenuItem { title: @tr("namespace_panel_menu_copy_name" => "Copy name"); activated => { root.copy-name(); } }
+            MenuItem { title: @tr("menu_refresh" => "Refresh"); activated => { SessionsUi.menu-action(root.index, "refresh"); } }
+            MenuItem { title: @tr("namespace_panel_menu_new_aggregate" => "New aggregate…"); activated => { QueryUi.sidebar-new(root.index); } }
+            if entry.gridfs: MenuItem { title: @tr("gridfs_open" => "Browse GridFS files"); activated => { SessionsUi.menu-action(root.index, "gridfs"); } }
+            MenuItem { title: @tr("menu_watch_changes" => "Watch changes"); activated => { SessionsUi.menu-action(root.index, "watch"); } }
+            MenuItem { title: @tr("menu_watch_queries" => "Watch queries"); activated => { SessionsUi.menu-action(root.index, "watch-queries"); } }
+            // controllers/docs.
+            MenuSeparator { }
+            MenuItem { title: @tr("namespace_panel_menu_import" => "Import…"); activated => { DocsUi.sidebar-action(root.index, "import"); } }
+            MenuItem { title: @tr("export_wizard_menu_export_db" => "Export…"); activated => { DocsUi.sidebar-action(root.index, "export"); } }
+            MenuItem { title: @tr("palette_group_collections" => "Collections"); activated => { DocsUi.sidebar-action(root.index, "collections"); } }
+            MenuItem { title: @tr("dbidx_check" => "Check indexes in this database"); activated => { DocsUi.sidebar-action(root.index, "indexcheck"); } }
+            MenuItem { title: @tr("dbdiag_open" => "Relationship diagram"); activated => { DocsUi.sidebar-action(root.index, "diagram"); } }
+            MenuItem { title: @tr("namespace_panel_menu_new_coll" => "New collection…"); activated => { DocsUi.sidebar-action(root.index, "new-coll"); } }
+            MenuItem { title: @tr("namespace_panel_menu_drop_db" => "Drop database…"); activated => { DocsUi.sidebar-action(root.index, "drop-db"); } }
+        }
+    }
+    if entry.kind == 2: ContextMenuArea {
+        Menu {
+            MenuItem { title: @tr("namespace_panel_menu_copy_name" => "Copy name"); activated => { root.copy-name(); } }
+            MenuItem { title: @tr("menu_refresh" => "Refresh"); activated => { SessionsUi.menu-action(root.index, "refresh"); } }
+            MenuItem { title: @tr("namespace_panel_menu_new_aggregate" => "New aggregate…"); activated => { QueryUi.sidebar-new(root.index); } }
+            if entry.gridfs: MenuItem { title: @tr("gridfs_open" => "Browse GridFS files"); activated => { SessionsUi.menu-action(root.index, "gridfs"); } }
+            MenuItem { title: @tr("menu_watch_changes" => "Watch changes"); activated => { SessionsUi.menu-action(root.index, "watch"); } }
+            MenuItem { title: @tr("menu_watch_queries" => "Watch queries"); activated => { SessionsUi.menu-action(root.index, "watch-queries"); } }
+            MenuItem { title: @tr("menu_compare" => "Compare / sync…"); activated => { SessionsUi.menu-action(root.index, "compare"); } }
+            // Documents (controllers/docs).
+            MenuSeparator { }
+            MenuItem { title: @tr("menu_new_document" => "New document"); activated => { DocsUi.sidebar-action(root.index, "insert"); } }
+            MenuItem { title: @tr("bulk_dialog_title_update_filter" => "Update many"); activated => { DocsUi.sidebar-action(root.index, "update-many"); } }
+            MenuItem { title: @tr("bulk_dialog_title_delete_filter" => "Delete many"); activated => { DocsUi.sidebar-action(root.index, "delete-many"); } }
+            MenuItem { title: @tr("namespace_panel_menu_import" => "Import…"); activated => { DocsUi.sidebar-action(root.index, "import"); } }
+            MenuItem { title: @tr("namespace_panel_menu_export" => "Export…"); activated => { DocsUi.sidebar-action(root.index, "export"); } }
+            MenuItem { title: @tr("view_indexes" => "Indexes"); activated => { DocsUi.sidebar-action(root.index, "indexes"); } }
+            MenuItem { title: @tr("view_schema" => "Schema"); activated => { DocsUi.sidebar-action(root.index, "schema"); } }
+            MenuItem { title: @tr("view_info" => "Info"); activated => { DocsUi.sidebar-action(root.index, "info"); } }
+            MenuSeparator { }
+            MenuItem { title: @tr("namespace_panel_menu_rename" => "Rename collection…"); activated => { DocsUi.sidebar-action(root.index, "rename"); } }
+            MenuItem { title: @tr("namespace_panel_menu_duplicate" => "Duplicate collection…"); activated => { DocsUi.sidebar-action(root.index, "duplicate"); } }
+            MenuItem { title: @tr("namespace_panel_menu_truncate" => "Truncate…"); activated => { DocsUi.sidebar-action(root.index, "truncate"); } }
+            MenuItem { title: @tr("namespace_panel_menu_drop_coll" => "Drop collection…"); activated => { DocsUi.sidebar-action(root.index, "drop-coll"); } }
+        }
+    }
+
+    // Clipboard helper for "Copy name" (no clipboard API in Rust): never shown.
+    clip := TextInput { width: 0; height: 0; visible: false; }
+    function copy-name() {
+        clip.text = entry.kind == 1 ? entry.db : entry.text;
+        clip.select-all();
+        clip.copy();
+        clip.text = "";
+    }
+}
+
+export component NamespacePanel inherits VerticalLayout {
+    property <string> query;
+    padding: 0.5 * Theme.rem;
+    spacing: 0.5 * Theme.rem;
+
+    HorizontalLayout {
+        spacing: 0.25 * Theme.rem;
+        LineEdit {
+            text <=> root.query;
+            placeholder-text: @tr("namespace_panel_filter_placeholder" => "Filter collections…");
+            edited(t) => { SessionsUi.filter-changed(t); }
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.query = "";
+                    SessionsUi.filter-changed("");
+                    return accept;
+                }
+                reject
+            }
+        }
+        if root.query != "": IconButton {
+            y: (parent.height - self.height) / 2;
+            text: "×";
+            label: @tr("namespace_panel_clear_filter" => "Clear filter");
+            clicked => {
+                root.query = "";
+                SessionsUi.filter-changed("");
+            }
+        }
+    }
+
+    ListView {
+        vertical-stretch: 1;
+        for row[i] in SessionsUi.rows: TreeRow {
+            entry: row;
+            index: i;
+        }
+    }
+}

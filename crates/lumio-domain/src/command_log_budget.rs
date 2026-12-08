@@ -1,7 +1,7 @@
 //! Memory budget for the command log: recent commands keep their full text; once the total grows
 //! past the budget, the oldest entries are cut down to a preview. Port of `commandLogBudget.ts`.
 //! Lengths are UTF-16 units like the TS code (the budget numbers were tuned in those units).
-use crate::js_compat::{clip_utf16, utf16_len};
+use crate::js::{clip_utf16, utf16_len};
 
 /// What the budget needs from a log entry.
 pub trait BudgetEntry: Clone {

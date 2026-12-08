@@ -61,7 +61,7 @@ pub enum Call {
     UpdateRole { db: String, role: String, privileges: String, roles: String },
 }
 
-/// Validates a submitted form like the 0.6.0 store (database, name, then the JSON fields).
+/// Validates a submitted form (database, name, then the JSON fields).
 pub fn validate(form: &Form, f: &Fields) -> Result<Call, &'static str> {
     Ok(match form {
         Form::CreateUser => {
@@ -129,11 +129,35 @@ pub struct Users {
     sessions: Arc<Sessions>,
     confirm: Arc<Confirm>,
     st: Mutex<State>,
+    log: Mutex<Option<super::watch::LogHook>>,
+}
+
+/// The mongosh form of a validated form's call, for the command log (passwords masked).
+pub fn call_cmd(c: &Call) -> String {
+    use lumio_domain::mongosh as m;
+    match c {
+        Call::CreateUser { db, user, roles, .. } => m::create_user_cmd(db, user, roles),
+        Call::UpdateRoles { db, user, roles } => m::update_user_roles_cmd(db, user, roles),
+        Call::Password { db, user, .. } => m::change_user_password_cmd(db, user),
+        Call::CreateRole { db, role, privileges, roles } => m::create_role_cmd(db, role, privileges, roles),
+        Call::UpdateRole { db, role, privileges, roles } => m::update_role_cmd(db, role, privileges, roles),
+    }
 }
 
 impl Users {
     pub fn new(b: Bridge, sessions: Arc<Sessions>, confirm: Arc<Confirm>) -> Arc<Users> {
-        Arc::new(Users { b, sessions, confirm, st: Mutex::new(State::default()) })
+        Arc::new(Users { b, sessions, confirm, st: Mutex::new(State::default()), log: Mutex::new(None) })
+    }
+
+    /// Records each command run (ruling 29).
+    pub fn set_log(&self, f: impl Fn(&str, String, u64) + Send + Sync + 'static) {
+        *lock(&self.log) = Some(Box::new(f));
+    }
+
+    fn log(&self, session: &str, cmd: String, t0: std::time::Instant) {
+        if let Some(f) = lock(&self.log).as_ref() {
+            f(session, cmd, t0.elapsed().as_millis() as u64);
+        }
     }
 
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
@@ -212,7 +236,8 @@ impl Users {
         };
         self.b.with_ui(|ui| self.push(ui));
         let (core, me, sid) = (self.b.core.clone(), self.clone(), id.clone());
-        self.b.run(
+        self.b.run_busy(
+            "common_running",
             async move {
                 let text = svc::list_users(sid, core.state::<AppState>()).await.map_err(|e| error_msg(&e))?;
                 parse_user_list(&text).map_err(|e| raw(e.to_string()))
@@ -248,7 +273,8 @@ impl Users {
         };
         self.b.with_ui(|ui| self.push(ui));
         let (core, me, sid, qdb) = (self.b.core.clone(), self.clone(), id.clone(), db.clone());
-        self.b.run(
+        self.b.run_busy(
+            "common_running",
             async move {
                 let text = svc::list_roles(sid, qdb, core.state::<AppState>()).await.map_err(|e| error_msg(&e))?;
                 parse_role_list(&text).map_err(|e| raw(e.to_string()))
@@ -301,7 +327,11 @@ impl Users {
                 self.b.with_ui(|ui| {
                     self.confirm.ask(ui, ask, move |_| {
                         let (core, sid, me2, rid) = (me.b.core.clone(), id.clone(), me.clone(), id.clone());
-                        me.b.run(async move { svc::drop_user(sid, u.db, u.user, core.state::<AppState>()).await }, move |ui, res| {
+                        let (cmd, t0) = (lumio_domain::mongosh::drop_user_cmd(&u.db, &u.user), std::time::Instant::now());
+                        me.b.run_busy("common_running", async move { svc::drop_user(sid, u.db, u.user, core.state::<AppState>()).await }, move |ui, res| {
+                            if res.is_ok() {
+                                me2.log(&rid, cmd, t0);
+                            }
                             if let Err(e) = res {
                                 if let Some(t) = lock(&me2.st).tabs.get_mut(&rid) {
                                     t.users_error = Some(error_msg(&e));
@@ -343,7 +373,11 @@ impl Users {
         self.b.with_ui(|ui| {
             self.confirm.ask(ui, ask, move |_| {
                 let (core, sid, me2, rid, db) = (me.b.core.clone(), id.clone(), me.clone(), id.clone(), role.db.clone());
-                me.b.run(async move { svc::drop_role(sid, role.db, role.role, core.state::<AppState>()).await }, move |ui, res| {
+                let (cmd, t0) = (lumio_domain::mongosh::drop_role_cmd(&role.db, &role.role), std::time::Instant::now());
+                me.b.run_busy("common_running", async move { svc::drop_role(sid, role.db, role.role, core.state::<AppState>()).await }, move |ui, res| {
+                    if res.is_ok() {
+                        me2.log(&rid, cmd, t0);
+                    }
                     if let Err(e) = res {
                         if let Some(t) = lock(&me2.st).tabs.get_mut(&rid) {
                             t.roles_error = Some(error_msg(&e));
@@ -407,7 +441,9 @@ impl Users {
         lock(&self.st).form_busy = true;
         let (core, me) = (self.b.core.clone(), self.clone());
         let sid = id.clone();
-        self.b.run(
+        let (cmd, t0) = (call_cmd(&call), std::time::Instant::now());
+        self.b.run_busy(
+            "common_running",
             async move {
                 let state = core.state::<AppState>();
                 // Which list to reload afterwards: Some(None) users, Some(Some(db)) roles of db.
@@ -425,6 +461,7 @@ impl Users {
                 g.set_form_busy(false);
                 match res {
                     Ok(reload) => {
+                        me.log(&id, cmd, t0);
                         lock(&me.st).form = None;
                         g.set_form_mode("".into());
                         match reload {

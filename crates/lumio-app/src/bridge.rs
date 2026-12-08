@@ -8,9 +8,10 @@ use std::future::Future;
 use std::sync::{Mutex, MutexGuard};
 
 use lumio_core::Core;
-use slint::{ModelRc, SharedString, StandardListViewItem, VecModel};
 
-use crate::AppWindow;
+use slint::ComponentHandle;
+
+use crate::{AppWindow, ShellUi};
 
 /// Everything a controller needs to start async work and get back to the window.
 #[derive(Clone)]
@@ -39,6 +40,26 @@ impl Bridge {
         });
     }
 
+    /// [`Bridge::run`] for foreground work the user waits for: the status bar shows `label` (a message
+    /// key, 0.6.0 `activity.begin`) until every such operation has finished. Background polls use `run`.
+    pub fn run_busy<T, F, D>(&self, label: &'static str, work: F, done: D)
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+        D: FnOnce(&AppWindow, T) + Send + 'static,
+    {
+        let shown = crate::controllers::activity::begin(label);
+        let _ = self.ui.upgrade_in_event_loop(move |ui| ui.global::<ShellUi>().set_activity(shown.into()));
+        let ui = self.ui.clone();
+        self.rt.spawn(async move {
+            let value = work.await;
+            let _ = ui.upgrade_in_event_loop(move |ui| {
+                ui.global::<ShellUi>().set_activity(crate::controllers::activity::end().into());
+                done(&ui, value);
+            });
+        });
+    }
+
     /// Runs `f` with the window if it still exists. Call on the UI thread only.
     pub fn with_ui(&self, f: impl FnOnce(&AppWindow)) {
         if let Some(ui) = self.ui.upgrade() {
@@ -50,10 +71,4 @@ impl Bridge {
 /// Locks a controller's state, recovering from a poisoned lock (a panic elsewhere must not freeze the UI).
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// A list model of plain strings (StandardListView rows, table cells).
-pub fn list_items(texts: impl IntoIterator<Item = String>) -> ModelRc<StandardListViewItem> {
-    let v: Vec<StandardListViewItem> = texts.into_iter().map(|t| StandardListViewItem::from(SharedString::from(t))).collect();
-    ModelRc::new(VecModel::from(v))
 }

@@ -1,0 +1,54 @@
+// Startup offer to bring back the tabs of the previous session (controllers/workspace.rs).
+// Stage "restore": Restore / Start fresh. Stage "prod": the connections not marked DEV / STAGING,
+// Reconnect / Skip these.
+import { Button } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+
+export global WorkspaceUi {
+    // "" (closed) | "restore" | "prod".
+    in property <string> stage;
+    in property <int> tab-count;
+    in property <int> dropped;
+    // Stage "prod": "label (PROD), other".
+    in property <string> prod-list;
+    callback accept();
+    callback decline();
+}
+
+export component WorkspaceDialog inherits Modal {
+    title: WorkspaceUi.stage == "prod" ? @tr("workspace_restore_prod_title" => "Reconnect to production?") : @tr("workspace_restore_title" => "Restore previous session");
+    dismiss => { WorkspaceUi.decline(); }
+    enter => { WorkspaceUi.accept(); }
+
+    Text {
+        text: WorkspaceUi.stage == "prod"
+            ? @tr("workspace_restore_prod_message" => "These connections are not marked DEV or STAGING. Reconnect to them and reopen their tabs?")
+            : @tr("workspace_restore_message" => "Restore {0} tab(s) from the previous session? Nothing is run automatically.", WorkspaceUi.tab-count);
+        color: Theme.fg;
+        wrap: word-wrap;
+    }
+    if WorkspaceUi.stage == "restore" && WorkspaceUi.dropped > 0: Text {
+        text: @tr("workspace_restore_dropped" => "{0} tab(s) belong to deleted connections and are skipped.", WorkspaceUi.dropped);
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    if WorkspaceUi.stage == "prod": Text {
+        text: WorkspaceUi.prod-list;
+        color: Theme.muted;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: WorkspaceUi.stage == "prod" ? @tr("workspace_restore_prod_skip" => "Skip these") : @tr("workspace_restore_cancel" => "Start fresh");
+            clicked => { WorkspaceUi.decline(); }
+        }
+        Button {
+            text: WorkspaceUi.stage == "prod" ? @tr("workspace_restore_prod_confirm" => "Reconnect") : @tr("workspace_restore_confirm" => "Restore");
+            primary: true;
+            clicked => { WorkspaceUi.accept(); }
+        }
+    }
+}

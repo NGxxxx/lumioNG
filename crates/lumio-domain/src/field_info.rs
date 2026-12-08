@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::doc::Doc;
 use crate::extjson::BsonType;
-use crate::js_compat::stringify;
+use crate::js::stringify;
 use crate::schema::{get_by_path, ColumnField};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

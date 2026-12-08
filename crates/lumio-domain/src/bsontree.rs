@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::bsonnum::{rebuild_number, NumericKind, RebuildResult};
 use crate::extjson::{bson_type_of, BsonType};
-use crate::js_compat::{iso_from_ms, js_number_str, js_string, js_to_number, parse_iso_ms};
+use crate::js::{iso_from_ms, js_number_str, js_string, js_to_number, parse_iso_ms};
 
 /// Leaf types that have a dedicated input cell in the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

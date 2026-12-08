@@ -1,0 +1,252 @@
+// State of the shown collection tab (controllers/collection_tabs.rs). The grid models themselves
+// are window properties forwarded to the lumio-grid components (see CollectionView).
+import { Msg } from "messages.slint";
+
+// One row of the grid's context / header menu. `heading` rows are section titles (not clickable).
+// `pin`: 0 = no pin button, 1 = unpinned, 2 = pinned (filter history rows; the pin button calls
+// `menu-pin(id)`).
+export struct GridMenuRow {
+    label: Msg,
+    id: string,
+    enabled: bool,
+    heading: bool,
+    pin: int,
+}
+
+// One filter chip (FilterChips): field, translated operator, value text; `slow` = no index leads
+// with the field on a large collection; `or-next` = "or" can join it with the next chip.
+export struct ChipRow {
+    field: string,
+    op: Msg,
+    value: string,
+    slow: bool,
+    or-next: bool,
+}
+
+// One key of the sort editor: `dir` 1 ascending, -1 descending.
+export struct SortKeyRow {
+    path: string,
+    dir: int,
+}
+
+// One column of the fields chooser; `_id` is locked.
+export struct FieldChoice {
+    path: string,
+    shown: bool,
+    locked: bool,
+}
+
+// A field suggestion of the chip editor: path and "type · in N% of documents".
+export struct FieldSugg {
+    path: string,
+    meta: string,
+}
+
+// One row of the DocPeek "Fields" view.
+export struct PeekField {
+    key: string,
+    value: string,
+    ty: string,
+    depth: int,
+    expandable: bool,
+    open: bool,
+    followable: bool,
+}
+
+// Everything the DocPeek drawer shows (controllers/peek.rs); the editable draft text is separate.
+export struct PeekData {
+    open: bool,
+    pinned: bool,
+    width: length,
+    short-id: string,
+    // Shown through a followed reference (lives in `ref-coll`, outside the host's rows).
+    is-ref: bool,
+    ref-coll: string,
+    // Reference trail ("orders → users / …a1f3"), empty when none.
+    crumbs: string,
+    can-back: bool,
+    // Rows selected in the host grid (> 1 shows the selection actions).
+    selection: int,
+    edit: bool,
+    // 0 Fields, 1 JSON.
+    tab: int,
+    fields: [PeekField],
+    text: string,
+    changes: [string],
+    diff-open: bool,
+    stale: bool,
+    error: Msg,
+    loading: bool,
+    saving: bool,
+    can-edit: bool,
+    can-duplicate: bool,
+    can-save: bool,
+    // 0 none, 1 closing with unsaved edits, 2 switching document with unsaved edits.
+    confirm: int,
+    draft-error: Msg,
+}
+
+export global CollUi {
+    // 0 Table, 1 Tree, 2 JSON.
+    in property <int> view;
+    // Grid depth: "1".."5" or "all" (prefs key grid-max-depth).
+    in-out property <string> depth: "1";
+    in property <bool> busy;
+
+    // ---- pager (ResultPager) ----
+    in property <int> page: 1;
+    in property <int> page-count: 1;
+    in property <int> total;
+    in property <int> page-size: 50;
+    in property <bool> all-shown;
+    // "" until the first query; formatted round-trip time.
+    in property <string> query-time;
+    in property <bool> deep-page;
+    in-out property <bool> confirm-show-all-open;
+    in property <int> confirm-show-all-count;
+
+    callback set-view(int);
+    callback set-depth(string);
+    callback go-to-page(int);
+    callback set-page-size(int);
+    // `confirmed`: the user already agreed to load a large result.
+    callback show-all(bool);
+    callback back-to-paged();
+
+    // ---- toolbar (CollectionToolbar) ----
+    // Drafts of the shown tab (Rust keeps one per tab, see `draft-changed`).
+    in-out property <string> filter-text;
+    in-out property <string> sort-text;
+    in-out property <string> projection-text;
+    in-out property <string> search-text;
+    in property <bool> search-invalid;
+    // Empty key = no error.
+    in property <Msg> toolbar-error;
+    in property <[ChipRow]> chips;
+    // 0 = conditions (chips), 1 = JSON text. `chips-ok`: the applied filter can be shown as chips;
+    // `draft-chips-ok`: the typed text can (offers the "≡" switch back).
+    in property <int> filter-mode;
+    in property <bool> chips-ok: true;
+    in property <bool> draft-chips-ok: true;
+    // The applied filter matches nothing.
+    in property <bool> zero-result;
+    in-out property <string> quick-text;
+    in property <bool> quick-error;
+    callback set-filter-mode(int);
+    callback quick-edited(string);
+    callback quick-accepted(string);
+    // Backspace in an empty quick input removes the last chip; ↓ opens the editor.
+    callback quick-backspace();
+    callback quick-down();
+    callback edit-chip(int);
+    callback join-or(int);
+
+    // ---- chip editor (ChipEditor): add (`ce-adding`) or edit one condition ----
+    in property <bool> ce-open;
+    in property <bool> ce-adding;
+    in-out property <string> ce-field;
+    in property <bool> ce-field-open;
+    in property <[FieldSugg]> ce-suggestions;
+    in property <[string]> ce-op-values;
+    in property <[string]> ce-op-labels;
+    in-out property <string> ce-op;
+    // Values the operator takes: 0, 1, 2 (range) or 3 (comma-separated list).
+    in property <int> ce-count;
+    in-out property <string> ce-v0;
+    in-out property <string> ce-v1;
+    in-out property <string> ce-list;
+    in property <bool> ce-date;
+    in property <[string]> ce-known;
+    in property <Msg> ce-error;
+    callback ce-field-edited(string);
+    callback ce-field-accept();
+    callback ce-pick-field(string);
+    callback ce-op-changed(string);
+    // index 0 / 1 = value slots, 2 = the list.
+    callback ce-value-edited(int, string);
+    callback ce-quick-days(int);
+    callback ce-pick-known(string);
+    callback ce-apply();
+    callback ce-cancel();
+    // kind: "filter" | "sort" | "projection" | "search".
+    callback draft-changed(string, string);
+    callback run();
+    callback remove-chip(int);
+    callback open-history(length, length);
+    callback open-views(length, length);
+    callback save-view(string);
+    // "More actions" (⋯): new document, update / delete many, import / export, indexes / schema /
+    // info, columns, reset layout.
+    callback open-more(length, length);
+    // Mod+F / "/" in the grid: focus the quick search.
+    in property <int> search-focus-seq;
+
+    // ---- sort editor / fields chooser popovers ----
+    // Button text after "Sort" (" name▲ +1") and "Fields" ("5/7").
+    in property <string> sort-summary;
+    in property <string> fields-summary;
+    in property <[SortKeyRow]> sort-keys;
+    // Columns not sorted by yet ("+ Add field").
+    in property <[string]> sort-fields;
+    // op: "reverse" | "up" | "down" | "remove" | "add" | "clear".
+    callback sort-op(string, string);
+    in property <[FieldChoice]> field-choices;
+    // Every unlocked field is ticked in the draft / only some are.
+    in-out property <bool> fields-all-checked;
+    in property <bool> fields-some;
+    // Opening the chooser resets its draft to the applied columns.
+    callback fields-open();
+    callback fields-toggle(string);
+    callback fields-all-toggle(bool);
+    callback fields-apply();
+
+    // ---- editing ----
+    in-out property <bool> edit-open;
+    in property <string> edit-path;
+    in-out property <string> edit-text;
+    in property <bool> edit-multiline;
+    in property <Msg> edit-error;
+    callback edit-commit(string);
+    in property <int> pending-count;
+    callback commit-pending();
+    callback discard-pending();
+    // PendingEditsBar "Discard" asks first.
+    in-out property <bool> discard-confirm-open;
+    in property <bool> undo-available;
+    callback undo();
+    // Undo found the document changed since the edit: overwrite it with the earlier version?
+    in-out property <bool> undo-conflict-open;
+    callback undo-overwrite();
+    callback undo-cancel();
+    in-out property <bool> delete-open;
+    in property <Msg> delete-title;
+    in property <Msg> delete-action;
+    // Name to type when the confirm policy asks for it ("" = a plain confirmation).
+    in property <string> delete-expected;
+    callback delete-confirm();
+    in-out property <bool> peek-open;
+    in property <string> peek-text;
+    callback peek-copy();
+    // The full drawer (DocPeekDrawer): see PeekData; `peek-action` ids are listed in controllers/peek.rs.
+    in property <PeekData> peek;
+    in-out property <string> peek-draft;
+    callback peek-action(string);
+    callback peek-toggle(int);
+    callback peek-follow(int, length, length);
+    callback peek-draft-edited(string);
+    callback peek-resize(length);
+    // In-grid loading placeholder (LoadingState): seconds since the first page was asked for.
+    in property <bool> first-loading;
+    in property <int> loading-seconds;
+
+    // ---- grid menu ----
+    in property <[GridMenuRow]> menu;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    callback menu-action(string);
+    callback menu-pin(string);
+    // A filter box at the top of the menu ("Choose another collection…").
+    in property <bool> menu-filter-shown;
+    in-out property <string> menu-filter;
+    callback menu-filter-edited(string);
+}

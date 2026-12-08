@@ -8,7 +8,7 @@
 use serde_json::{json, Value};
 
 use super::field_path;
-use crate::js_compat::{js_num_str, js_number_value};
+use crate::js::{js_num_str, js_number_value};
 
 fn non_negative_integer(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.fract() == 0.0 && *n >= 0.0)

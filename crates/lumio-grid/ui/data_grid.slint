@@ -1,14 +1,9 @@
 // LumioNG data grid — reusable Slint components (Table, Tree, JSON views).
 //
-// Import from a host crate through a library path (see the `lumio_grid` crate docs):
-//     import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
-//
-// TYPE CONTRACT WITH THE RUST GLUE (`lumio_grid`): every value the glue reads or writes uses only
-// built-in Slint types or ANONYMOUS structs. Slint maps an anonymous struct to a Rust tuple whose
-// elements are the fields sorted by name, so the glue can build them without naming a type that
-// Slint generated for the host crate. Keep field names, types and the sorted order in sync with
-// `src/types.rs` — a type change is a host compile error, a swap of two same-typed fields is caught
-// by the headless tests only.
+// TYPE CONTRACT WITH THE RUST GLUE: public values use only built-in types or ANONYMOUS structs
+// (Rust tuples, fields sorted by name; see the `lumio_grid` crate docs). Keep field names, types
+// and order in sync with `src/types.rs` — a swap of two same-typed fields is caught only by the
+// headless tests.
 //
 // No `@tr` strings here: the host owns translations (its bundled .po files would not contain ours).
 
@@ -74,11 +69,23 @@ global GridFns {
 }
 
 component GridCell inherits Rectangle {
-    in property <{col: int, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}> data;
+    in property <{col: int, follow: bool, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}> data;
     in property <GridPalette> colors;
     in property <bool> row-selected;
     in property <bool> is-cursor;
     in property <length> pin-shift;
+    // The row is hovered: shows the copy button of an ObjectId cell (0.6.0 `cell-copy`).
+    in property <bool> row-hover;
+    in property <string> copy-label;
+    callback copy();
+    // The "→" follow button of a reference cell (0.6.0 `ref-go`), only when the host follows
+    // references (`show-follow`); left of the copy button on an ObjectId cell, like 0.6.0.
+    in property <bool> show-follow;
+    in property <string> follow-label;
+    // x / y: window position of the button's bottom-left corner (the reference menu opens there).
+    callback follow(x: length, y: length);
+    property <bool> has-follow: show-follow && data.follow;
+    property <length> follow-right: data.kind == 7 ? 38px : 19px;
     x: data.pinned ? data.x + pin-shift : data.x;
     width: data.w;
     background: data.pending ? colors.pending-bg : data.pinned ? (row-selected ? colors.selected : colors.bg) : transparent;
@@ -107,6 +114,54 @@ component GridCell inherits Rectangle {
         font-italic: data.kind == 5;
         font-size: colors.font-size;
         font-family: data.kind == 1 || data.kind == 6 ? "" : colors.mono-font;
+    }
+    if data.kind == 7 && (root.row-hover || copy-ta.has-hover): Rectangle {
+        x: parent.width - self.width - 3px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        background: copy-ta.has-hover ? colors.row-hover : colors.bg;
+        accessible-role: button;
+        accessible-label: root.copy-label;
+        accessible-action-default => { root.copy(); }
+        Text {
+            text: "⧉";
+            color: copy-ta.has-hover ? colors.fg : colors.muted;
+            font-size: colors.font-size * 0.9;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    copy-ta := TouchArea {
+        x: parent.width - 19px;
+        width: data.kind == 7 ? 19px : 0px;
+        mouse-cursor: pointer;
+        clicked => { root.copy(); }
+    }
+    if root.has-follow && (root.row-hover || copy-ta.has-hover || follow-ta.has-hover): Rectangle {
+        x: parent.width - root.follow-right + 3px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        background: follow-ta.has-hover ? colors.row-hover : colors.bg;
+        accessible-role: button;
+        accessible-label: root.follow-label;
+        accessible-action-default => { root.follow(self.absolute-position.x, self.absolute-position.y + self.height); }
+        Text {
+            text: "→";
+            color: colors.accent;
+            font-size: colors.font-size * 0.9;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    follow-ta := TouchArea {
+        x: parent.width - root.follow-right;
+        width: root.has-follow ? 19px : 0px;
+        mouse-cursor: pointer;
+        clicked => { root.follow(self.absolute-position.x + 3px, self.absolute-position.y + (self.height + 16px) / 2); }
     }
 }
 
@@ -208,13 +263,22 @@ export component DataTable inherits Rectangle {
     // All header cells (unpinned first, pinned last for z-order; `col` = display index).
     in property <[{badge: string, col: int, pinned: bool, sort: int, sort-rank: int, title: string, w: length, x: length}]> header;
     // One entry per row: the cells to draw.
-    in property <[[{col: int, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}]]> rows;
+    in property <[[{col: int, follow: bool, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}]]> rows;
     // Row selection flags (same length as `rows`).
     in property <[bool]> selected;
     // A single-row model with the scalar view state.
     in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> state;
     in property <GridPalette> colors: GridDefaults.palette;
     in property <length> header-h: 26px;
+    // Accessible label of the cells' copy button (the host translates it).
+    in property <string> copy-label: "Copy";
+    // Reference cells show a "→" follow button (event kind 12) when the host follows references
+    // (0.6.0 `onref`); its accessible label / tooltip text.
+    in property <bool> show-follow: false;
+    in property <string> follow-label: "Open the referenced document";
+    // Shown instead of the grid while it has no columns (0.6.0 `query_result_grid_empty`); the host
+    // clears it while loading.
+    in property <string> empty-text;
     // Every interaction goes through this one callback; returns whether it was handled.
     callback event(e: {col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
 
@@ -371,6 +435,16 @@ export component DataTable inherits Rectangle {
                         is-cursor: row.cur && cells[c].col == st.cursor-col;
                         pin-shift: root.scroll-left;
                         height: st.row-h;
+                        row-hover: ta.has-hover;
+                        copy-label: root.copy-label;
+                        copy => {
+                            root.emit(11, i, cells[c].col, 0, 0, 0, 0, 0, "");
+                        }
+                        show-follow: root.show-follow;
+                        follow-label: root.follow-label;
+                        follow(x, y) => {
+                            root.emit(12, i, cells[c].col, x / 1px, y / 1px, 0, 0, 0, "");
+                        }
                     }
                 }
                 Rectangle {
@@ -431,6 +505,17 @@ export component DataTable inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+    // No columns (nothing loaded or an empty result): 0.6.0 showed only this text.
+    if root.empty-text != "" && root.header.length == 0: Rectangle {
+        background: colors.bg;
+        Text {
+            x: 16px;
+            y: 16px;
+            text: root.empty-text;
+            color: colors.muted;
+            font-size: colors.font-size;
         }
     }
 }

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::js_compat::stringify;
+use crate::js::stringify;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RefTarget {

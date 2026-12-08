@@ -1,9 +1,9 @@
 //! Server metric sampling for the Overview dashboard: parse `server_metrics` samples, derive
 //! per-second rates, keep capped sparkline series, parse slow running ops. Port of `serverMetrics.ts`.
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use crate::extjson::num_from_ext;
-use crate::json_util::{js_round, obj, parse_obj_opt, str_of};
+use crate::json_util::{js_round, num, obj, parse_obj_opt, str_of};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OpKind {
@@ -83,10 +83,6 @@ pub struct SlowOp {
     pub secs: f64,
     pub client: String,
     pub app_name: String,
-}
-
-fn num(o: &Map<String, Value>, k: &str) -> Option<f64> {
-    o.get(k).and_then(num_from_ext)
 }
 
 /// Parse one `server_metrics` ExtJSON text; `None` when unparseable or without `uptime`.
@@ -202,7 +198,7 @@ pub fn parse_profile_entry(text: &str) -> Option<ProfileEntry> {
     let d = parse_obj_opt(text)?;
     let raw_ts = obj(d.get("ts")).get("$date");
     let ts = match raw_ts {
-        Some(Value::String(s)) => crate::js_compat::parse_iso_ms(s),
+        Some(Value::String(s)) => crate::js::parse_iso_ms(s),
         v => v.and_then(num_from_ext),
     };
     Some(ProfileEntry {

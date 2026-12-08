@@ -17,7 +17,7 @@ use crate::core::{State, Channel};
 use tokio::sync::mpsc;
 
 fn open_file(path: &str) -> Result<BufReader<std::fs::File>, AppError> {
-    let file = std::fs::File::open(path).map_err(|e| AppError::Io(e.to_string()))?;
+    let file = std::fs::File::open(path).map_err(AppError::io)?;
     Ok(BufReader::new(file))
 }
 
@@ -63,7 +63,7 @@ pub async fn sql_import_preview(path: String) -> Result<Vec<SqlTablePreview>, Ap
         Ok(previews)
     })
     .await
-    .map_err(|e| AppError::Io(e.to_string()))?
+    .map_err(AppError::io)?
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -212,7 +212,7 @@ pub async fn sql_import_commit(
             Ok(acc.finish())
         })
         .await
-        .map_err(|e| AppError::Io(e.to_string()))??;
+        .map_err(AppError::io)??;
 
         let client = state.client(&session_id).await?;
 

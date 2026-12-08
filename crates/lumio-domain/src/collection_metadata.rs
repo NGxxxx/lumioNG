@@ -2,7 +2,7 @@
 //! file and restored alongside a matching import. Port of `collectionMetadata.ts`.
 use serde_json::{json, Value};
 
-use crate::js_compat::{stringify, stringify_pretty};
+use crate::js::{stringify, stringify_pretty};
 
 /// `<dir>/<name>.<ext>` → `<dir>/<name>.metadata.json`, whatever the data format's extension.
 pub fn metadata_path_for(data_file_path: &str) -> String {

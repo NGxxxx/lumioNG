@@ -45,7 +45,10 @@ impl Ask {
 #[derive(Default)]
 pub struct Confirm {
     pending: Mutex<Option<Action>>,
+    path: Mutex<Option<PathAction>>,
 }
+
+type PathAction = Box<dyn FnOnce(&AppWindow, String) + Send>;
 
 impl Confirm {
     pub fn new() -> Arc<Confirm> {
@@ -70,6 +73,36 @@ impl Confirm {
                 ui.global::<ServerUi>().set_confirm_open(false);
             }
         });
+        let (me, weak) = (self.clone(), ui.as_weak());
+        g.on_path_accept(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let g = ui.global::<ServerUi>();
+            let path = g.get_path_value().trim().to_string();
+            if path.is_empty() {
+                return;
+            }
+            g.set_path_open(false);
+            let action = lock(&me.path).take();
+            if let Some(run) = action {
+                run(&ui, path);
+            }
+        });
+        let (me, weak) = (self.clone(), ui.as_weak());
+        g.on_path_cancel(move || {
+            lock(&me.path).take();
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<ServerUi>().set_path_open(false);
+            }
+        });
+    }
+
+    /// Asks for a file path (typed: no file dialogs, ruling 19); `run` gets the trimmed path.
+    pub fn ask_path(&self, ui: &AppWindow, title: Msg, initial: String, run: impl FnOnce(&AppWindow, String) + Send + 'static) {
+        *lock(&self.path) = Some(Box::new(run));
+        let g = ui.global::<ServerUi>();
+        g.set_path_title(title);
+        g.set_path_value(initial.into());
+        g.set_path_open(true);
     }
 
     /// Opens the dialog; `run` runs on confirm (never on cancel). Replaces an unanswered question.

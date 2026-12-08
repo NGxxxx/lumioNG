@@ -1,0 +1,585 @@
+// Collection admin screen: Indexes (IndexPanel + IndexCreateForm), Search indexes
+// (SearchIndexPanel), Schema (SchemaPanel), Info (CollectionInfoPanel + ValidatorEditor: field tree + JSON).
+import { Button, LineEdit, CheckBox, ComboBox, ListView, TextEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { ErrorText, Notice } from "../../widgets.slint";
+import { ConfirmDialog } from "../../components/dialogs.slint";
+import { Modal } from "../../components/modal.slint";
+import { AdminUi, InfoRow } from "admin_ui.slint";
+import { DocsMessages } from "docs_messages.slint";
+
+component Tab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    width: label.preferred-width + 1.5 * Theme.rem;
+    height: 1.75 * Theme.rem;
+    background: root.active ? Theme.panel : area.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.radius-sm;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    label := Text { text: root.text; color: root.active ? Theme.fg : Theme.muted; font-weight: root.active ? 600 : 400; vertical-alignment: center; horizontal-alignment: center; }
+    area := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Head inherits Text {
+    color: Theme.muted;
+    font-weight: 600;
+    overflow: elide;
+}
+
+component Cell inherits Text {
+    color: Theme.fg;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+component InfoTable inherits VerticalLayout {
+    in property <[InfoRow]> rows;
+    spacing: 0.125 * Theme.rem;
+    for r in root.rows: HorizontalLayout {
+        spacing: 0.75 * Theme.rem;
+        Text { width: 12 * Theme.rem; text: DocsMessages.text(r.label); color: Theme.muted; }
+        Text { horizontal-stretch: 1; text: r.value; color: Theme.fg; wrap: word-wrap; }
+    }
+}
+
+component IndexesTab inherits VerticalLayout {
+    spacing: 0.5 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Button { text: @tr("index_panel_create" => "＋ Create index"); clicked => { AdminUi.create-open = !AdminUi.create-open; } }
+        Button { text: @tr("menu_refresh" => "Refresh"); enabled: !AdminUi.loading; clicked => { AdminUi.refresh(); } }
+        Text {
+            vertical-alignment: center;
+            color: AdminUi.unused-count > 0 ? Theme.warn-fg : Theme.muted;
+            text: AdminUi.unused-count > 0
+                ? (AdminUi.unused-count == 1 ? @tr("index_summary_one" => "1 unused index using {0}", AdminUi.unused-size) : @tr("index_summary" => "{0} unused indexes using {1}", AdminUi.unused-count, AdminUi.unused-size))
+                : AdminUi.usage-denied ? "" : @tr("index_summary_none" => "No unused indexes");
+        }
+        if AdminUi.since != "": Text { vertical-alignment: center; color: Theme.muted; text: "· " + @tr("index_summary_since" => "counted since {0} (last server start)", AdminUi.since); }
+    }
+    if AdminUi.low-days >= 0: Text { color: Theme.warn-fg; wrap: word-wrap; text: AdminUi.low-days == 1 ? @tr("index_low_confidence_one" => "Only 1 day of usage data — not enough to conclude.") : @tr("index_low_confidence" => "Only {0} days of usage data — not enough to conclude.", AdminUi.low-days); }
+    if AdminUi.replica-host != "": Text { color: Theme.muted; wrap: word-wrap; text: @tr("index_replica_note" => "Uses are counted on {0} only — reads served by secondaries are not visible.", AdminUi.replica-host); }
+    if AdminUi.sharded: Text { color: Theme.muted; text: @tr("index_sharded_note" => "Uses are summed across all shards."); }
+
+    if AdminUi.create-open: Rectangle {
+        background: Theme.bg;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 0.5 * Theme.rem;
+            spacing: 0.375 * Theme.rem;
+            for f[i] in AdminUi.create-fields: HorizontalLayout {
+                spacing: 0.375 * Theme.rem;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text: f.field;
+                    placeholder-text: @tr("index_create_field_placeholder" => "field");
+                    accessible-label: @tr("index_create_field_aria" => "Field {0}", i + 1);
+                    edited(t) => { AdminUi.field-edited(i, t); }
+                }
+                ComboBox {
+                    width: 6 * Theme.rem;
+                    model: [@tr("index_create_asc" => "asc"), @tr("index_create_desc" => "desc")];
+                    current-index: f.desc ? 1 : 0;
+                    selected => { AdminUi.dir-changed(i, self.current-index == 1); }
+                }
+                if AdminUi.create-fields.length > 1: Button {
+                    text: "✕";
+                    accessible-label: @tr("index_create_remove_aria" => "Remove field {0}", i + 1);
+                    clicked => { AdminUi.remove-field(i); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                alignment: start;
+                Button { text: @tr("index_create_add_field" => "＋ field"); clicked => { AdminUi.add-field(); } }
+                CheckBox { text: @tr("index_create_unique_label" => "unique"); checked <=> AdminUi.create-unique; }
+                LineEdit {
+                    width: 14 * Theme.rem;
+                    text <=> AdminUi.create-name;
+                    placeholder-text: @tr("index_create_name_label" => "Name (optional)");
+                    accessible-label: @tr("index_create_name_label" => "Name (optional)");
+                }
+                Button {
+                    text: AdminUi.create-advanced ? @tr("index_create_advanced_hide" => "Hide advanced options") : @tr("index_create_advanced_show" => "Advanced options");
+                    clicked => { AdminUi.create-advanced = !AdminUi.create-advanced; }
+                }
+            }
+            if AdminUi.create-advanced: VerticalLayout {
+                spacing: 0.375 * Theme.rem;
+                HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    alignment: start;
+                    CheckBox { text: @tr("index_create_sparse_label" => "sparse"); checked <=> AdminUi.create-sparse; }
+                    CheckBox { text: @tr("index_create_ttl_label" => "Expire after (seconds)"); checked <=> AdminUi.create-ttl-on; }
+                    LineEdit { width: 6 * Theme.rem; enabled: AdminUi.create-ttl-on; text <=> AdminUi.create-ttl; input-type: number; }
+                }
+                Text { text: @tr("index_create_partial_label" => "Partial filter expression (optional)"); color: Theme.muted; }
+                LineEdit { text <=> AdminUi.create-partial; accessible-label: @tr("index_create_partial_label" => "Partial filter expression (optional)"); }
+                Text { text: @tr("index_create_collation_label" => "Collation (optional)"); color: Theme.muted; }
+                LineEdit { text <=> AdminUi.create-collation; accessible-label: @tr("index_create_collation_label" => "Collation (optional)"); }
+            }
+            if AdminUi.create-error.key != "" || AdminUi.create-error.arg != "": ErrorText { text: DocsMessages.text(AdminUi.create-error); }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 0.5 * Theme.rem;
+                Button { text: @tr("common_cancel" => "Cancel"); clicked => { AdminUi.create-open = false; } }
+                Button { text: AdminUi.busy ? @tr("common_running" => "Running…") : @tr("common_create" => "Create"); primary: true; enabled: !AdminUi.busy; clicked => { AdminUi.create(); } }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Head { width: 18%; text: @tr("index_panel_col_name" => "Name"); }
+        Head { width: 20%; text: @tr("index_panel_col_keys" => "Keys"); }
+        Head { width: 12%; text: @tr("index_panel_col_flags" => "Flags"); }
+        Head { width: 10%; text: @tr("index_col_size" => "Size"); }
+        Head { width: 8%; text: @tr("index_col_uses" => "Uses"); }
+        Head { horizontal-stretch: 1; text: @tr("index_col_status" => "Status"); }
+    }
+    ListView {
+        vertical-stretch: 1;
+        for r[i] in AdminUi.index-rows: Rectangle {
+            background: r.highlight ? Theme.warn-bg : transparent;
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                min-height: 2 * Theme.rem;
+                Cell { width: 18%; text: r.name; color: r.hidden ? Theme.muted : Theme.fg; }
+                Cell { width: 20%; text: r.keys; }
+                Cell { width: 12%; text: r.flags; color: Theme.muted; }
+                VerticalLayout {
+                    width: 10%;
+                    alignment: center;
+                    Cell { text: r.size; }
+                    if r.size-ratio > 0: HorizontalLayout { alignment: start; Rectangle { height: 3px; width: 5 * Theme.rem * max(0.02, r.size-ratio); background: Theme.accent; } }
+                }
+                Cell { width: 8%; text: r.uses; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Cell {
+                        text: r.status == "inUse" ? @tr("index_status_inUse" => "In use")
+                            : r.status == "rare" ? @tr("index_status_rare" => "Rarely used")
+                            : r.status == "unused" ? @tr("index_status_unused" => "Unused")
+                            : r.status == "hidden" ? @tr("index_status_hidden" => "Hidden")
+                            : r.status == "protectedId" ? @tr("index_status_protectedId" => "Required (_id)")
+                            : r.status == "protectedUnique" ? @tr("index_status_protectedUnique" => "Keeps values unique")
+                            : r.status == "protectedTtl" ? @tr("index_status_protectedTtl" => "Deletes expired documents (TTL)")
+                            : @tr("index_status_protectedShardKey" => "Shard key");
+                    }
+                    if r.redundant != "": Text { text: @tr("index_redundant" => "May be redundant: covered by {0}", r.redundant); color: Theme.warn-fg; font-size: Theme.font-size * 0.85; }
+                }
+                if r.can-hide: Button {
+                    text: r.hidden ? @tr("index_unhide" => "Unhide") : @tr("index_hide" => "Hide");
+                    clicked => { AdminUi.hide(i); }
+                }
+                Button {
+                    text: @tr("index_panel_drop" => "Drop");
+                    enabled: r.can-drop;
+                    accessible-label: @tr("index_panel_drop" => "Drop") + " " + r.name;
+                    clicked => { AdminUi.drop(i); }
+                }
+            }
+        }
+    }
+}
+
+component SearchTab inherits VerticalLayout {
+    spacing: 0.5 * Theme.rem;
+    if AdminUi.search-unsupported: Notice { text: @tr("search_index_unsupported" => "This server does not support Atlas Search indexes. They are available on MongoDB Atlas and Atlas Local."); }
+    if !AdminUi.search-unsupported: HorizontalLayout {
+        alignment: start;
+        Button { text: @tr("search_index_create" => "Create search index"); clicked => { AdminUi.search-new(); } }
+    }
+    if AdminUi.search-editor-open: Rectangle {
+        background: Theme.bg;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Theme.border;
+        VerticalLayout {
+            padding: 0.5 * Theme.rem;
+            spacing: 0.375 * Theme.rem;
+            if AdminUi.search-edit-mode: Text { text: @tr("search_index_edit_title" => "Edit {0}", AdminUi.search-name); font-weight: 600; color: Theme.fg; }
+            if AdminUi.search-edit-mode: Text { text: @tr("search_index_edit_note" => "Only the definition can change. Atlas rebuilds the index in the background."); color: Theme.muted; wrap: word-wrap; }
+            if !AdminUi.search-edit-mode: HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { text: @tr("search_index_template" => "Template"); color: Theme.muted; vertical-alignment: center; }
+                ComboBox {
+                    model: [@tr("search_index_tpl_dynamic" => "Dynamic mapping"), @tr("search_index_tpl_static" => "Static mapping"), @tr("search_index_tpl_vector" => "Vector search")];
+                    current-index <=> AdminUi.search-template;
+                    selected => { AdminUi.search-template-changed(self.current-index); }
+                }
+                Text { text: @tr("search_index_name_label" => "Name"); color: Theme.muted; vertical-alignment: center; }
+                LineEdit { horizontal-stretch: 1; text <=> AdminUi.search-name; placeholder-text: @tr("search_index_name_placeholder" => "default"); accessible-label: @tr("search_index_name_label" => "Name"); }
+                Text { text: @tr("search_index_type_label" => "Type"); color: Theme.muted; vertical-alignment: center; }
+                ComboBox {
+                    model: [@tr("search_index_type_search" => "Search"), @tr("search_index_type_vector" => "Vector search")];
+                    current-index <=> AdminUi.search-type;
+                }
+            }
+            Text { text: @tr("search_index_definition_label" => "Definition (JSON)"); color: Theme.muted; }
+            TextEdit {
+                height: 9 * Theme.rem;
+                text <=> AdminUi.search-definition;
+                accessible-label: @tr("search_index_definition_label" => "Definition (JSON)");
+            }
+            if AdminUi.search-problem.key != "": ErrorText { text: DocsMessages.text(AdminUi.search-problem); }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 0.5 * Theme.rem;
+                Button { text: @tr("common_cancel" => "Cancel"); clicked => { AdminUi.search-editor-open = false; } }
+                Button { text: @tr("search_index_save" => "Save"); primary: true; enabled: !AdminUi.busy; clicked => { AdminUi.search-save(); } }
+            }
+        }
+    }
+    if AdminUi.search-loaded && !AdminUi.search-unsupported && AdminUi.search-rows.length == 0: Text { text: @tr("search_index_empty" => "No search indexes on this collection."); color: Theme.muted; }
+    if AdminUi.search-rows.length > 0: HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Head { width: 20%; text: @tr("search_index_col_name" => "Name"); }
+        Head { width: 15%; text: @tr("search_index_col_type" => "Type"); }
+        Head { width: 15%; text: @tr("search_index_col_status" => "Status"); }
+        Head { horizontal-stretch: 1; text: @tr("search_index_col_definition" => "Definition"); }
+    }
+    ListView {
+        vertical-stretch: 1;
+        for r[i] in AdminUi.search-rows: HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            min-height: 2 * Theme.rem;
+            Cell { width: 20%; text: r.name; }
+            Cell { width: 15%; text: r.vector ? @tr("search_index_type_vector" => "Vector search") : @tr("search_index_type_search" => "Search"); }
+            Cell { width: 15%; text: r.status == "" ? "—" : r.status; color: r.queryable ? Theme.ok-fg : Theme.muted; }
+            Cell { horizontal-stretch: 1; text: r.definition; color: Theme.muted; }
+            Button { text: @tr("search_index_edit" => "Edit"); clicked => { AdminUi.search-edit(i); } }
+            Button { text: @tr("search_index_drop" => "Drop"); clicked => { AdminUi.search-drop(i); } }
+        }
+    }
+}
+
+component SchemaTab inherits VerticalLayout {
+    spacing: 0.5 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        alignment: start;
+        Text { text: @tr("schema_panel_sample_size_label" => "Sample size"); color: Theme.muted; vertical-alignment: center; }
+        LineEdit { width: 6 * Theme.rem; text <=> AdminUi.sample-size; input-type: number; accessible-label: @tr("schema_panel_sample_size_label" => "Sample size"); accepted => { AdminUi.resample(); } }
+        Button { text: @tr("schema_panel_resample" => "Re-sample"); enabled: !AdminUi.loading; clicked => { AdminUi.resample(); } }
+        if AdminUi.sampled >= 0: Text { text: @tr("schema_panel_sampled_docs" => "sampled {0} docs", AdminUi.sampled); color: Theme.muted; vertical-alignment: center; }
+    }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Head { width: 45%; text: @tr("schema_panel_col_field" => "Field"); }
+        Head { width: 20%; text: @tr("schema_panel_col_type" => "Type"); }
+        Head { width: 15%; text: @tr("schema_panel_col_presence" => "Presence"); }
+        Head { horizontal-stretch: 1; text: @tr("schema_panel_col_mixed" => "Mixed"); }
+    }
+    ListView {
+        vertical-stretch: 1;
+        for r in AdminUi.schema-rows: HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            height: 1.75 * Theme.rem;
+            Cell { width: 45%; text: r.path; }
+            Cell { width: 20%; text: r.type; color: Theme.accent; }
+            Cell { width: 15%; text: r.presence; }
+            Cell { horizontal-stretch: 1; text: r.mixed ? @tr("common_yes" => "yes") : ""; }
+        }
+    }
+}
+
+// A checkbox drawn from a bound flag (std CheckBox drops its `checked` binding on the first click,
+// which would leave stale marks when another schema node is selected).
+component Flag inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled(bool);
+    height: 1.5 * Theme.rem;
+    width: row.preferred-width;
+    accessible-role: checkbox;
+    accessible-label: root.text;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(!root.checked); }
+    row := HorizontalLayout {
+        spacing: 0.25 * Theme.rem;
+        Text { text: root.checked ? "☑" : "☐"; color: Theme.fg; vertical-alignment: center; }
+        Text { text: root.text; color: Theme.fg; vertical-alignment: center; }
+    }
+    TouchArea { clicked => { root.toggled(!root.checked); } }
+}
+
+// Label above a line edit (property form of the validator editor).
+component Prop inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> value;
+    in property <bool> invalid;
+    callback edited(string);
+    callback accepted();
+    spacing: 0.125 * Theme.rem;
+    Text { text: root.label; color: root.invalid ? Theme.error : Theme.muted; }
+    LineEdit {
+        text <=> root.value;
+        accessible-label: root.label;
+        edited(t) => { root.edited(t); }
+        accepted => { root.accepted(); }
+    }
+}
+
+// One node of the validator's field tree (the root has depth -1).
+component SchemaTreeItem inherits Rectangle {
+    in property <string> name;
+    in property <string> types;
+    in property <bool> required;
+    in property <int> depth;
+    in property <bool> selected;
+    callback clicked();
+    height: 1.5 * Theme.rem;
+    background: root.selected ? Theme.selected : ta.has-hover ? Theme.row-hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.name;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 0.5 * Theme.rem + (root.depth + 1) * 0.875 * Theme.rem;
+        padding-right: 0.5 * Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        Text { text: root.name; color: Theme.fg; font-weight: root.selected ? 600 : 400; vertical-alignment: center; overflow: elide; }
+        Text { text: root.types; color: Theme.muted; font-family: "monospace"; vertical-alignment: center; overflow: elide; }
+        if root.required: Text { text: "*"; color: Theme.error; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+component InfoTab inherits ScrollView {
+    // lumio_domain::json_schema_model::BSON_TYPES, in order (the type flags of the validator tree).
+    property <[string]> bson-types: ["objectId", "string", "int", "long", "double", "decimal", "bool", "date", "object", "array", "binData", "null", "timestamp", "regex"];
+    VerticalLayout {
+        spacing: 0.5 * Theme.rem;
+        padding-right: 0.75 * Theme.rem;
+        Head { text: @tr("collection_info_storage_heading" => "Storage"); }
+        InfoTable { rows: AdminUi.storage; }
+        if AdminUi.index-sizes.length > 0: Head { text: @tr("collection_info_index_sizes_heading" => "Index sizes"); }
+        if AdminUi.index-sizes.length > 0: InfoTable { rows: AdminUi.index-sizes; }
+        Head { text: @tr("collection_info_options_heading" => "Options & validator"); }
+        InfoTable { rows: AdminUi.options; }
+        if !AdminUi.validator-open && AdminUi.validator-json == "": Text { text: @tr("collection_info_no_validator" => "No validator"); color: Theme.muted; }
+        if !AdminUi.validator-open && AdminUi.validator-json != "": TextEdit { height: 8 * Theme.rem; read-only: true; text: AdminUi.validator-json; }
+        if !AdminUi.validator-open: HorizontalLayout {
+            alignment: start;
+            Button { text: @tr("collection_info_edit_validator" => "Edit validator…"); clicked => { AdminUi.edit-validator(); } }
+        }
+        if AdminUi.validator-open: VerticalLayout {
+            spacing: 0.375 * Theme.rem;
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                alignment: start;
+                Tab { text: @tr("validator_editor_tab_tree" => "Fields"); active: AdminUi.validator-tab == "tree"; clicked => { AdminUi.validator-tab = "tree"; } }
+                Tab { text: @tr("validator_editor_tab_json" => "JSON"); active: AdminUi.validator-tab == "json"; clicked => { AdminUi.validator-tab = "json"; } }
+                Button { text: @tr("validator_editor_from_sample" => "Create from sample data"); enabled: !AdminUi.busy && !AdminUi.v-locked && !AdminUi.v-blocked; clicked => { AdminUi.validator-from-sample(); } }
+                Button { text: @tr("validator_editor_test" => "Test on data"); enabled: !AdminUi.busy; clicked => { AdminUi.validator-test(); } }
+                if AdminUi.violators == "0": Text { text: @tr("validator_editor_no_violators" => "All documents match the schema"); color: Theme.ok-fg; vertical-alignment: center; }
+                if AdminUi.violators != "" && AdminUi.violators != "0": Text {
+                    color: Theme.warn-fg;
+                    vertical-alignment: center;
+                    text: AdminUi.violators-one ? @tr("validator_editor_violators_one" => "{0} document violates the schema", AdminUi.violators) : @tr("validator_editor_violators" => "{0} documents violate the schema", AdminUi.violators);
+                }
+                if AdminUi.violators != "" && AdminUi.violators != "0": Button {
+                    text: @tr("validator_editor_open_violators" => "Open first 20 violators");
+                    clicked => { AdminUi.open-violators(); }
+                }
+            }
+            if AdminUi.validator-tab == "tree" && AdminUi.v-locked: Text { text: @tr("validator_editor_locked" => "$jsonSchema is not an object, so it can only be edited in the JSON tab."); color: Theme.muted; wrap: word-wrap; }
+            if AdminUi.validator-tab == "tree" && !AdminUi.v-locked && !AdminUi.v-blocked: HorizontalLayout {
+                spacing: 0.75 * Theme.rem;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 10 * Theme.rem;
+                    height: 18 * Theme.rem;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    border-radius: Theme.radius-sm;
+                    VerticalLayout {
+                        padding: 1px;
+                        SchemaTreeItem { name: @tr("validator_editor_root" => "Document (root)"); depth: -1; selected: AdminUi.v-selected < 0; clicked => { AdminUi.v-select(-1); } }
+                        if AdminUi.v-rows.length == 0: Text { text: @tr("validator_editor_empty" => "No fields yet — add one or create from sample data"); color: Theme.muted; wrap: word-wrap; }
+                        ListView {
+                            vertical-stretch: 1;
+                            for r[i] in AdminUi.v-rows: SchemaTreeItem {
+                                name: r.items ? @tr("validator_editor_items" => "Array items") : r.name;
+                                types: r.types;
+                                required: r.required;
+                                depth: r.depth;
+                                selected: i == AdminUi.v-selected;
+                                clicked => { AdminUi.v-select(i); }
+                            }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 2;
+                    spacing: 0.375 * Theme.rem;
+                    alignment: start;
+                    if !AdminUi.v-is-items: HorizontalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        LineEdit {
+                            text <=> AdminUi.v-new-field;
+                            placeholder-text: @tr("validator_editor_field_name" => "Field name");
+                            accessible-label: @tr("validator_editor_add_field" => "Add field");
+                            accepted => { AdminUi.v-add-field(); }
+                        }
+                        Button { text: @tr("validator_editor_add_field" => "Add field"); enabled: AdminUi.v-new-field != ""; clicked => { AdminUi.v-add-field(); } }
+                    }
+                    if AdminUi.v-leaf != "": Prop {
+                        label: @tr("validator_editor_field_name" => "Field name");
+                        value <=> AdminUi.v-name;
+                        accepted => { AdminUi.v-rename(); }
+                    }
+                    if AdminUi.v-leaf != "": Flag { text: @tr("validator_editor_required" => "Required"); checked: AdminUi.v-required; toggled(on) => { AdminUi.v-set-required(on); } }
+                    Text { text: @tr("validator_editor_types" => "Types"); color: Theme.muted; }
+                    HorizontalLayout {
+                        spacing: 0.75 * Theme.rem;
+                        alignment: start;
+                        for t in [0, 1, 2, 3, 4]: Flag { text: root.bson-types[t]; checked: AdminUi.v-types[t]; toggled(on) => { AdminUi.v-type(t, on); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 0.75 * Theme.rem;
+                        alignment: start;
+                        for t in [5, 6, 7, 8, 9]: Flag { text: root.bson-types[t]; checked: AdminUi.v-types[t]; toggled(on) => { AdminUi.v-type(t, on); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 0.75 * Theme.rem;
+                        alignment: start;
+                        for t in [10, 11, 12, 13]: Flag { text: root.bson-types[t]; checked: AdminUi.v-types[t]; toggled(on) => { AdminUi.v-type(t, on); } }
+                    }
+                    if AdminUi.v-can-add-items: HorizontalLayout {
+                        alignment: start;
+                        Button { text: @tr("validator_editor_add_items" => "Define items"); clicked => { AdminUi.v-add-items(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        Prop { label: @tr("validator_editor_minimum" => "Minimum"); value <=> AdminUi.v-min; edited(t) => { AdminUi.v-number("minimum", t); } }
+                        Prop { label: @tr("validator_editor_maximum" => "Maximum"); value <=> AdminUi.v-max; edited(t) => { AdminUi.v-number("maximum", t); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 0.375 * Theme.rem;
+                        Prop { label: @tr("validator_editor_min_length" => "Min length"); value <=> AdminUi.v-minlen; edited(t) => { AdminUi.v-number("minLength", t); } }
+                        Prop { label: @tr("validator_editor_max_length" => "Max length"); value <=> AdminUi.v-maxlen; edited(t) => { AdminUi.v-number("maxLength", t); } }
+                    }
+                    Prop { label: @tr("validator_editor_pattern" => "Pattern (regex)"); value <=> AdminUi.v-pattern; edited(t) => { AdminUi.v-text("pattern", t); } }
+                    Prop { label: @tr("validator_editor_description" => "Description"); value <=> AdminUi.v-desc; edited(t) => { AdminUi.v-text("description", t); } }
+                    Prop { label: @tr("validator_editor_enum" => "Allowed values (JSON array)"); value <=> AdminUi.v-enum; invalid: AdminUi.v-enum-error; edited(t) => { AdminUi.v-enum-edited(t); } }
+                    if AdminUi.v-extra != "": Text { text: @tr("validator_editor_extra" => "Keywords kept as-is: {0}", AdminUi.v-extra); color: Theme.muted; wrap: word-wrap; }
+                    if AdminUi.v-leaf != "": HorizontalLayout {
+                        alignment: start;
+                        Button { text: @tr("validator_editor_remove" => "Remove field"); clicked => { AdminUi.v-remove(); } }
+                    }
+                }
+            }
+            if AdminUi.validator-tab == "json": TextEdit {
+                height: 14 * Theme.rem;
+                text <=> AdminUi.validator-text;
+                accessible-label: @tr("validator_editor_tab_json" => "JSON");
+                edited(t) => { AdminUi.validator-json-edited(t); }
+            }
+            HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                alignment: start;
+                Text { text: @tr("collection_info_validation_level" => "Validation level"); color: Theme.muted; vertical-alignment: center; }
+                ComboBox { model: ["off", "moderate", "strict"]; current-index <=> AdminUi.validator-level; }
+                Text { text: @tr("collection_info_validation_action" => "Validation action"); color: Theme.muted; vertical-alignment: center; }
+                ComboBox { model: ["error", "warn"]; current-index <=> AdminUi.validator-action; }
+            }
+            if AdminUi.validator-error.key != "" || AdminUi.validator-error.arg != "": ErrorText { text: DocsMessages.text(AdminUi.validator-error); }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 0.5 * Theme.rem;
+                Button { text: @tr("common_cancel" => "Cancel"); clicked => { AdminUi.validator-open = false; } }
+                Button { text: @tr("common_save" => "Save"); primary: true; enabled: !AdminUi.busy && !AdminUi.v-blocked; clicked => { AdminUi.validator-save(); } }
+            }
+        }
+        if AdminUi.raw-options != "": Head { text: @tr("collection_info_raw_options_heading" => "Raw options"); }
+        if AdminUi.raw-options != "": TextEdit { height: 8 * Theme.rem; read-only: true; text: AdminUi.raw-options; }
+    }
+}
+
+export component CollectionAdminScreen inherits Rectangle {
+    background: Theme.backdrop;
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                AdminUi.close();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            x: 2 * Theme.rem;
+            y: 1.5 * Theme.rem;
+            width: root.width - 4 * Theme.rem;
+            height: root.height - 3 * Theme.rem;
+            background: Theme.panel;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+            TouchArea { }
+            VerticalLayout {
+                padding: 0.75 * Theme.rem;
+                spacing: 0.5 * Theme.rem;
+                HorizontalLayout {
+                    spacing: 0.25 * Theme.rem;
+                    Text { text: AdminUi.ns; font-size: Theme.font-size * 1.15; font-weight: 600; color: Theme.fg; vertical-alignment: center; }
+                    Rectangle { width: 1 * Theme.rem; }
+                    Tab { text: @tr("view_indexes" => "Indexes"); active: AdminUi.tab == "indexes"; clicked => { AdminUi.tab = "indexes"; } }
+                    if AdminUi.atlas: Tab { text: @tr("index_tab_search" => "Search indexes"); active: AdminUi.tab == "search"; clicked => { AdminUi.tab = "search"; } }
+                    Tab { text: @tr("view_schema" => "Schema"); active: AdminUi.tab == "schema"; clicked => { AdminUi.tab = "schema"; } }
+                    Tab { text: @tr("view_info" => "Info"); active: AdminUi.tab == "info"; clicked => { AdminUi.tab = "info"; } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if AdminUi.loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+                    Button { text: @tr("common_close" => "Close"); clicked => { AdminUi.close(); } }
+                }
+                if AdminUi.error.key != "" || AdminUi.error.arg != "": ErrorText { text: DocsMessages.text(AdminUi.error); }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if AdminUi.tab == "indexes": IndexesTab { }
+                    if AdminUi.tab == "search" && AdminUi.atlas: SearchTab { }
+                    if AdminUi.tab == "schema": SchemaTab { }
+                    if AdminUi.tab == "info": InfoTab { }
+                }
+            }
+        }
+    }
+    if AdminUi.pending-hide != "": ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("index_hide_title" => "Hide index {0}?", AdminUi.pending-hide);
+        message: @tr("index_hide_body" => "The query planner will ignore this index, but it is still kept up to date. You can unhide it any time, instantly.");
+        confirm-label: @tr("index_hide" => "Hide");
+        dismiss => { AdminUi.pending-hide = ""; }
+        confirm => { AdminUi.confirm-hide(); }
+    }
+    if AdminUi.drop-advice != "": Modal {
+        width: root.width;
+        height: root.height;
+        title: @tr("index_drop_advice_title" => "Hide it first?");
+        dismiss => { AdminUi.drop-advice = ""; }
+        enter => { AdminUi.hide-instead(); }
+        Text {
+            text: @tr("index_drop_advice_body" => "Hiding {0} is reversible: if anything slows down, unhide it instantly. Dropping it means rebuilding it later.", AdminUi.drop-advice);
+            color: Theme.fg;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 0.5 * Theme.rem;
+            Button { text: @tr("common_cancel" => "Cancel"); clicked => { AdminUi.drop-advice = ""; } }
+            Button { text: @tr("index_drop_anyway" => "Drop anyway"); clicked => { AdminUi.drop-anyway(); } }
+            Button { text: @tr("index_hide_instead" => "Hide instead"); primary: true; clicked => { AdminUi.hide-instead(); } }
+        }
+    }
+    init => { keys.focus(); }
+}

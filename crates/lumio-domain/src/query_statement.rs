@@ -57,9 +57,127 @@ pub fn method_head_at(text: &str, pos: usize) -> Option<MethodHead> {
     Some(MethodHead { arg_open: byte_to_char(text, h.arg_open), start: byte_to_char(text, h.start), ..h })
 }
 
+/// Top-level statement spans `[from, to)` (char offsets, surrounding whitespace trimmed) of a
+/// script. NEW in the Slint app ("Run statement at cursor", no 0.6.0 counterpart): a statement ends
+/// at a `;` or a blank line outside brackets, strings and comments — so chained calls spread over
+/// several lines stay one statement, and statements without semicolons need a blank line between.
+pub fn statement_spans(text: &str) -> Vec<(usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut spans = Vec::new();
+    let mut push = |from: usize, to: usize| {
+        let mut a = from;
+        let mut b = to;
+        while a < b && chars[a].is_whitespace() {
+            a += 1;
+        }
+        while b > a && chars[b - 1].is_whitespace() {
+            b -= 1;
+        }
+        if a < b {
+            spans.push((a, b));
+        }
+    };
+    let (mut depth, mut start, mut i) = (0i32, 0usize, 0usize);
+    let mut line_has_code = false;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '"' | '\'' | '`' => {
+                i += 1;
+                while i < chars.len() && chars[i] != c {
+                    if chars[i] == '\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                line_has_code = true;
+            }
+            '/' if chars.get(i + 1) == Some(&'/') => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+                line_has_code = true;
+                continue;
+            }
+            '/' if chars.get(i + 1) == Some(&'*') => {
+                line_has_code = true;
+                i += 2;
+                while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                    i += 1;
+                }
+                i += 1;
+            }
+            '(' | '[' | '{' => {
+                depth += 1;
+                line_has_code = true;
+            }
+            ')' | ']' | '}' => {
+                depth = (depth - 1).max(0);
+                line_has_code = true;
+            }
+            ';' if depth == 0 => {
+                push(start, i);
+                start = i + 1;
+                line_has_code = false;
+            }
+            '\n' => {
+                if !line_has_code && depth == 0 {
+                    push(start, i);
+                    start = i + 1;
+                }
+                line_has_code = false;
+            }
+            c if !c.is_whitespace() => line_has_code = true,
+            _ => {}
+        }
+        i += 1;
+    }
+    push(start, chars.len());
+    spans
+}
+
+/// The statement around char offset `pos` (see [`statement_spans`]): the one containing it, else
+/// the nearest one before it, else the first one after it.
+pub fn statement_at(text: &str, pos: usize) -> Option<(usize, usize)> {
+    let spans = statement_spans(text);
+    spans
+        .iter()
+        .find(|&&(a, b)| a <= pos && pos <= b)
+        .or_else(|| spans.iter().rev().find(|&&(_, b)| b <= pos))
+        .or_else(|| spans.first())
+        .copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(text: &str, marker: &str) -> String {
+        let pos = text[..text.find(marker).unwrap()].chars().count();
+        let (a, b) = statement_at(text, pos).unwrap();
+        text.chars().skip(a).take(b - a).collect()
+    }
+
+    #[test]
+    fn statement_at_splits_on_semicolons_and_blank_lines_only() {
+        let t = "db.a.find({ x: 1 })\n  .sort({ x: -1 });\ndb.b.count()\n\nvar n = db.c.find({\n\n a: \"; x\" })\nprint(n)";
+        assert_eq!(at(t, "sort"), "db.a.find({ x: 1 })\n  .sort({ x: -1 })");
+        assert_eq!(at(t, "b.count"), "db.b.count()");
+        // A blank line inside brackets and a `;` inside a string do not split.
+        assert_eq!(at(t, "a: "), "var n = db.c.find({\n\n a: \"; x\" })\nprint(n)");
+        assert_eq!(statement_spans(t).len(), 3);
+    }
+
+    #[test]
+    fn statement_at_falls_back_to_the_previous_statement_then_the_first() {
+        let t = "db.a.find()\n\n\n";
+        assert_eq!(statement_at(t, t.chars().count()), Some((0, 11)));
+        assert_eq!(statement_at("  db.a.find()", 0), Some((2, 13)));
+        assert_eq!(statement_at("  \n ", 1), None);
+        // Comments never split, offsets are chars.
+        let t = "// tìm; x\ndb.c.find() /* ; */";
+        assert_eq!(statement_spans(t), vec![(0, t.chars().count())]);
+    }
 
     #[test]
     fn seeds_a_get_collection_aggregate_template() {

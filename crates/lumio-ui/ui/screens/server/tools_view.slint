@@ -1,0 +1,611 @@
+// App-level tools (controllers/server/tools.rs and siblings): decrypt banner, background jobs in the
+// status bar, crash report, MCP server dialog, and the Command log / Audit log / Atlas / Encryption
+// server tabs. Every global here is written by Rust.
+import { Button, LineEdit, CheckBox, ComboBox, ScrollView, TextEdit } from "std-widgets.slint";
+import { Theme } from "../../theme.slint";
+import { Messages, Msg } from "../../messages.slint";
+import { Modal } from "../../components/modal.slint";
+import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";
+
+export struct JobRow {
+    label: string,
+    // "running" | "done" | "failed" | "cancelled"
+    state: string,
+    progress: string,
+    can-cancel: bool,
+}
+
+export global ToolsUi {
+    // ---- decrypt banner (focused session) ----
+    // Translated reason key ("csfle_decrypt_key_missing"…); "" = no banner.
+    in property <string> decrypt-reason;
+    callback dismiss-decrypt();
+
+    // ---- background jobs ----
+    in property <[JobRow]> jobs;
+    in property <int> jobs-running;
+    in-out property <bool> jobs-open;
+    callback cancel-job(int);
+    callback dismiss-job(int);
+
+    // ---- crash report ----
+    in property <bool> crash-open;
+    in property <[string]> crash-lines;
+    callback crash-dismiss();
+    callback crash-open-folder();
+    // "Copy report": every report's full text; "Copied" for 1.5 s.
+    callback crash-copy();
+    in property <bool> crash-copied;
+    callback export-diagnostics();
+
+    // ---- MCP server ----
+    in property <bool> mcp-open;
+    // "off" | "starting" | "running" | "error"
+    in property <string> mcp-state: "off";
+    in property <string> mcp-url;
+    in property <Msg> mcp-error;
+    in property <bool> mcp-enabled;
+    in-out property <string> mcp-port;
+    in-out property <bool> mcp-writes;
+    in property <string> mcp-token;
+    in-out property <bool> mcp-token-shown;
+    in-out property <string> mcp-redact;
+    in-out property <bool> mcp-audit-reads;
+    in property <int> mcp-connections;
+    in property <[TableRow]> mcp-activity;
+    // Client setup snippets: labels, texts with the token masked, the chosen client, and
+    // the client whose snippet was just copied ("Copied" for 1.5 s, -1 = none).
+    in property <[string]> mcp-clients;
+    in property <[string]> mcp-snippets-masked;
+    in property <[string]> mcp-snippets;
+    in-out property <int> mcp-client;
+    in property <int> mcp-copied: -1;
+    callback mcp-copy(int);
+    callback mcp-set-enabled(bool);
+    callback mcp-apply();
+    callback mcp-regenerate();
+    callback mcp-clear();
+    callback mcp-close();
+
+    out property <bool> overlay-open: crash-open || mcp-open || jobs-open;
+}
+
+export global CmdLogUi {
+    in property <[TableRow]> rows;
+    // Entries logged since start (status-bar unseen dot, components/status_bar.slint).
+    in property <int> total;
+    // The selected entry: "+N chars" beyond its first line, and Copy command.
+    in property <Msg> more;
+    callback copy-selected();
+    // Per-line Copy: entry at row index.
+    callback copy-row(int);
+    in-out property <int> selected: -1;
+    callback select(int);
+    in property <string> full-title;
+    in property <string> full-text;
+    in property <Msg> note;
+    callback clear();
+    // "Save to file" (prefs key command-log-to-file); the last file write failed.
+    in property <bool> to-file;
+    in property <bool> file-error;
+    callback set-to-file(bool);
+    callback copy-folder();
+    callback delete-files();
+}
+
+export global AuditUi {
+    // 0 PROD only, 1 staging + PROD, 2 all.
+    in-out property <int> scope;
+    callback set-scope(int);
+    // 0 24 h, 1 7 days, 2 30 days, 3 all.
+    in-out property <int> range: 1;
+    callback set-range(int);
+    // 0 any, 1 prod, 2 staging, 3 dev.
+    in property <int> env;
+    // Connection filter: "All connections" first, then each label seen.
+    in property <[string]> connections;
+    in property <int> connection;
+    callback set-connection(int);
+    callback set-env(int);
+    in property <[TableRow]> rows;
+    in property <bool> loading;
+    in property <Msg> error;
+    in property <Msg> verify;
+    in property <bool> verify-ok;
+    callback refresh();
+    callback verify-chain();
+    callback export();
+}
+
+export global AtlasUi {
+    in-out property <string> client-id;
+    in-out property <string> secret;
+    in property <bool> has-secret;
+    callback sign-in();
+    callback forget();
+    callback refresh();
+    in property <[TableRow]> projects;
+    in-out property <int> project: -1;
+    callback select-project(int);
+    in property <[TableRow]> clusters;
+    callback use-cluster(int);
+    in property <bool> loading;
+    in property <Msg> error;
+    in property <Msg> info;
+}
+
+export global CsfleUi {
+    in property <string> session;
+    in property <bool> checking;
+    in property <bool> enabled;
+    in property <[TableRow]> keys;
+    in property <Msg> error;
+    callback refresh();
+    // ---- new data key ----
+    // Index into lumio_domain::csfle::KMS_PROVIDERS (local, aws, azure, gcp, kmip).
+    in-out property <int> provider: 0;
+    callback provider-changed();
+    in-out property <string> alt-name;
+    // The provider's masterKey fields (labels; at most five), values in mk0..mk4.
+    in property <[Msg]> master-labels;
+    in-out property <string> mk0;
+    in-out property <string> mk1;
+    in-out property <string> mk2;
+    in-out property <string> mk3;
+    in-out property <string> mk4;
+    callback create-key();
+    // ---- encrypt value ----
+    in-out property <string> value;
+    in-out property <int> key-index: -1;
+    in property <[string]> key-names;
+    in-out property <bool> deterministic: true;
+    callback encrypt();
+    in property <string> result;
+    in property <Msg> encrypt-error;
+    in property <bool> busy;
+}
+
+// Under the content: decryption fell back to ciphertext for the focused session.
+// Placed with `if ToolsUi.decrypt-reason != ""`.
+export component DecryptBanner inherits Rectangle {
+    background: Theme.warn-bg;
+    accessible-role: text;
+    accessible-label: txt.text;
+    row := HorizontalLayout {
+        padding-left: 0.625 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        padding-top: 0.25 * Theme.rem;
+        padding-bottom: 0.25 * Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        txt := Text {
+            horizontal-stretch: 1;
+            text: @tr("csfle_decrypt_unavailable" => "Decryption unavailable: {0}. Encrypted fields are shown as ciphertext.", Messages.text({ key: ToolsUi.decrypt-reason, arg: "", arg2: "" }));
+            color: Theme.fg;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        Button {
+            text: "✕";
+            accessible-label: @tr("common_close" => "Close");
+            clicked => { ToolsUi.dismiss-decrypt(); }
+        }
+    }
+}
+
+// Status-bar part: running background tasks; click opens the list.
+export component JobsIndicator inherits Rectangle {
+    visible: ToolsUi.jobs.length > 0;
+    width: ToolsUi.jobs.length > 0 ? t.preferred-width + 0.75 * Theme.rem : 0;
+    border-radius: Theme.radius-sm;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: t.text;
+    accessible-action-default => { ToolsUi.jobs-open = !ToolsUi.jobs-open; }
+    t := Text {
+        text: (ToolsUi.jobs-running > 0 ? "⟳ " : "✓ ") + (ToolsUi.jobs.length == 1 ? @tr("jobs_tasks_one" => "{0} task", ToolsUi.jobs.length) : @tr("jobs_tasks" => "{0} tasks", ToolsUi.jobs.length));
+        color: Theme.muted;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea { clicked => { ToolsUi.jobs-open = !ToolsUi.jobs-open; } }
+}
+
+component JobsPopover inherits Modal {
+    title: @tr("jobs_title" => "Background tasks");
+    dismiss => { ToolsUi.jobs-open = false; }
+    enter => { ToolsUi.jobs-open = false; }
+    for j[i] in ToolsUi.jobs: HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { horizontal-stretch: 1; text: j.label; color: Theme.fg; overflow: elide; vertical-alignment: center; }
+        Text {
+            text: j.state == "running" ? (j.progress != "" ? j.progress : @tr("jobs_state_running" => "Running"))
+                : j.state == "done" ? @tr("jobs_state_done" => "Done")
+                : j.state == "failed" ? @tr("jobs_state_failed" => "Failed") : @tr("jobs_state_cancelled" => "Cancelled");
+            color: j.state == "failed" ? Theme.error : Theme.muted;
+            vertical-alignment: center;
+        }
+        if j.state == "running" && j.can-cancel: Button { text: @tr("jobs_cancel" => "Cancel"); clicked => { ToolsUi.cancel-job(i); } }
+        if j.state != "running": Button { text: @tr("jobs_dismiss" => "Dismiss"); clicked => { ToolsUi.dismiss-job(i); } }
+    }
+    HorizontalLayout {
+        alignment: end;
+        Button { text: @tr("common_close" => "Close"); clicked => { ToolsUi.jobs-open = false; } }
+    }
+}
+
+component CrashDialog inherits Modal {
+    card-width: 32 * Theme.rem;
+    title: @tr("crash_dialog_title" => "LumioNG closed unexpectedly");
+    dismiss => { ToolsUi.crash-dismiss(); }
+    enter => { ToolsUi.crash-dismiss(); }
+    Text { text: @tr("crash_dialog_message" => "The app crashed last time. A report was saved on this computer only — nothing was sent anywhere. Copy it if you want to attach it to a bug report."); color: Theme.fg; wrap: word-wrap; }
+    for l in ToolsUi.crash-lines: Text { text: l; color: Theme.muted; font-family: "monospace"; wrap: word-wrap; }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button {
+            text: ToolsUi.crash-copied ? @tr("crash_dialog_copied" => "Copied") : @tr("crash_dialog_copy" => "Copy report");
+            accessible-label: @tr("crash_dialog_copy" => "Copy report");
+            clicked => { ToolsUi.crash-copy(); }
+        }
+        Button { text: @tr("crash_dialog_open_folder" => "Open folder"); clicked => { ToolsUi.crash-open-folder(); } }
+        Button { text: @tr("menu_export_diagnostics" => "Export diagnostics…"); clicked => { ToolsUi.export-diagnostics(); } }
+        Button { text: @tr("crash_dialog_dismiss" => "Dismiss"); primary: true; clicked => { ToolsUi.crash-dismiss(); } }
+    }
+}
+
+component McpDialog inherits Modal {
+    card-width: 36 * Theme.rem;
+    title: @tr("mcp_title" => "MCP server");
+    dismiss => { ToolsUi.mcp-close(); }
+    Text { text: @tr("mcp_intro" => "Let AI assistants (Claude, Cursor, VS Code…) browse and query the connections open in LumioNG through the Model Context Protocol. The server listens on this computer only, and every request must carry the access token below."); color: Theme.muted; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 0.75 * Theme.rem;
+        CheckBox {
+            text: @tr("mcp_enable" => "Enable MCP server");
+            checked: ToolsUi.mcp-enabled;
+            toggled => { ToolsUi.mcp-set-enabled(self.checked); }
+        }
+        Text {
+            text: ToolsUi.mcp-state == "running" ? @tr("mcp_status_running" => "Running at {0}", ToolsUi.mcp-url)
+                : ToolsUi.mcp-state == "starting" ? @tr("mcp_status_starting" => "Starting…")
+                : ToolsUi.mcp-state == "error" ? @tr("mcp_status_error" => "error") : @tr("mcp_status_off" => "Off");
+            color: ToolsUi.mcp-state == "running" ? Theme.ok-fg : ToolsUi.mcp-state == "error" ? Theme.error : Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    if ToolsUi.mcp-error.key + ToolsUi.mcp-error.arg != "": ErrorStrip { text: Messages.text(ToolsUi.mcp-error); }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("mcp_port" => "Port"); color: Theme.muted; vertical-alignment: center; width: 8 * Theme.rem; }
+        LineEdit { width: 7 * Theme.rem; text <=> ToolsUi.mcp-port; input-type: number; accessible-label: @tr("mcp_port" => "Port"); }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    CheckBox { text: @tr("mcp_allow_writes" => "Allow writes (insert, update, delete)"); checked <=> ToolsUi.mcp-writes; }
+    Text { text: @tr("mcp_allow_writes_hint" => "Never applies to read-only or production connections; updates and deletes need a non-empty filter."); color: Theme.muted; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("mcp_token" => "Access token"); color: Theme.muted; vertical-alignment: center; width: 8 * Theme.rem; }
+        LineEdit {
+            horizontal-stretch: 1;
+            read-only: true;
+            input-type: ToolsUi.mcp-token-shown ? text : password;
+            text: ToolsUi.mcp-token;
+            accessible-label: @tr("mcp_token" => "Access token");
+        }
+        Button { text: ToolsUi.mcp-token-shown ? @tr("mcp_hide" => "Hide") : @tr("mcp_show" => "Show"); clicked => { ToolsUi.mcp-token-shown = !ToolsUi.mcp-token-shown; } }
+        Button { text: @tr("mcp_regenerate" => "Regenerate"); clicked => { ToolsUi.mcp-regenerate(); } }
+    }
+    Text { text: @tr("mcp_regenerate_hint" => "Clients still using the old token stop working."); color: Theme.muted; }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("mcp_redact_fields" => "Hidden fields"); color: Theme.muted; vertical-alignment: center; width: 8 * Theme.rem; }
+        LineEdit { horizontal-stretch: 1; text <=> ToolsUi.mcp-redact; accessible-label: @tr("mcp_redact_fields" => "Hidden fields"); }
+    }
+    CheckBox { text: @tr("mcp_audit_reads" => "Also audit MCP read calls"); checked <=> ToolsUi.mcp-audit-reads; }
+    Text {
+        text: ToolsUi.mcp-connections == 0 ? @tr("mcp_no_connections" => "No connection is open — clients will see an empty list.")
+            : ToolsUi.mcp-connections == 1 ? @tr("mcp_connections_one" => "{0} open connection visible to clients", 1)
+            : @tr("mcp_connections" => "{0} open connections visible to clients", ToolsUi.mcp-connections);
+        color: Theme.muted;
+    }
+    Text { text: @tr("mcp_setup" => "Connect a client"); color: Theme.fg; font-weight: 600; }
+    Segmented {
+        accessible-name: @tr("mcp_setup" => "Connect a client");
+        labels: ToolsUi.mcp-clients;
+        current: ToolsUi.mcp-client;
+        choose(i) => { ToolsUi.mcp-client = i; }
+    }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        TextEdit {
+            height: 6 * Theme.rem;
+            horizontal-stretch: 1;
+            read-only: true;
+            // The token stays hidden unless "Show" is on; Copy always copies the real snippet.
+            text: ToolsUi.mcp-token-shown ? ToolsUi.mcp-snippets[ToolsUi.mcp-client] : ToolsUi.mcp-snippets-masked[ToolsUi.mcp-client];
+            accessible-label: @tr("mcp_setup" => "Connect a client");
+        }
+        VerticalLayout {
+            alignment: start;
+            Button {
+                text: ToolsUi.mcp-copied == ToolsUi.mcp-client ? @tr("mcp_copied" => "Copied") : @tr("mcp_copy" => "Copy");
+                clicked => { ToolsUi.mcp-copy(ToolsUi.mcp-client); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("mcp_activity" => "Recent activity"); color: Theme.fg; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        Button { text: @tr("mcp_clear" => "Clear"); enabled: ToolsUi.mcp-activity.length > 0; clicked => { ToolsUi.mcp-clear(); } }
+    }
+    if ToolsUi.mcp-activity.length == 0: Text { text: @tr("mcp_activity_empty" => "No tool calls yet."); color: Theme.muted; }
+    if ToolsUi.mcp-activity.length > 0: ServerTable {
+        height: 8 * Theme.rem;
+        accessible-name: @tr("mcp_activity" => "Recent activity");
+        columns: ["Tool", @tr("audit_col_connection" => "Connection"), "ms"];
+        widths: [0, 0, 4];
+        rows: ToolsUi.mcp-activity;
+    }
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        Button { text: @tr("common_close" => "Close"); clicked => { ToolsUi.mcp-close(); } }
+        Button { text: @tr("common_save" => "Save"); primary: true; clicked => { ToolsUi.mcp-apply(); } }
+    }
+}
+
+// Every window-level overlay of the tools.
+export component ToolsOverlays inherits Rectangle {
+    if ToolsUi.jobs-open: JobsPopover { width: root.width; height: root.height; }
+    if ToolsUi.mcp-open: McpDialog { width: root.width; height: root.height; }
+    if ToolsUi.crash-open: CrashDialog { width: root.width; height: root.height; }
+}
+
+// ---- server tabs -------------------------------------------------------------------------------
+
+export component CmdLogView inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.5 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("command_log_title" => "Command log"); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+        Text { text: @tr("command_log_subtitle" => "mongosh"); color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+        if CmdLogUi.file-error: Text { text: @tr("command_log_file_error" => "Log file not written"); color: Theme.error; vertical-alignment: center; }
+        CheckBox {
+            text: @tr("command_log_to_file" => "Save to file");
+            accessible-description: @tr("command_log_to_file_title" => "Also write every command in full to a daily log file (kept 7 days, up to 100 MB). Off by default because the file contains your queries and document data.");
+            checked: CmdLogUi.to-file;
+            toggled => { CmdLogUi.set-to-file(self.checked); }
+        }
+        Button {
+            text: @tr("command_log_copy_path" => "Copy folder path");
+            accessible-description: @tr("command_log_copy_path_title" => "Copy the path of the folder holding the log files");
+            clicked => { CmdLogUi.copy-folder(); }
+        }
+        Button { text: @tr("command_log_clear_files" => "Delete log files"); clicked => { CmdLogUi.delete-files(); } }
+        Button { text: @tr("command_log_clear" => "Clear"); enabled: CmdLogUi.rows.length > 0; clicked => { CmdLogUi.clear(); } }
+    }
+    if CmdLogUi.rows.length == 0: Text { vertical-stretch: 1; text: @tr("command_log_empty" => "Executed commands will appear here."); color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    if CmdLogUi.rows.length > 0: HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 0.5 * Theme.rem;
+        ServerTable {
+            horizontal-stretch: 3;
+            accessible-name: @tr("command_log_title" => "Command log");
+            columns: ["#", @tr("watch_col_time" => "Time"), @tr("audit_col_connection" => "Connection"), "ms", @tr("watch_q_col_command" => "Command")];
+            widths: [3, 7, 8, 4, 0];
+            rows: CmdLogUi.rows;
+            selectable: true;
+            selected <=> CmdLogUi.selected;
+            actions: [@tr("mcp_copy" => "Copy")];
+            action(r, k) => { CmdLogUi.copy-row(r); }
+            activated(r) => { CmdLogUi.select(r); }
+            changed selected => { CmdLogUi.select(self.selected); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: 0.375 * Theme.rem;
+            if CmdLogUi.full-title != "": HorizontalLayout {
+                spacing: 0.5 * Theme.rem;
+                Text { text: CmdLogUi.full-title; color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+                if CmdLogUi.more.key != "": Text { text: Messages.text(CmdLogUi.more); color: Theme.muted; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: @tr("command_log_copy" => "Copy command"); clicked => { CmdLogUi.copy-selected(); } }
+            }
+            if CmdLogUi.note.key != "": Text { text: Messages.text(CmdLogUi.note); color: Theme.warn-fg; wrap: word-wrap; }
+            TextEdit { vertical-stretch: 1; read-only: true; text: CmdLogUi.full-text; accessible-label: @tr("command_log_view_full" => "View the full command"); }
+        }
+    }
+}
+
+export component AuditView inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.5 * Theme.rem;
+    Text { text: @tr("audit_title" => "Audit log"); color: Theme.fg; font-weight: 600; }
+    Text { text: @tr("audit_intro" => "Every write made through LumioNG (grid, console, imports, MCP) on the audited environments is appended to a tamper-evident log on this computer. Filters are stored with string values hidden; no document data is recorded."); color: Theme.muted; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("audit_scope" => "Audited environments"); color: Theme.muted; vertical-alignment: center; }
+        Segmented {
+            accessible-name: @tr("audit_scope" => "Audited environments");
+            labels: [@tr("audit_scope_prod" => "Production only"), @tr("audit_scope_staging_prod" => "Staging and production"), @tr("audit_scope_all" => "All connections")];
+            current: AuditUi.scope;
+            choose(i) => { AuditUi.set-scope(i); }
+        }
+    }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("audit_range" => "Period"); color: Theme.muted; vertical-alignment: center; }
+        Segmented {
+            accessible-name: @tr("audit_range" => "Period");
+            labels: [@tr("audit_range_24h" => "Last 24 hours"), @tr("audit_range_7d" => "Last 7 days"), @tr("audit_range_30d" => "Last 30 days"), @tr("audit_range_all" => "All time")];
+            current: AuditUi.range;
+            choose(i) => { AuditUi.set-range(i); }
+        }
+        Text { text: @tr("audit_environment" => "Environment"); color: Theme.muted; vertical-alignment: center; }
+        Segmented {
+            accessible-name: @tr("audit_environment" => "Environment");
+            labels: [@tr("audit_env_any" => "Any"), "PROD", "STG", "DEV"];
+            current: AuditUi.env;
+            choose(i) => { AuditUi.set-env(i); }
+        }
+        Text { text: @tr("audit_connection" => "Connection"); color: Theme.muted; vertical-alignment: center; }
+        ComboBox {
+            accessible-label: @tr("audit_connection" => "Connection");
+            model: AuditUi.connections;
+            current-index: AuditUi.connection;
+            selected => { AuditUi.set-connection(self.current-index); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        Button { text: @tr("audit_refresh" => "Refresh"); clicked => { AuditUi.refresh(); } }
+        Button { text: @tr("audit_verify" => "Check integrity"); clicked => { AuditUi.verify-chain(); } }
+        Button { text: @tr("audit_export" => "Export…"); clicked => { AuditUi.export(); } }
+    }
+    if AuditUi.verify.key != "": Text { text: Messages.text(AuditUi.verify); color: AuditUi.verify-ok ? Theme.ok-fg : Theme.error; wrap: word-wrap; }
+    if AuditUi.error.key + AuditUi.error.arg != "": ErrorStrip { text: Messages.text(AuditUi.error); }
+    if AuditUi.loading: Text { text: @tr("audit_loading" => "Loading…"); color: Theme.muted; }
+    if !AuditUi.loading && AuditUi.rows.length == 0: Text { vertical-stretch: 1; text: @tr("audit_empty" => "No audited writes in this period."); color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    if AuditUi.rows.length > 0: ServerTable {
+        vertical-stretch: 1;
+        accessible-name: @tr("audit_title" => "Audit log");
+        columns: [@tr("audit_col_time" => "Time"), @tr("audit_col_user" => "User"), @tr("audit_col_connection" => "Connection"), @tr("audit_col_op" => "Operation"), @tr("audit_col_ns" => "Namespace"), @tr("audit_col_filter" => "Filter"), @tr("audit_col_count" => "Count"), @tr("audit_col_result" => "Result"), @tr("audit_col_source" => "Source")];
+        widths: [10, 6, 8, 7, 0, 0, 4, 5, 5];
+        rows: AuditUi.rows;
+    }
+}
+
+export component AtlasView inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.5 * Theme.rem;
+    Text { text: @tr("atlas_browser_title" => "Atlas clusters"); color: Theme.fg; font-weight: 600; }
+    Text { text: @tr("atlas_browser_help" => "Sign in with an Atlas Service Account (Organization > Access Manager > Applications). Its access list must include this machine's IP address."); color: Theme.muted; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("atlas_client_id" => "Client ID"); color: Theme.muted; vertical-alignment: center; }
+        LineEdit { horizontal-stretch: 1; text <=> AtlasUi.client-id; accessible-label: @tr("atlas_client_id" => "Client ID"); }
+        Text { text: @tr("atlas_client_secret" => "Client secret"); color: Theme.muted; vertical-alignment: center; }
+        LineEdit {
+            horizontal-stretch: 1;
+            input-type: password;
+            text <=> AtlasUi.secret;
+            placeholder-text: AtlasUi.has-secret ? @tr("atlas_secret_saved" => "Secret saved") : "";
+            accessible-label: @tr("atlas_client_secret" => "Client secret");
+        }
+        Button { text: @tr("atlas_sign_in" => "Sign in"); primary: true; enabled: AtlasUi.client-id != "" && (AtlasUi.secret != "" || AtlasUi.has-secret) && !AtlasUi.loading; clicked => { AtlasUi.sign-in(); } }
+        if AtlasUi.has-secret: Button { text: @tr("atlas_sign_out" => "Forget secret"); clicked => { AtlasUi.forget(); } }
+        Button { text: @tr("atlas_refresh" => "Refresh"); enabled: AtlasUi.has-secret && !AtlasUi.loading; clicked => { AtlasUi.refresh(); } }
+    }
+    if AtlasUi.info.key != "": Text { text: Messages.text(AtlasUi.info); color: Theme.ok-fg; wrap: word-wrap; }
+    if AtlasUi.error.key + AtlasUi.error.arg != "": ErrorStrip { text: Messages.text(AtlasUi.error); }
+    if AtlasUi.loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        spacing: 0.5 * Theme.rem;
+        ServerTable {
+            horizontal-stretch: 1;
+            accessible-name: @tr("atlas_project" => "Project");
+            columns: [@tr("atlas_project" => "Project")];
+            rows: AtlasUi.projects;
+            selectable: true;
+            selected <=> AtlasUi.project;
+            activated(r) => { AtlasUi.select-project(r); }
+            changed selected => { AtlasUi.select-project(self.selected); }
+        }
+        VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: 0.375 * Theme.rem;
+            if AtlasUi.project >= 0 && AtlasUi.clusters.length == 0 && !AtlasUi.loading: Text { text: @tr("atlas_no_clusters" => "No clusters in this project."); color: Theme.muted; }
+            ServerTable {
+                vertical-stretch: 1;
+                accessible-name: @tr("atlas_clusters" => "Clusters");
+                columns: [@tr("atlas_clusters" => "Clusters"), "", "URI"];
+                widths: [10, 7, 0];
+                rows: AtlasUi.clusters;
+                actions: [@tr("atlas_use_cluster" => "Use")];
+                actions-width: 4 * Theme.rem;
+                action(r, k) => { AtlasUi.use-cluster(r); }
+            }
+            Text { text: @tr("atlas_user_hint" => "Atlas does not provide database credentials: enter your database user and password in the connection form."); color: Theme.muted; wrap: word-wrap; }
+        }
+    }
+}
+
+// One masterKey field of the create-key form (label + text).
+component MasterField inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    horizontal-stretch: 1;
+    spacing: 0.375 * Theme.rem;
+    Text { text: root.label; color: Theme.muted; vertical-alignment: center; }
+    LineEdit { horizontal-stretch: 1; text <=> root.text; accessible-label: root.label; }
+}
+
+export component CsfleView inherits VerticalLayout {
+    padding: Theme.rem;
+    spacing: 0.5 * Theme.rem;
+    HorizontalLayout {
+        spacing: 0.5 * Theme.rem;
+        Text { text: @tr("csfle_tab" => "Encryption") + " · " + CsfleUi.session; color: Theme.fg; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+        Button { text: @tr("menu_refresh" => "Refresh"); clicked => { CsfleUi.refresh(); } }
+    }
+    Text { text: @tr("csfle_intro" => "Client-side field level encryption. Fields encrypted with a data key are decrypted automatically when you read them. Writing an encrypted value is explicit: use \"Encrypt with key…\" in the document editor. Takes effect the next time you connect."); color: Theme.muted; wrap: word-wrap; }
+    if CsfleUi.error.key + CsfleUi.error.arg != "": ErrorStrip { text: Messages.text(CsfleUi.error); }
+    if CsfleUi.checking: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
+    if CsfleUi.enabled && CsfleUi.keys.length == 0 && !CsfleUi.checking: Text { text: @tr("csfle_no_keys" => "The key vault has no data keys yet. Create one."); color: Theme.muted; }
+    if CsfleUi.keys.length > 0: ServerTable {
+        height: 9 * Theme.rem;
+        accessible-name: @tr("csfle_key" => "Key");
+        columns: [@tr("csfle_key" => "Key"), @tr("csfle_provider" => "KMS provider"), "id"];
+        widths: [12, 7, 0];
+        rows: CsfleUi.keys;
+    }
+    if CsfleUi.enabled: VerticalLayout {
+        spacing: 0.375 * Theme.rem;
+        Text { text: @tr("csfle_new_key" => "Create a new key…"); color: Theme.fg; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            Text { text: @tr("csfle_provider" => "KMS provider"); color: Theme.muted; vertical-alignment: center; }
+            ComboBox {
+                width: 11 * Theme.rem;
+                model: [@tr("csfle_provider_local" => "Local key file"), @tr("csfle_provider_aws" => "AWS KMS"), @tr("csfle_provider_azure" => "Azure Key Vault"), @tr("csfle_provider_gcp" => "Google Cloud KMS"), @tr("csfle_provider_kmip" => "KMIP")];
+                current-index <=> CsfleUi.provider;
+                accessible-label: @tr("csfle_provider" => "KMS provider");
+                selected => { CsfleUi.provider-changed(); }
+            }
+            Text { text: @tr("csfle_key_alt_name" => "Key name (alternate name)"); color: Theme.muted; vertical-alignment: center; }
+            LineEdit { horizontal-stretch: 1; text <=> CsfleUi.alt-name; accessible-label: @tr("csfle_key_alt_name" => "Key name (alternate name)"); }
+        }
+        if CsfleUi.master-labels.length > 0: HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            if CsfleUi.master-labels.length > 0: MasterField { label: Messages.text(CsfleUi.master-labels[0]); text <=> CsfleUi.mk0; }
+            if CsfleUi.master-labels.length > 1: MasterField { label: Messages.text(CsfleUi.master-labels[1]); text <=> CsfleUi.mk1; }
+            if CsfleUi.master-labels.length > 2: MasterField { label: Messages.text(CsfleUi.master-labels[2]); text <=> CsfleUi.mk2; }
+        }
+        if CsfleUi.master-labels.length > 3: HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            if CsfleUi.master-labels.length > 3: MasterField { label: Messages.text(CsfleUi.master-labels[3]); text <=> CsfleUi.mk3; }
+            if CsfleUi.master-labels.length > 4: MasterField { label: Messages.text(CsfleUi.master-labels[4]); text <=> CsfleUi.mk4; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            Button { text: @tr("csfle_create_key_btn" => "Create key"); enabled: !CsfleUi.busy; clicked => { CsfleUi.create-key(); } }
+        }
+        Text { text: @tr("csfle_encrypt_title" => "Encrypt field"); color: Theme.fg; font-weight: 600; }
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            Text { text: @tr("csfle_key" => "Key"); color: Theme.muted; vertical-alignment: center; }
+            ComboBox { width: 14 * Theme.rem; model: CsfleUi.key-names; current-index <=> CsfleUi.key-index; accessible-label: @tr("csfle_key" => "Key"); }
+            Text { text: @tr("csfle_algorithm" => "Algorithm"); color: Theme.muted; vertical-alignment: center; }
+            CheckBox { text: @tr("csfle_alg_deterministic" => "Deterministic (same value, same ciphertext; equality can be queried)"); checked <=> CsfleUi.deterministic; }
+        }
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            LineEdit { horizontal-stretch: 1; text <=> CsfleUi.value; placeholder-text: "\"value\" / { \"$numberInt\": \"7\" }"; accessible-label: "value (Extended JSON)"; }
+            Button { text: @tr("csfle_encrypt_btn" => "Encrypt"); primary: true; enabled: CsfleUi.value != "" && CsfleUi.key-index >= 0 && !CsfleUi.busy; clicked => { CsfleUi.encrypt(); } }
+        }
+        if CsfleUi.encrypt-error.key + CsfleUi.encrypt-error.arg != "": ErrorStrip { text: Messages.text(CsfleUi.encrypt-error); }
+        if CsfleUi.result != "": LineEdit { read-only: true; text: CsfleUi.result; accessible-label: @tr("csfle_encrypted_badge" => "Encrypted"); }
+    }
+    Rectangle { vertical-stretch: 1; }
+}

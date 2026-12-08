@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::field_info::ChipValueType;
 use crate::filter_chips::{Chip, ChipOp};
-use crate::js_compat::{iso_from_ms, js_to_number, stringify};
+use crate::js::{iso_from_ms, js_to_number, stringify};
 use crate::local_time::{local_civil, local_fields, parse_date_local, LocalCivil, OffsetFn};
 
 /// Operators that take no value.

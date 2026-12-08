@@ -1,8 +1,7 @@
 //! Validate a user filter and splice single-field conditions into it. Port of `filter.ts`.
 use serde_json::{json, Value};
 
-use crate::js::{trim, trim_end};
-use crate::js_compat::stringify;
+use crate::js::{trim, trim_end, stringify};
 use crate::mongosh_literal::parse_mongosh_value;
 
 /// What a bare `ISODate()` in a typed filter resolves to: the system clock, as in 0.6.0.

@@ -2,28 +2,19 @@
 //! `completion`, `search`, `editor`, `theme`) plus a Slint widget (`ui/code_editor.slint`) and
 //! its host-independent glue (`widget`).
 //!
-//! # Using the widget from another crate (host recipe)
+//! # Host recipe
 //!
 //! Slint generates distinct Rust types per crate, so the widget's public `.slint` interface uses
 //! only builtin and anonymous struct types (Rust tuples, see the `widget::*Row` aliases) and the
 //! glue reaches the host's generated component only through [`widget::EditorView`].
 //!
-//! 1. `Cargo.toml` of the host: depend on `lumio-editor` and `slint`; build-depend on
-//!    `slint-build`. This crate declares `links = "lumio_editor"`, so the host's build script
-//!    receives the widget's `.slint` directory as `DEP_LUMIO_EDITOR_UI_DIR`.
-//! 2. `build.rs` of the host:
-//!    ```ignore
-//!    let ui_dir = std::env::var_os("DEP_LUMIO_EDITOR_UI_DIR").expect("lumio-editor is a dependency");
-//!    let config = slint_build::CompilerConfiguration::new().with_library_paths(
-//!        std::collections::HashMap::from([("lumio-editor".to_string(), ui_dir.into())]),
-//!    );
-//!    slint_build::compile_with_config("ui/app.slint", config).unwrap();
-//!    ```
-//! 3. In the host's `.slint`: `import { CodeEditor } from "@lumio-editor/code_editor.slint";`,
+//! 1. Depend on `lumio-editor`; its `links = "lumio_editor"` hands the host's build script
+//!    `DEP_LUMIO_EDITOR_UI_DIR`, to be registered as the `lumio-editor` Slint library path.
+//! 2. In the host's `.slint`: `import { CodeEditor } from "@lumio-editor/code_editor.slint";`,
 //!    place `editor := CodeEditor { }` and forward its interface on the component Rust sees,
 //!    with the `editor-` prefix (copy the marked block of `demo/editor_demo.slint`; typeless
 //!    `property x <=> editor.y;` declarations keep the anonymous types in one place).
-//! 4. In Rust: `let editor = lumio_editor::attach_code_editor!(&ui, AppWindow, text, theme);`
+//! 3. In Rust: `let editor = lumio_editor::attach_code_editor!(&ui, AppWindow, text, theme);`
 //!    then `editor.on_host_command(..)`, `editor.on_change(..)`, `editor.set_text(..)`.
 //!
 //! A component with several editors (or another naming) implements [`widget::EditorView`] for a
