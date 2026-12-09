@@ -215,5 +215,9 @@
   "app_query_session_closed": {
     "en": "The session of this tab is closed — reconnect it to run the script.",
     "vi": "Phiên của tab này đã đóng — hãy kết nối lại để chạy script."
+  },
+  "app_tab_watch_deployment": {
+    "en": "Watch: Whole deployment",
+    "vi": "Theo dõi: Toàn bộ server"
   }
 }

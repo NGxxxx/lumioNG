@@ -30,9 +30,39 @@ pub fn sidebar_width(saved: Option<&str>) -> Option<f32> {
     Some(n.round().clamp(160.0, 600.0))
 }
 
+/// Height of the docked command log until dragged (0.6.0 `shell.logHeight`; not persisted).
+pub const LOG_HEIGHT_DEFAULT: f32 = 140.0;
+
+/// The dock height after a drag: 60–500 px, rounded (0.6.0 `setLogHeight`).
+pub fn log_height(h: f32) -> f32 {
+    if h.is_finite() {
+        h.round().clamp(60.0, 500.0)
+    } else {
+        LOG_HEIGHT_DEFAULT
+    }
+}
+
 /// prefs.json key of the saved-queries panel's open state (0.6.0 `SQ_OPEN_KEY`, values `"true"` /
-/// `"false"`; rulings 68, 303).
+/// `"false"`; r422).
 pub const SAVED_QUERIES_OPEN_PREF_KEY: &str = "saved-queries-open";
+
+/// prefs.json key of the panel's body height in px (0.6.0 `SQ_HEIGHT_KEY`).
+pub const SAVED_QUERIES_HEIGHT_PREF_KEY: &str = "saved-queries-height-px";
+
+const SAVED_QUERIES_HEIGHT_DEFAULT: f32 = 180.0;
+
+/// The panel body height after a drag: 80–500 px, rounded (0.6.0 `setSavedQueriesHeight`).
+pub fn clamp_saved_queries_height(h: f32) -> f32 {
+    h.round().clamp(80.0, 500.0)
+}
+
+/// The saved height: finite and > 0 clamped to 80–500, else 180 (0.6.0 `readSavedQueriesHeight`).
+pub fn saved_queries_height(saved: Option<&str>) -> f32 {
+    match saved.and_then(|s| s.trim().parse::<f32>().ok()) {
+        Some(n) if n.is_finite() && n > 0.0 => clamp_saved_queries_height(n),
+        _ => SAVED_QUERIES_HEIGHT_DEFAULT,
+    }
+}
 
 /// Whether the saved-queries panel starts open: anything but `"false"` (0.6.0 `readSavedQueriesOpen`).
 pub fn saved_queries_open(saved: Option<&str>) -> bool {
@@ -167,6 +197,21 @@ pub fn init(ui: &AppWindow, prefs: &Arc<Prefs>) {
     ui.on_quit(quit_now);
 
     let g = ui.global::<ShellUi>();
+    g.set_saved_queries_open(saved_queries_open(prefs.get(SAVED_QUERIES_OPEN_PREF_KEY).as_deref()));
+    g.set_saved_queries_height(saved_queries_height(prefs.get(SAVED_QUERIES_HEIGHT_PREF_KEY).as_deref()));
+    g.on_clamp_saved_queries_height(clamp_saved_queries_height);
+    let (p, weak) = (prefs.clone(), ui.as_weak());
+    g.on_toggle_saved_queries(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let g = ui.global::<ShellUi>();
+        let open = !g.get_saved_queries_open();
+        g.set_saved_queries_open(open);
+        p.set(SAVED_QUERIES_OPEN_PREF_KEY, if open { "true" } else { "false" });
+    });
+    let p = prefs.clone();
+    g.on_saved_queries_resized(move |h| p.set(SAVED_QUERIES_HEIGHT_PREF_KEY, &clamp_saved_queries_height(h).to_string()));
+    g.set_log_height(LOG_HEIGHT_DEFAULT);
+    g.on_clamp_log_height(log_height);
     if let Some(c) = lumio_domain::commands::shortcut("view.commandPalette") {
         g.set_palette_combo(lumio_domain::shortcuts::format_combo(c, current_platform()).into());
     }
@@ -299,6 +344,42 @@ mod tests {
         assert!(saved_queries_open(Some("true")));
         assert!(saved_queries_open(Some("")));
         assert!(!saved_queries_open(Some("false")));
+    }
+
+    // shell.test.ts "command log": closed by default at 140 px (the window's `log-open` / `log-height`
+    // defaults are asserted in `server::ui_tests::tools_flow`).
+    #[test]
+    fn the_command_log_starts_closed() {
+        assert_eq!(LOG_HEIGHT_DEFAULT, 140.0);
+        assert_eq!(log_height(LOG_HEIGHT_DEFAULT), 140.0);
+    }
+
+    #[test]
+    fn log_height_clamps_to_60_500() {
+        assert_eq!(log_height(10.0), 60.0);
+        assert_eq!(log_height(9999.0), 500.0);
+        assert_eq!(log_height(200.4), 200.0);
+        assert_eq!(log_height(f32::NAN), 140.0);
+    }
+
+    // shell.test.ts "saved queries section".
+    #[test]
+    fn defaults_open_with_height_180() {
+        assert!(saved_queries_open(None));
+        assert_eq!(saved_queries_height(None), 180.0);
+        for bad in ["", "abc", "0", "-5", "NaN", "inf"] {
+            assert_eq!(saved_queries_height(Some(bad)), 180.0, "{bad}");
+        }
+        assert_eq!(saved_queries_height(Some("240")), 240.0);
+        assert_eq!(saved_queries_height(Some("20")), 80.0);
+    }
+
+    #[test]
+    fn height_clamps_80_500_and_persists() {
+        assert_eq!(clamp_saved_queries_height(20.0), 80.0);
+        assert_eq!(clamp_saved_queries_height(900.0), 500.0);
+        assert_eq!(clamp_saved_queries_height(240.6), 241.0);
+        // `toggle_flips_and_persists` and the written pref values: `query::ui_tests::query_tab_flow`.
     }
 
     #[test]

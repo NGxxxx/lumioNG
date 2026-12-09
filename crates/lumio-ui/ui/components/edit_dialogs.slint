@@ -1,22 +1,22 @@
 // Collection editing UI: cell edit dialog, delete confirmation (confirm policy: typed name when
 // required), discard / undo-conflict questions, pending-edits bar and the DocPeek drawer. State in CollUi.
-import { Button, LineEdit, TextEdit, ListView } from "std-widgets.slint";
+import { Button, LineEdit, TextEdit, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { CollUi, PeekData, PeekField } from "../coll_ui.slint";
 import { Messages } from "../messages.slint";
-import { Modal } from "modal.slint";
+import { Modal, ModalFooter, DialogButton } from "modal.slint";
 import { ConfirmDialog } from "dialogs.slint";
 
 export component EditValueDialog inherits Modal {
     title: @tr("grid_edit_value_title" => "Edit value");
-    card-width: CollUi.edit-multiline ? 36 * Theme.rem : 26 * Theme.rem;
+    card-width: CollUi.edit-multiline ? 36 * Theme.rem : 26.25 * Theme.rem;
     dismiss => { CollUi.edit-open = false; }
     enter => { if !CollUi.edit-multiline { CollUi.edit-commit(CollUi.edit-text); } }
 
     Text {
         text: CollUi.edit-path;
         color: Theme.muted;
-        font-family: "monospace";
+        font-family: Theme.mono;
     }
     if !CollUi.edit-multiline: LineEdit {
         text <=> CollUi.edit-text;
@@ -33,14 +33,12 @@ export component EditValueDialog inherits Modal {
         color: Theme.error;
         wrap: word-wrap;
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { CollUi.edit-open = false; }
         }
-        Button {
+        DialogButton {
             text: @tr("toolbar_save" => "Save");
             primary: true;
             clicked => { CollUi.edit-commit(CollUi.edit-text); }
@@ -69,16 +67,14 @@ export component DeleteDocsDialog inherits Modal {
         accessible-label: @tr("destructive_type_prompt" => "Type {0} to confirm", CollUi.delete-expected);
         edited(t) => { root.typed = t; }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { CollUi.delete-open = false; }
         }
-        Button {
+        DialogButton {
             text: Messages.text(CollUi.delete-action);
-            primary: true;
+            danger: true;
             enabled: root.ok;
             clicked => { CollUi.delete-confirm(); }
         }
@@ -131,6 +127,21 @@ export component CollOverlays inherits Rectangle {
         width: root.width;
         height: root.height;
     }
+    if CollUi.edit-blur-pending: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: @tr("result_table_unsaved_edit_title" => "Save changes?");
+        message: @tr("result_table_unsaved_edit_message" => "This cell was edited. Save the change before leaving it?");
+        confirm-label: @tr("common_save" => "Save");
+        dismiss => {
+            CollUi.edit-blur-pending = false;
+            CollUi.edit-blur-discard();
+        }
+        confirm => {
+            CollUi.edit-blur-pending = false;
+            CollUi.edit-blur-save();
+        }
+    }
     if CollUi.discard-confirm-open: ConfirmDialog {
         width: root.width;
         height: root.height;
@@ -166,22 +177,38 @@ export component PeekButton inherits Rectangle {
     in property <bool> on;
     in property <bool> danger;
     in property <bool> primary;
+    // `.icon`: borderless 1.75rem, muted, `--menu-hover` on hover / on.
+    in property <bool> ghost;
+    // SVG path (16×16 viewbox) drawn instead of the text (0.6.0 header icons).
+    in property <string> icon;
     callback clicked();
-    min-width: t.preferred-width + 0.875 * Theme.rem;
-    height: 1.625 * Theme.rem;
+    // 0.6.0 drawer `.btn`: 1.875rem, `--c-surface1` border on `--hover`; primary `--run`; danger
+    // transparent with a red-tinted border.
+    min-width: root.ghost ? 1.75 * Theme.rem : t.preferred-width + 1.5 * Theme.rem;
+    height: root.ghost ? 1.75 * Theme.rem : 1.875 * Theme.rem;
     border-radius: Theme.radius;
-    border-width: root.primary ? 0 : 1px;
-    border-color: root.danger ? Theme.error : Theme.border;
-    background: root.primary ? (root.enabled ? Theme.accent : Theme.hover) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : transparent;
-    opacity: root.enabled ? 1 : 0.5;
+    border-width: root.primary || root.ghost ? 0 : 1px;
+    border-color: root.danger ? Theme.danger.mix(Theme.surface1, 0.35) : Theme.surface1;
+    background: root.primary ? (ta.has-hover ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : root.danger || root.ghost ? transparent : Theme.hover;
+    opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+    property <color> fg: root.primary ? Theme.on-accent : root.danger ? Theme.danger : root.ghost ? (root.on ? Theme.accent : ta.has-hover ? Theme.fg : Theme.muted) : Theme.fg;
+    if root.icon != "": Path {
+        width: 14px;
+        height: 14px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: root.fg;
+        stroke-width: 1.4px;
+    }
     t := Text {
-        text: root.text;
-        color: root.primary ? Theme.on-accent : root.danger ? Theme.error : Theme.fg;
-        font-size: Theme.font-size * 0.92;
+        text: root.icon != "" ? "" : root.text;
+        color: root.fg;
+        font-weight: root.primary ? 600 : Theme.fw;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -190,6 +217,26 @@ export component PeekButton inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
+}
+
+// A drawer tab: muted text, the active one `--fg` with a 2px accent underline.
+component PeekTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    width: t.preferred-width;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    t := Text {
+        text: root.text;
+        color: root.active ? Theme.fg : Theme.muted;
+        font-size: Theme.font-size * 12.5 / 13;
+        vertical-alignment: center;
+    }
+    if root.active: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 // DocPeek drawer: view a document as fields or JSON, edit it as JSON with the
@@ -209,13 +256,13 @@ export component DocPeekDrawer inherits Rectangle {
 
     property <bool> bulk: root.data.selection > 1 && root.data.changes.length == 0 && !root.data.is-ref;
 
+    // 0.6.0 `.drawer`: popover, a `--c-surface1` rule on the left, a shadow while floating.
     background: Theme.popover;
-    border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: root.data.pinned ? 0 : 24px;
+    drop-shadow-blur: root.data.pinned ? 0 : 32px;
     drop-shadow-color: #0000002e;
     accessible-role: groupbox;
     accessible-label: @tr("peek_title" => "Document");
+    Rectangle { x: 0; width: 1px; background: Theme.surface1; }
 
     // Esc closes (asks first with unsaved edits); Backspace / Alt+Left goes back along the reference trail.
     FocusScope {
@@ -239,8 +286,8 @@ export component DocPeekDrawer inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 0.875 * Theme.rem;
                     padding-right: 0.375 * Theme.rem;
-                    padding-top: 0.5 * Theme.rem;
-                    padding-bottom: 0.5 * Theme.rem;
+                    padding-top: 0.4375 * Theme.rem;
+                    padding-bottom: 0.4375 * Theme.rem;
                     spacing: 0.375 * Theme.rem;
                     Text {
                         text: @tr("peek_title" => "Document");
@@ -258,7 +305,8 @@ export component DocPeekDrawer inherits Rectangle {
                         id-text := Text {
                             text: root.data.short-id;
                             color: id-ta.has-hover ? Theme.fg : Theme.muted;
-                            font-size: Theme.font-size * 0.92;
+                            font-family: Theme.mono;
+                            font-size: Theme.font-size * 11.5 / 13;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
@@ -266,17 +314,22 @@ export component DocPeekDrawer inherits Rectangle {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if !root.data.is-ref && root.data.text != "": PeekButton {
+                        ghost: true;
                         text: "⧉";
+                        icon: "M9.5 2.5 H13.5 V6.5 M13.5 2.5 L8 8 M11.5 9.5 V13.5 H2.5 V4.5 H6.5";
                         label: @tr("peek_open_tab" => "Open in tab");
                         clicked => { root.action("open-tab"); }
                     }
                     PeekButton {
+                        ghost: true;
                         text: "📌";
+                        icon: "M6 2.5 H10 M7 2.5 V6.5 L4.5 9.5 H11.5 L9 6.5 V2.5 M8 9.5 V14";
                         label: root.data.pinned ? @tr("peek_unpin" => "Unpin") : @tr("peek_pin" => "Pin");
                         on: root.data.pinned;
                         clicked => { root.action(root.data.pinned ? "unpin" : "pin"); }
                     }
                     PeekButton {
+                        ghost: true;
                         text: "×";
                         label: @tr("peek_close" => "Close");
                         clicked => { root.action("close"); }
@@ -330,18 +383,26 @@ export component DocPeekDrawer inherits Rectangle {
                 Rectangle { vertical-stretch: 1; }
             }
 
-            if !root.bulk && !root.data.edit: HorizontalLayout {
-                padding-left: 0.625 * Theme.rem;
-                padding-top: 0.375 * Theme.rem;
-                spacing: 0.25 * Theme.rem;
-                alignment: start;
-                PeekButton { text: @tr("peek_fields" => "Fields"); on: root.data.tab == 0; clicked => { root.action("tab-fields"); } }
-                PeekButton { text: "JSON"; on: root.data.tab == 1; clicked => { root.action("tab-json"); } }
+            // `.tabs`: underline tabs (2.125rem, 1rem apart, 0.78125rem), a rule under the row.
+            if !root.bulk && !root.data.edit: Rectangle {
+                height: 2.125 * Theme.rem;
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                HorizontalLayout {
+                    padding-left: 0.875 * Theme.rem;
+                    spacing: 1 * Theme.rem;
+                    alignment: start;
+                    PeekTab { text: @tr("peek_fields" => "Fields"); active: root.data.tab == 0; clicked => { root.action("tab-fields"); } }
+                    PeekTab { text: "JSON"; active: root.data.tab == 1; clicked => { root.action("tab-json"); } }
+                }
             }
 
+            // `.body`: 0.375rem 0.875rem 0.875rem.
             if !root.bulk: VerticalLayout {
                 vertical-stretch: 1;
-                padding: 0.5 * Theme.rem;
+                padding-top: 0.375 * Theme.rem;
+                padding-left: 0.875 * Theme.rem;
+                padding-right: 0.875 * Theme.rem;
+                padding-bottom: 0.875 * Theme.rem;
                 spacing: 0.375 * Theme.rem;
                 if root.data.selection > 1: Text {
                     text: @tr("peek_still_editing" => "You're still editing this document — save or discard to act on the selection.");
@@ -388,22 +449,36 @@ export component DocPeekDrawer inherits Rectangle {
                 if !root.data.loading && !root.data.edit && root.data.tab == 1 && root.data.text != "": VerticalLayout {
                     vertical-stretch: 1;
                     spacing: 0.25 * Theme.rem;
-                    HorizontalLayout {
-                        alignment: end;
-                        PeekButton { text: @tr("cell_copy" => "Copy"); clicked => { root.action("copy"); } }
-                    }
-                    TextEdit {
+                    // `pre` (mono 0.75rem) with the Copy button over its top right corner.
+                    Rectangle {
                         vertical-stretch: 1;
-                        read-only: true;
-                        text: root.data.text;
-                        font-size: Theme.font-size * 0.95;
-                        accessible-label: "JSON";
+                        ScrollView {
+                            json-text := TextInput {
+                                width: max(self.preferred-width, parent.visible-width);
+                                text: root.data.text;
+                                read-only: true;
+                                single-line: false;
+                                wrap: word-wrap;
+                                color: Theme.fg;
+                                font-family: Theme.mono;
+                                font-size: Theme.font-size * 12 / 13;
+                                selection-background-color: Theme.text-selection;
+                                accessible-label: "JSON";
+                            }
+                        }
+                        PeekButton {
+                            width: self.min-width;
+                            x: parent.width - self.width - 0.75 * Theme.rem;
+                            y: 0.375 * Theme.rem;
+                            text: @tr("cell_copy" => "Copy");
+                            clicked => { root.action("copy"); }
+                        }
                     }
                 }
                 if !root.data.loading && !root.data.edit && root.data.tab == 0: ListView {
                     vertical-stretch: 1;
                     for f[i] in root.data.fields: Rectangle {
-                        height: 1.5 * Theme.rem;
+                        height: 1.75 * Theme.rem;
                         background: row-ta.has-hover ? Theme.row-hover : transparent;
                         accessible-role: list-item;
                         accessible-label: f.key;
@@ -419,13 +494,23 @@ export component DocPeekDrawer inherits Rectangle {
                             spacing: 0.375 * Theme.rem;
                             Text {
                                 text: (f.expandable ? (f.open ? "▾ " : "▸ ") : "") + f.key;
-                                color: Theme.th-fg;
+                                color: Theme.muted;
+                                font-size: Theme.font-size * 12.5 / 13;
                                 vertical-alignment: center;
-                                min-width: 4 * Theme.rem;
+                                overflow: elide;
+                                width: max(6 * Theme.rem, parent.width * 0.4);
                             }
                             Text {
                                 text: f.value;
-                                color: f.expandable ? Theme.muted : Theme.fg;
+                                color: f.expandable ? Theme.muted
+                                    : f.ty == "string" ? Theme.ok-fg
+                                    : f.ty == "int" || f.ty == "long" || f.ty == "double" || f.ty == "decimal" ? Theme.accent
+                                    : f.ty == "bool" ? Theme.pink
+                                    : f.ty == "null" ? Theme.overlay2
+                                    : Theme.fg;
+                                font-italic: f.ty == "null";
+                                font-family: Theme.mono;
+                                font-size: Theme.font-size * 12 / 13;
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
@@ -447,11 +532,13 @@ export component DocPeekDrawer inherits Rectangle {
                             }
                             Text {
                                 text: f.ty;
-                                color: Theme.placeholder;
-                                font-size: Theme.font-size * 0.8;
+                                color: Theme.overlay1;
+                                font-family: Theme.mono;
+                                font-size: Theme.font-size * 10.5 / 13;
                                 vertical-alignment: center;
                             }
                         }
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row-divider; }
                     }
                 }
             }
@@ -506,29 +593,33 @@ export component DocPeekDrawer inherits Rectangle {
                     PeekButton { text: @tr("peek_stay" => "Stay"); clicked => { root.action("confirm-stay"); } }
                 }
             }
+            // `footer`: 0.625rem 0.875rem, 0.5rem gap, the buttons share the width (Delete keeps its own).
             if !root.bulk && root.data.confirm == 0 && root.data.text != "": Rectangle {
-                height: 2.625 * Theme.rem;
+                height: 3.125 * Theme.rem + 1px;
                 Rectangle { y: 0; height: 1px; background: Theme.border; }
                 HorizontalLayout {
-                    padding-left: 0.625 * Theme.rem;
-                    padding-right: 0.625 * Theme.rem;
-                    padding-top: 0.5 * Theme.rem;
-                    padding-bottom: 0.5 * Theme.rem;
-                    spacing: 0.375 * Theme.rem;
-                    alignment: start;
+                    padding-left: 0.875 * Theme.rem;
+                    padding-right: 0.875 * Theme.rem;
+                    padding-top: 0.625 * Theme.rem + 1px;
+                    padding-bottom: 0.625 * Theme.rem;
+                    spacing: 0.5 * Theme.rem;
                     if root.data.edit: PeekButton {
+                        horizontal-stretch: 1;
+                        min-width: 0; preferred-width: 1px;
                         text: @tr("peek_save" => "Save");
                         primary: true;
                         enabled: !root.data.saving && root.data.can-save;
                         clicked => { root.action("save"); }
                     }
-                    if root.data.edit: PeekButton { text: @tr("peek_discard" => "Discard"); clicked => { root.action("discard"); } }
-                    if !root.data.edit && root.data.can-edit: PeekButton { text: @tr("peek_edit" => "Edit"); clicked => { root.action("edit"); } }
+                    if root.data.edit: PeekButton { horizontal-stretch: 1; min-width: 0; preferred-width: 1px; text: @tr("peek_discard" => "Discard"); clicked => { root.action("discard"); } }
+                    if !root.data.edit && root.data.can-edit: PeekButton { horizontal-stretch: 1; min-width: 0; preferred-width: 1px; text: @tr("peek_edit" => "Edit"); clicked => { root.action("edit"); } }
                     if !root.data.edit && root.data.is-ref: PeekButton {
+                        horizontal-stretch: 1;
+                        min-width: 0; preferred-width: 1px;
                         text: @tr("ref_open_tab" => "Open in {0} tab", root.data.ref-coll);
                         clicked => { root.action("open-ref-tab"); }
                     }
-                    if !root.data.edit && !root.data.is-ref && root.data.can-duplicate: PeekButton { text: @tr("peek_duplicate" => "Duplicate"); clicked => { root.action("duplicate"); } }
+                    if !root.data.edit && !root.data.is-ref && root.data.can-duplicate: PeekButton { horizontal-stretch: 1; min-width: 0; preferred-width: 1px; text: @tr("peek_duplicate" => "Duplicate"); clicked => { root.action("duplicate"); } }
                     if !root.data.edit && !root.data.is-ref && root.data.can-edit: PeekButton {
                         text: @tr("peek_delete" => "Delete");
                         danger: true;

@@ -1,25 +1,116 @@
-// Tab strip: Welcome (not closable) + one tab per opened collection. Rust owns the list and the
-// current index (controllers/collection_tabs.rs); this only renders and reports clicks.
+// The one tab strip (port of TabBar.svelte): the non-closable destination tab of the focused session,
+// a divider, the scrollable work tabs (query, watch, compare) and "+". State: NavUi (controllers/nav_ctl.rs).
 import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
 import { Tooltip } from "tooltip.slint";
+import { NavUi, WorkTabItem } from "../nav_ui.slint";
 
-export struct TabItem {
-    // Empty for the Welcome tab, whose title is translated here.
-    title: string,
-    closable: bool,
-    // Colour of the tab's session (collection tabs).
-    color: color,
-    has-color: bool,
+component PageIcon inherits Path {
+    in property <string> page;
+    in property <color> color;
+    width: 13px;
+    height: 13px;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: root.color;
+    stroke-width: 1.2px;
+    commands: root.page == "host" ? "M3 2.5h10a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1zM3 9.5h10a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z"
+        : root.page == "database" ? "M3 3.5a5 2 0 1 0 10 0a5 2 0 1 0-10 0M3 3.5v9c0 1.1 2.2 2 5 2s5-.9 5-2v-9"
+        : "M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM2 6h12M6.5 6v7.5";
+}
+
+component Pill inherits Rectangle {
+    in property <bool> active;
+    in property <bool> hovered;
+    height: 1.625 * Theme.rem;
+    border-radius: Theme.radius;
+    background: root.active ? Theme.menu-hover : root.hovered ? Theme.hover : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.border;
+}
+
+component WorkTab inherits Pill {
+    in property <WorkTabItem> item;
+    in property <bool> selected;
+    property <string> title: Messages.text(root.item.title);
+    active: root.selected;
+    hovered: area.has-hover || close-area.has-hover;
+    max-width: 13.75 * Theme.rem;
+    accessible-role: tab;
+    accessible-label: root.title;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { NavUi.activate-work(root.item.id); }
+
+    area := TouchArea {
+        clicked => { NavUi.activate-work(root.item.id); }
+    }
+
+    HorizontalLayout {
+        padding-left: 0.625 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        spacing: 0.4375 * Theme.rem;
+
+        Rectangle {
+            width: 0.4375 * Theme.rem;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: root.item.dot;
+        }
+        // Watch: a hollow ring when paused, a red dot while recording.
+        if root.item.kind == "watch": Rectangle {
+            width: 0.4375 * Theme.rem;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            border-width: 1.5px;
+            border-color: root.item.recording ? Theme.danger : Theme.overlay0;
+            background: root.item.recording ? Theme.danger : transparent;
+        }
+        Text {
+            text: root.title;
+            color: root.selected ? Theme.tab-active-fg : root.hovered ? Theme.fg : Theme.muted;
+            font-size: 0.78125 * Theme.rem;
+            font-weight: root.selected ? 500 : Theme.fw;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 11.25 * Theme.rem;
+        }
+        Rectangle {
+            width: 1 * Theme.rem;
+            height: self.width;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-sm;
+            background: close-area.has-hover ? Theme.hover : transparent;
+            opacity: root.selected || root.hovered ? 1 : 0;
+            accessible-role: button;
+            accessible-label: @tr("tab_bar_close" => "Close tab");
+            accessible-action-default => { NavUi.close-work(root.item.id); }
+            Text {
+                text: "×";
+                font-size: 0.875 * Theme.rem;
+                color: close-area.has-hover ? Theme.fg : Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            close-area := TouchArea {
+                clicked => { NavUi.close-work(root.item.id); }
+            }
+        }
+    }
+
+    Tooltip {
+        text: root.item.session-label;
+        shown: area.has-hover;
+        below: true;
+        host-width: root.width;
+        host-height: root.height;
+    }
 }
 
 export component TabBar inherits Rectangle {
-    in property <[TabItem]> tabs;
-    in property <int> current;
-    callback select(int);
-    callback close(int);
-
-    height: 2.25 * Theme.rem;
-    background: Theme.app-bg;
+    height: 2.375 * Theme.rem;
+    background: Theme.panel;
 
     Rectangle {
         y: parent.height - 1px;
@@ -29,72 +120,92 @@ export component TabBar inherits Rectangle {
 
     HorizontalLayout {
         alignment: start;
-        spacing: 1px;
+        padding-left: 0.375 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        spacing: 0.125 * Theme.rem;
 
-        for item[i] in root.tabs: Rectangle {
-            background: i == root.current ? Theme.panel : (tab-area.has-hover ? Theme.hover : Theme.tab-inactive-bg);
+        if NavUi.page != "": Pill {
+            y: (parent.height - self.height) / 2;
+            active: NavUi.on-destination;
+            hovered: dest-area.has-hover;
+            max-width: 16 * Theme.rem;
             accessible-role: tab;
-            accessible-label: tab-title.text;
-
-            tab-area := TouchArea {
-                clicked => { root.select(i); }
+            accessible-label: NavUi.dest-label;
+            accessible-item-selected: NavUi.on-destination;
+            accessible-action-default => { NavUi.show-destination(); }
+            dest-area := TouchArea {
+                clicked => { NavUi.show-destination(); }
             }
-
             HorizontalLayout {
-                padding-left: 0.75 * Theme.rem;
-                padding-right: item.closable ? 0.375 * Theme.rem : 0.75 * Theme.rem;
-                spacing: 0.375 * Theme.rem;
-
-                if item.has-color: Rectangle {
-                    width: 0.5 * Theme.rem;
-                    height: self.width;
+                padding-left: 0.625 * Theme.rem;
+                padding-right: 0.625 * Theme.rem;
+                spacing: 0.4375 * Theme.rem;
+                PageIcon {
                     y: (parent.height - self.height) / 2;
-                    border-radius: self.width / 2;
-                    background: item.color;
+                    page: NavUi.page;
+                    color: NavUi.on-destination || dest-area.has-hover ? Theme.fg : Theme.muted;
                 }
-
-                tab-title := Text {
-                    text: item.title == "" ? @tr("app_welcome_tab" => "Welcome") : item.title;
-                    color: i == root.current ? Theme.fg : Theme.muted;
+                Text {
+                    text: NavUi.dest-label;
+                    color: NavUi.on-destination ? Theme.tab-active-fg : dest-area.has-hover ? Theme.fg : Theme.muted;
+                    font-size: 0.78125 * Theme.rem;
+                    font-weight: NavUi.on-destination ? 500 : Theme.fw;
                     vertical-alignment: center;
                     overflow: elide;
-                    max-width: 16 * Theme.rem;
-                }
-
-                if item.closable: Rectangle {
-                    width: 1.25 * Theme.rem;
-                    height: 1.25 * Theme.rem;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm;
-                    background: close-area.has-hover ? Theme.menu-hover : transparent;
-                    accessible-role: button;
-                    accessible-label: @tr("tab_bar_close" => "Close tab");
-
-                    Text {
-                        text: "×";
-                        color: Theme.muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    close-area := TouchArea {
-                        clicked => { root.close(i); }
-                    }
-
-                    Tooltip {
-                        text: @tr("tab_bar_close" => "Close tab");
-                        shown: close-area.has-hover;
-                        below: true;
-                        host-width: parent.width;
-                        host-height: parent.height;
-                    }
                 }
             }
+        }
 
+        if NavUi.page != "" && NavUi.work-tabs.length > 0: Rectangle {
+            width: 1px + 0.75 * Theme.rem;
             Rectangle {
-                y: parent.height - 2px;
-                height: 2px;
-                background: i == root.current ? Theme.tab-active-border : transparent;
+                x: 0.375 * Theme.rem;
+                width: 1px;
+                height: 1 * Theme.rem;
+                background: Theme.border;
+            }
+        }
+
+        // Shrinks, then scrolls, once the strip is full; "+" follows the last tab.
+        Flickable {
+            horizontal-stretch: 1;
+            max-width: row.preferred-width;
+            content-width: row.preferred-width;
+            // 0.6.0 `.work-tabs-inner { padding: 0.375rem 0 }`: the tabs sit centred in the 2.375rem strip.
+            row := HorizontalLayout {
+                padding-top: 0.375 * Theme.rem;
+                padding-bottom: 0.375 * Theme.rem;
+                spacing: 0.125 * Theme.rem;
+                for item[i] in NavUi.work-tabs: WorkTab {
+                    item: item;
+                    selected: i == NavUi.active-work;
+                }
+            }
+        }
+
+        Pill {
+            y: (parent.height - self.height) / 2;
+            width: 1.625 * Theme.rem;
+            hovered: new-area.has-hover;
+            accessible-role: button;
+            accessible-label: @tr("tab_bar_new_query" => "New aggregate query");
+            accessible-action-default => { NavUi.new-query(); }
+            Text {
+                text: "+";
+                font-size: 1 * Theme.rem;
+                color: new-area.has-hover ? Theme.fg : Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            new-area := TouchArea {
+                clicked => { NavUi.new-query(); }
+            }
+            Tooltip {
+                text: @tr("tab_bar_new_query" => "New aggregate query");
+                shown: new-area.has-hover;
+                below: true;
+                host-width: parent.width;
+                host-height: parent.height;
             }
         }
     }

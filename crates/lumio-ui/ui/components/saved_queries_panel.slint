@@ -1,0 +1,175 @@
+// Saved queries under the namespace tree (port of SavedQueriesPanel.svelte): a collapsible header with
+// "+", then the library tree. State lives in controllers/query (QueryUi.saved…); open / height in ShellUi.
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Messages } from "../messages.slint";
+import { ShellUi } from "shell_dialogs.slint";
+import { QueryUi } from "../screens/query/query_ui.slint";
+
+export component SavedQueriesPanel inherits Rectangle {
+    // Drag-and-drop move: the row being dragged, the row under the pointer
+    // (-1 = below the rows = the root), and whether the press turned into a drag.
+    property <int> drag-id: -1;
+    property <int> drop-row: -1;
+    property <bool> dragging;
+    property <length> row-h: 1.625 * Theme.rem;
+    property <length> header-h: 1.75 * Theme.rem;
+    height: root.header-h + (ShellUi.saved-queries-open ? ShellUi.saved-queries-height : 0px);
+    background: Theme.app-bg;
+
+    VerticalLayout {
+        // 0.6.0 `.sq-header`: inset pill, 9px caret, 11.5px title, "+" new root folder.
+        Rectangle {
+            height: root.header-h;
+            accessible-role: button;
+            accessible-label: @tr("saved_queries_title" => "Saved Queries");
+            accessible-expanded: ShellUi.saved-queries-open;
+            accessible-action-default => { ShellUi.toggle-saved-queries(); }
+            Rectangle {
+                x: 0.5 * Theme.rem;
+                width: parent.width - 0.875 * Theme.rem;
+                border-radius: Theme.radius;
+                background: head-ta.has-hover ? Theme.hover : transparent;
+            }
+            head-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { ShellUi.toggle-saved-queries(); }
+            }
+            HorizontalLayout {
+                padding-left: 0.875 * Theme.rem;
+                padding-right: 0.75 * Theme.rem;
+                spacing: 0.375 * Theme.rem;
+                Path {
+                    width: 9px;
+                    height: 9px;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 9;
+                    viewbox-height: 9;
+                    commands: ShellUi.saved-queries-open ? "M1.5 2L4.5 6L7.5 2z" : "M2 1.5L6 4.5L2 7.5z";
+                    fill: Theme.muted;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("saved_queries_title" => "Saved Queries");
+                    color: Theme.muted;
+                    font-size: 0.71875 * Theme.rem;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle {
+                    width: 1.125 * Theme.rem;
+                    height: 1.125 * Theme.rem;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: Theme.radius-sm;
+                    background: plus-ta.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: @tr("saved_queries_new_folder_title" => "New folder");
+                    accessible-action-default => { root.new-folder(); }
+                    Text { text: "+"; color: plus-ta.has-hover ? Theme.fg : Theme.overlay1; font-size: 0.875 * Theme.rem; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    plus-ta := TouchArea { clicked => { root.new-folder(); } }
+                }
+            }
+        }
+        if ShellUi.saved-queries-open: VerticalLayout {
+            vertical-stretch: 1;
+            if QueryUi.saved-error.key != "" || QueryUi.saved-error.arg != "": Text { text: Messages.text(QueryUi.saved-error); color: Theme.error; wrap: word-wrap; }
+            if QueryUi.saved.length == 0: HorizontalLayout {
+                padding: 0.5 * Theme.rem;
+                padding-left: 0.625 * Theme.rem;
+                Text { text: @tr("saved_queries_empty" => "No saved queries"); color: Theme.muted; }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for row[i] in QueryUi.saved: Rectangle {
+                    height: root.row-h;
+                    x: 0.5 * Theme.rem;
+                    width: parent.width - 0.875 * Theme.rem;
+                    border-radius: Theme.radius;
+                    border-width: root.dragging && root.drop-row == i && row.folder ? 1px : 0px;
+                    border-color: Theme.accent;
+                    background: root.dragging && root.drop-row == i && row.folder ? Theme.selected : row-ta.has-hover && !root.dragging ? Theme.hover : transparent;
+                    opacity: root.dragging && root.drag-id == row.id ? 0.5 : 1;
+                    accessible-role: button;
+                    accessible-label: row.name;
+                    accessible-action-default => { root.activate(row.id, row.folder); }
+                    row-ta := TouchArea {
+                        // A folder folds on a click; a query opens on a double-click (0.6.0).
+                        // `clicked` comes before the release's pointer event: a drag is not a click.
+                        clicked => { if row.folder && !root.dragging { QueryUi.saved-click(row.id); } }
+                        double-clicked => { if !row.folder && !root.dragging { QueryUi.saved-action(row.id, "open"); } }
+                        moved => {
+                            if self.pressed && (root.dragging || abs(self.mouse-y - self.pressed-y) > 4px || abs(self.mouse-x - self.pressed-x) > 4px) {
+                                root.dragging = true;
+                                root.drag-id = row.id;
+                                root.drop-row = Math.floor((parent.y + self.mouse-y) / root.row-h);
+                            }
+                        }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                                if root.dragging && e.kind == PointerEventKind.up {
+                                    QueryUi.saved-move(root.drag-id, root.drop-row);
+                                }
+                                root.dragging = false;
+                                root.drag-id = -1;
+                                root.drop-row = -1;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 0.5 * Theme.rem + row.depth * 0.875 * Theme.rem;
+                        padding-right: 0.375 * Theme.rem;
+                        spacing: 0.375 * Theme.rem;
+                        // 0.6.0 icons: a warn-filled folder (open: back panel + tilted flap), a lined page.
+                        Rectangle {
+                            width: 12px;
+                            if row.folder && row.expanded: Path {
+                                width: 12px; height: 12px; y: (parent.height - self.height) / 2;
+                                viewbox-width: 16; viewbox-height: 16;
+                                commands: "M1.5 3.5h5l1.5 2h5.5v2h-12z";
+                                fill: Theme.warn; stroke: Theme.fg; stroke-width: 0.6px; opacity: 0.55;
+                            }
+                            if row.folder && row.expanded: Path {
+                                width: 12px; height: 12px; y: (parent.height - self.height) / 2;
+                                viewbox-width: 16; viewbox-height: 16;
+                                commands: "M3 7.5h12l-2.5 5H1.5z";
+                                fill: Theme.warn; stroke: Theme.fg; stroke-width: 0.6px; opacity: 0.85;
+                            }
+                            if row.folder && !row.expanded: Path {
+                                width: 12px; height: 12px; y: (parent.height - self.height) / 2;
+                                viewbox-width: 16; viewbox-height: 16;
+                                commands: "M1.5 3.5h5l1.5 2h6.5v7h-13z";
+                                fill: Theme.warn; stroke: Theme.fg; stroke-width: 0.6px; opacity: 0.85;
+                            }
+                            if !row.folder: Path {
+                                width: 12px; height: 12px; y: (parent.height - self.height) / 2;
+                                viewbox-width: 16; viewbox-height: 16;
+                                commands: "M3 1.5h7l3 3v10H3zM5.5 7h5M5.5 9.5h5M5.5 12h3";
+                                stroke: Theme.overlay2; stroke-width: 0.9px;
+                            }
+                        }
+                        Text { horizontal-stretch: 1; text: row.name; color: row-ta.has-hover ? Theme.fg : Theme.subtext1; overflow: elide; vertical-alignment: center; }
+                    }
+                    ContextMenuArea {
+                        Menu {
+                            if !row.folder: MenuItem { title: @tr("saved_queries_menu_open" => "Open"); activated => { QueryUi.saved-action(row.id, "open"); } }
+                            if row.folder: MenuItem { title: @tr("saved_queries_menu_new_folder" => "New folder"); activated => { QueryUi.saved-action(row.id, "new-folder"); } }
+                            MenuItem { title: @tr("saved_queries_menu_rename" => "Rename"); activated => { QueryUi.saved-action(row.id, "rename"); } }
+                            MenuItem { title: @tr("saved_queries_menu_delete" => "Delete"); activated => { QueryUi.saved-action(row.id, "delete"); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // "+": a root folder (opens the panel first, 0.6.0).
+    function new-folder() {
+        if !ShellUi.saved-queries-open { ShellUi.toggle-saved-queries(); }
+        QueryUi.saved-action(-1, "new-folder");
+    }
+    // Keyboard / accessibility activation of a row.
+    function activate(id: int, folder: bool) {
+        if folder { QueryUi.saved-click(id); } else { QueryUi.saved-action(id, "open"); }
+    }
+}

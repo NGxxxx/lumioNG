@@ -28,7 +28,7 @@ use crate::common::{ActionHandler, FnModel, GridAction, NavKey, RowNav};
 use crate::keys::{key_from_slint, GridKey};
 use crate::layout::{merge_order, present_in_order, resized_width, ColumnLayout, Hit};
 use crate::store::{DocRef, DocStore};
-use crate::types::{preview_style, CellData, EventData, EventKind, GridEvent, HeaderData, Mods, StateData};
+use crate::types::{preview_style, status_kind, CellData, EditData, EventData, EventKind, GridEvent, HeaderData, Mods, StateData};
 
 /// The persistable part of the table layout (the legacy `lumio.gridLayout.v1` entry has
 /// `hidden`, `pinned`, `widths`; `order` is new — column reorder did not exist in 0.6.0).
@@ -41,6 +41,17 @@ pub struct TableLayout {
 }
 
 type TzFn = Rc<dyn Fn(i64) -> i32>;
+
+/// The cell open in the inline editor (0.6.0 `editing` of kind "inline"): where, the text it started
+/// with, the text typed so far, and whether the host is writing it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InlineEdit {
+    pub row: usize,
+    pub path: String,
+    pub original: String,
+    pub text: String,
+    pub saving: bool,
+}
 
 /// Window-free state of the table (all logic; unit-testable without Slint models).
 pub struct TableCore {
@@ -64,6 +75,7 @@ pub struct TableCore {
     row_offset: usize,
     preview_max: usize,
     tz: TzFn,
+    editing: Option<InlineEdit>,
 }
 
 impl Default for TableCore {
@@ -87,6 +99,7 @@ impl Default for TableCore {
             row_offset: 0,
             preview_max: DEFAULT_PREVIEW_MAX,
             tz: Rc::new(|_| 0),
+            editing: None,
         }
     }
 }
@@ -121,6 +134,7 @@ struct Changes {
     sel: Vec<usize>,
     header: bool,
     state: bool,
+    edit: bool,
     actions: Vec<GridAction>,
 }
 
@@ -171,6 +185,21 @@ impl TableCore {
         &self.sort
     }
 
+    /// The cell open in the inline editor.
+    pub fn inline_edit(&self) -> Option<&InlineEdit> {
+        self.editing.as_ref()
+    }
+
+    pub fn edit_state(&self) -> EditData {
+        match &self.editing {
+            Some(e) => {
+                let col = self.layout.index_of(&e.path).map_or(-1, |c| c as i32);
+                (col, e.row as i32, e.saving, SharedString::from(e.text.as_str()))
+            }
+            None => (-1, -1, false, SharedString::new()),
+        }
+    }
+
     pub fn cursor_col(&self) -> Option<usize> {
         self.cursor_path.as_deref().and_then(|p| self.layout.index_of(p))
     }
@@ -188,6 +217,33 @@ impl TableCore {
 
     fn set_store(&mut self, store: Rc<DocStore>, schema: Option<&CollectionSchema>, max_depth: Option<usize>) {
         self.store = store;
+        // Row indices refer to the old page.
+        self.editing = None;
+        self.set_columns(schema, max_depth);
+        self.rows.nav = NavState::default();
+        // New page: back to the top-left; the bumped scroll-seq also makes the component report
+        // its real viewport (see `changed scroll-seq` in data_grid.slint).
+        self.rows.request_scroll(0.0, 0.0);
+        self.rebuild_overlay();
+        self.relayout();
+    }
+
+    /// The same page with some documents rewritten (an immediate cell edit): selection, scroll and
+    /// the open inline edit stay.
+    fn replace_store(&mut self, store: Rc<DocStore>, schema: Option<&CollectionSchema>, max_depth: Option<usize>) {
+        let before = self.store.len();
+        self.store = store;
+        self.set_columns(schema, max_depth);
+        let n = self.store.len();
+        // Indices are only kept for the same rows: a different row count drops the selection.
+        if n != before {
+            self.rows.nav = NavState::default();
+            self.editing = None;
+        }
+        self.relayout();
+    }
+
+    fn set_columns(&mut self, schema: Option<&CollectionSchema>, max_depth: Option<usize>) {
         // = merge_columns(schema, all docs): schema fields, then paths found only in the page
         // (the store scans its text for paths without parsing values).
         let mut fields = merge_columns(schema, &[]);
@@ -200,12 +256,6 @@ impl TableCore {
             let w = self.store.with_head(COLWIDTH_SAMPLE, |head| compute_column_widths(&missing, head));
             self.widths.extend(w);
         }
-        self.rows.nav = NavState::default();
-        // New page: back to the top-left; the bumped scroll-seq also makes the component report
-        // its real viewport (see `changed scroll-seq` in data_grid.slint).
-        self.rows.request_scroll(0.0, 0.0);
-        self.rebuild_overlay();
-        self.relayout();
     }
 
     fn rebuild_overlay(&mut self) {
@@ -228,8 +278,10 @@ impl TableCore {
         self.window = self.compute_window();
     }
 
+    /// The cell being edited always stays rendered (0.6.0 `columnWindow(…, editIdx)`).
     fn compute_window(&self) -> Range<usize> {
-        self.layout.window(self.rows.scroll_x, self.rows.viewport_w, self.cursor_col())
+        let keep = self.editing.as_ref().and_then(|e| self.layout.index_of(&e.path)).or_else(|| self.cursor_col());
+        self.layout.window(self.rows.scroll_x, self.rows.viewport_w, keep)
     }
 
     fn field(&self, path: &str) -> Option<&ColumnField> {
@@ -276,6 +328,7 @@ impl TableCore {
                 let value = get_by_segments(&doc, &self.segs[c]);
                 let p = preview_cell_local(value, self.preview_max, &*self.tz);
                 let (kind, right) = preview_style(&p);
+                let kind = status_kind(&l.paths[c], kind, &p.text);
                 let pending = id.as_ref().is_some_and(|id| self.pending_keys.contains(&pending_key(id, &l.paths[c])));
                 let follow = followable_value(&l.paths[c], value).is_some();
                 (c as i32, follow, kind, pending, c < l.pinned, right, SharedString::from(p.text), l.widths[c], l.xs[c])
@@ -461,9 +514,50 @@ impl TableCore {
                 }
                 true
             }
+            // Keys typed into the inline editor are its own (0.6.0: no grid shortcut while editing).
+            EventKind::Key if self.editing.is_some() => false,
             EventKind::Key => self.key(&e.text, e.mods, ch),
+            EventKind::EditCommit => {
+                let Some(ed) = self.editing.as_mut() else { return false };
+                if !ed.saving {
+                    ed.text = e.text.to_string();
+                    ch.actions.push(GridAction::CommitEdit { row: ed.row, path: ed.path.clone(), text: ed.text.clone(), advance: !e.mods.command() });
+                }
+                true
+            }
+            EventKind::EditCancel => {
+                if self.editing.as_ref().is_some_and(|ed| !ed.saving) {
+                    self.cancel_edit(ch);
+                }
+                true
+            }
+            EventKind::EditBlur => {
+                let Some(ed) = self.editing.as_mut() else { return false };
+                if ed.saving {
+                    return true;
+                }
+                ed.text = e.text.to_string();
+                if ed.text == ed.original {
+                    self.cancel_edit(ch);
+                } else {
+                    ch.actions.push(GridAction::EditBlurred { row: ed.row, path: ed.path.clone(), text: ed.text.clone() });
+                }
+                true
+            }
+            EventKind::EditChanged => {
+                if let Some(ed) = self.editing.as_mut() {
+                    ed.text = e.text.to_string();
+                }
+                true
+            }
             _ => false,
         }
+    }
+
+    fn cancel_edit(&mut self, ch: &mut Changes) {
+        self.editing = None;
+        ch.edit = true;
+        ch.actions.push(GridAction::CancelEdit);
     }
 
     fn key(&mut self, text: &str, mods: Mods, ch: &mut Changes) -> bool {
@@ -564,6 +658,7 @@ pub struct DataTableGrid {
     rows: Rc<FnModel<ModelRc<CellData>>>,
     selected: Rc<FnModel<bool>>,
     state: Rc<FnModel<StateData>>,
+    edit: Rc<FnModel<EditData>>,
     on_action: RefCell<Option<ActionHandler>>,
 }
 
@@ -591,12 +686,17 @@ impl DataTableGrid {
             let c = core.clone();
             FnModel::new(|| 1, move |r| (r == 0).then(|| c.borrow().state()))
         };
+        let edit = {
+            let c = core.clone();
+            FnModel::new(|| 1, move |r| (r == 0).then(|| c.borrow().edit_state()))
+        };
         Rc::new(DataTableGrid {
             core,
             header: Rc::new(VecModel::default()),
             rows: Rc::new(rows),
             selected: Rc::new(selected),
             state: Rc::new(state),
+            edit: Rc::new(edit),
             on_action: RefCell::new(None),
         })
     }
@@ -613,6 +713,10 @@ impl DataTableGrid {
     }
     pub fn state_model(&self) -> ModelRc<StateData> {
         ModelRc::from(self.state.clone())
+    }
+    /// One row: the cell open in the inline editor (`DataTable.edit`).
+    pub fn edit_model(&self) -> ModelRc<EditData> {
+        ModelRc::from(self.edit.clone())
     }
 
     /// Read access to the state (docs, layout, selection…).
@@ -650,6 +754,64 @@ impl DataTableGrid {
     pub fn set_store(&self, store: Rc<DocStore>, schema: Option<&CollectionSchema>, max_depth: Option<usize>) {
         self.core.borrow_mut().set_store(store, schema, max_depth);
         self.commit(Changes { reset: true, header: true, state: true, ..Changes::default() });
+    }
+
+    /// Same page, some documents rewritten (an immediate cell edit): keeps selection, scroll and the
+    /// open inline edit (dropped if the row count changed); columns follow the new documents.
+    pub fn replace_store(&self, store: Rc<DocStore>, schema: Option<&CollectionSchema>, max_depth: Option<usize>) {
+        self.core.borrow_mut().replace_store(store, schema, max_depth);
+        self.commit(Changes { rows_all: true, sel_all: true, header: true, state: true, edit: true, ..Changes::default() });
+    }
+
+    // ── inline cell editor (0.6.0 ResultGrid `celledit`) ───────────────────────────────────────
+
+    /// Opens the inline editor on `path` of `row` with `text`; the cell becomes the cursor cell.
+    pub fn begin_inline_edit(&self, row: usize, path: &str, text: &str) {
+        let mut ch = Changes { edit: true, ..Changes::default() };
+        {
+            let mut c = self.core.borrow_mut();
+            let n = c.store.len();
+            if row >= n {
+                return;
+            }
+            c.editing = Some(InlineEdit { row, path: path.to_string(), original: text.to_string(), text: text.to_string(), saving: false });
+            if c.rows.cursor() != Some(row) {
+                let next = lumio_domain::grid_nav::jump_to(&c.rows.nav, row as isize, n);
+                c.apply_nav(next, &mut ch);
+            }
+            match c.layout.index_of(path) {
+                Some(col) => c.set_cursor_col(col, &mut ch),
+                None => c.refresh_window(&mut ch),
+            }
+        }
+        self.commit(ch);
+    }
+
+    /// Closes the inline editor (written, staged, cancelled or the host moved on). No action.
+    pub fn end_inline_edit(&self) {
+        let open = self.core.borrow_mut().editing.take().is_some();
+        if open {
+            self.commit(Changes { edit: true, ..Changes::default() });
+        }
+    }
+
+    /// The host is writing the edit (the editor shows it and ignores keys meanwhile).
+    pub fn set_inline_edit_saving(&self, saving: bool) {
+        let changed = match self.core.borrow_mut().editing.as_mut() {
+            Some(e) if e.saving != saving => {
+                e.saving = saving;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.commit(Changes { edit: true, ..Changes::default() });
+        }
+    }
+
+    /// The cell open in the inline editor (row, path, typed text…).
+    pub fn inline_edit(&self) -> Option<InlineEdit> {
+        self.core.borrow().editing.clone()
     }
 
     /// Apply a saved layout (call before or after `set_docs`).
@@ -820,6 +982,10 @@ impl DataTableGrid {
         }
         if ch.state || ch.reset {
             self.state.changed(0);
+        }
+        // The edited column's display index follows layout changes.
+        if ch.edit || ch.header || ch.reset {
+            self.edit.changed(0);
         }
         if !ch.actions.is_empty() {
             if let Some(f) = self.on_action.borrow().as_ref() {

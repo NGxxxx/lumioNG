@@ -155,6 +155,8 @@ pub struct Palette {
     pub popover: Rgb,
     /// `--backdrop`: the modal backdrop colour and its alpha.
     pub backdrop: (Rgb, f32),
+    /// `--text-selection`: percent of the accent over the base.
+    pub text_selection: u8,
 }
 
 impl Palette {
@@ -196,6 +198,7 @@ pub const LIGHT: Palette = Palette {
     on_accent: Rgb::hex(0xffffff),
     popover: Rgb::hex(0xffffff),
     backdrop: (Rgb::hex(0x0a0b0d), 0.32),
+    text_selection: 26,
 };
 
 /// `:root[data-theme="mocha"]` in app.css (dark, the default theme).
@@ -231,6 +234,7 @@ pub const DARK: Palette = Palette {
     on_accent: Rgb::hex(0x0b0c0e),
     popover: Rgb::hex(0x16171a),
     backdrop: (Rgb::hex(0x050608), 0.62),
+    text_selection: 38,
 };
 
 /// The saved theme (prefs.json key [`ThemeKey::PREF_KEY`], values kept from 0.6.0).
@@ -406,6 +410,27 @@ pub struct Tokens {
     pub focus_ring: Rgb,
     pub placeholder: Rgb,
     pub backdrop: (Rgb, f32),
+    pub tab_active_fg: Rgb,
+    pub row_selected: Rgb,
+    pub text_selection: Rgb,
+    pub row_divider: Rgb,
+    pub text_strong: Rgb,
+    pub danger: Rgb,
+    pub warn: Rgb,
+    pub run: Rgb,
+    pub run_hover: Rgb,
+    // Primitives used directly by the 0.6.0 components (`var(--c-subtext1)`…).
+    pub subtext1: Rgb,
+    pub overlay2: Rgb,
+    pub overlay1: Rgb,
+    pub overlay0: Rgb,
+    pub surface1: Rgb,
+    // Value colours of the grids and type badges (`var(--c-pink)`…; green / blue / yellow / red are
+    // `ok_fg` / `accent` / `warn` / `danger`).
+    pub pink: Rgb,
+    pub mauve: Rgb,
+    pub teal: Rgb,
+    pub peach: Rgb,
 }
 
 impl Tokens {
@@ -440,6 +465,24 @@ impl Tokens {
             focus_ring: h(Hue::Blue),
             placeholder: h(Hue::Overlay0),
             backdrop: p.backdrop,
+            tab_active_fg: h(Hue::Text),
+            row_selected: h(Hue::Blue).mix(0.12, base),
+            text_selection: h(Hue::Blue).mix(f64::from(p.text_selection) / 100.0, base),
+            row_divider: h(Hue::Surface0).mix(0.75, base),
+            text_strong: h(Hue::Text),
+            danger: h(Hue::Red),
+            warn: h(Hue::Yellow),
+            run: h(Hue::Blue),
+            run_hover: h(Hue::Blue).mix(0.88, h(Hue::Text)),
+            subtext1: h(Hue::Subtext1),
+            overlay2: h(Hue::Overlay2),
+            overlay1: h(Hue::Overlay1),
+            overlay0: h(Hue::Overlay0),
+            surface1: h(Hue::Surface1),
+            pink: h(Hue::Pink),
+            mauve: h(Hue::Mauve),
+            teal: h(Hue::Teal),
+            peach: h(Hue::Peach),
         }
     }
 }
@@ -570,6 +613,30 @@ mod tests {
             // the same pairs as resolved app tokens
             let t = Tokens::of(p);
             assert!(contrast(t.error, t.error_bg) >= 4.5 && contrast(t.ok_fg, t.ok_bg) >= 4.5 && contrast(t.warn_fg, t.warn_bg) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn shell_tokens_follow_app_css() {
+        for (name, p, sel) in [("light", &LIGHT, 0.26), ("dark", &DARK, 0.38)] {
+            let (h, t) = (|x: Hue| p.get(x), Tokens::of(p));
+            let base = h(Hue::Base);
+            assert_eq!(t.tab_active_fg, h(Hue::Text), "{name}");
+            assert_eq!(t.text_strong, h(Hue::Text), "{name}");
+            assert_eq!(t.danger, h(Hue::Red), "{name}");
+            assert_eq!(t.warn, h(Hue::Yellow), "{name}");
+            assert_eq!(t.run, h(Hue::Blue), "{name}");
+            assert_eq!(t.run_hover, h(Hue::Blue).mix(0.88, h(Hue::Text)), "{name}");
+            assert_eq!(t.row_selected, h(Hue::Blue).mix(0.12, base), "{name}");
+            assert_eq!(t.row_divider, h(Hue::Surface0).mix(0.75, base), "{name}");
+            assert_eq!(t.text_selection, h(Hue::Blue).mix(sel, base), "{name}");
+            assert_eq!(
+                [t.subtext1, t.overlay2, t.overlay1, t.overlay0, t.surface1],
+                [h(Hue::Subtext1), h(Hue::Overlay2), h(Hue::Overlay1), h(Hue::Overlay0), h(Hue::Surface1)],
+                "{name}"
+            );
+            assert_eq!([t.pink, t.mauve, t.teal, t.peach], [h(Hue::Pink), h(Hue::Mauve), h(Hue::Teal), h(Hue::Peach)], "{name}");
+            assert_eq!([t.ok_fg, t.accent, t.warn, t.danger], [h(Hue::Green), h(Hue::Blue), h(Hue::Yellow), h(Hue::Red)], "{name}");
         }
     }
 

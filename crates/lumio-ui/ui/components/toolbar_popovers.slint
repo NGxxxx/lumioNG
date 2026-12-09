@@ -1,26 +1,31 @@
 // Sort editor and fields chooser of the collection toolbar. State in CollUi;
 // controllers/collection_tabs.rs applies the changes.
-import { Button, CheckBox } from "std-widgets.slint";
+import { BarButton, TinyCheck } from "../widgets.slint";
 import { Theme } from "../theme.slint";
 import { CollUi } from "../coll_ui.slint";
 
-// A small icon button of a popover row.
+// `.dd-ic`: 1.25rem × 1.125rem, `--gray-cf` border on `--th-grad-top`, 0.6875rem glyph.
 component IconButton inherits Rectangle {
     in property <string> text;
     in property <string> label;
     in property <bool> enabled: true;
+    in property <bool> danger;
     callback clicked();
-    width: 1.5 * Theme.rem;
-    height: 1.5 * Theme.rem;
+    width: 1.25 * Theme.rem;
+    height: 1.125 * Theme.rem;
     border-radius: Theme.radius-sm;
-    background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: ta.has-hover && root.enabled ? (root.danger ? Theme.error-bg : Theme.tab-inactive-bg) : Theme.bg;
+    opacity: root.enabled ? 1 : 0.35;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     Text {
         text: root.text;
-        color: root.enabled ? Theme.fg : Theme.muted;
+        color: ta.has-hover && root.danger ? Theme.error : Theme.subtext1;
+        font-size: Theme.font-size * 11 / 13;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -51,13 +56,23 @@ component PickRow inherits Rectangle {
     ta := TouchArea { clicked => { root.clicked(); } }
 }
 
+// `.dropdown`: popover, `--c-surface1` border, `--radius-lg`, `--shadow-sm`.
 component PopoverCard inherits Rectangle {
     background: Theme.popover;
     border-width: 1px;
-    border-color: Theme.border;
-    border-radius: Theme.radius;
-    drop-shadow-blur: 4px;
-    drop-shadow-color: #0003;
+    border-color: Theme.surface1;
+    border-radius: Theme.radius-lg;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #0006;
+}
+
+// `.drop-btn`: 1.875rem, 0.75rem text, `--c-surface1` border on `--hover`, `--c-subtext1`.
+component DropButton inherits BarButton {
+    height: 1.875 * Theme.rem;
+    font-size: Theme.font-size * 12 / 13;
+    fg: Theme.subtext1;
+    fill: Theme.hover;
+    hover-fill: Theme.menu-hover;
 }
 
 // "Sort name▲ +1 ▾": the sort keys in order with reverse / move / remove, "+ Add field", "Clear all".
@@ -66,7 +81,7 @@ export component SortPopoverButton {
     preferred-width: btn.preferred-width;
     min-height: btn.min-height;
     preferred-height: btn.preferred-height;
-    btn := Button {
+    btn := DropButton {
         width: root.width;
         height: root.height;
         text: @tr("result_table_sort_title" => "Sort") + CollUi.sort-summary + " ▾";
@@ -74,7 +89,7 @@ export component SortPopoverButton {
     }
     popup := PopupWindow {
         x: 0;
-        y: root.height;
+        y: root.height + 0.25 * Theme.rem;
         width: 20 * Theme.rem;
         close-policy: close-on-click-outside;
         PopoverCard {
@@ -87,11 +102,11 @@ export component SortPopoverButton {
                 }
                 for k[i] in CollUi.sort-keys: HorizontalLayout {
                     spacing: 0.25 * Theme.rem;
-                    Text { text: (i + 1) + "."; color: Theme.muted; vertical-alignment: center; }
+                    Text { width: 1 * Theme.rem; text: (i + 1) + "."; color: Theme.overlay1; vertical-alignment: center; }
                     Text {
                         text: k.path;
                         color: Theme.fg;
-                        font-family: "monospace";
+                        font-family: Theme.mono;
                         overflow: elide;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -116,13 +131,14 @@ export component SortPopoverButton {
                     IconButton {
                         text: "×";
                         label: @tr("result_table_sort_remove" => "Remove");
+                        danger: true;
                         clicked => { CollUi.sort-op("remove", k.path); }
                     }
                 }
+                if CollUi.sort-fields.length > 0: Rectangle { height: 1px; background: Theme.bg; }
                 if CollUi.sort-fields.length > 0: Text {
                     text: @tr("result_table_sort_add_field" => "+ Add field");
-                    color: Theme.muted;
-                    font-size: Theme.font-size * 0.85;
+                    color: Theme.fg;
                 }
                 if CollUi.sort-fields.length > 0: Flickable {
                     height: min(10 * Theme.rem, CollUi.sort-fields.length * 1.625 * Theme.rem);
@@ -134,12 +150,14 @@ export component SortPopoverButton {
                         clicked => { CollUi.sort-op("add", f); }
                     }
                 }
-                if CollUi.sort-keys.length > 0: HorizontalLayout {
-                    alignment: start;
-                    Button {
-                        text: @tr("result_table_sort_clear_all" => "Clear all");
-                        clicked => { CollUi.sort-op("clear", ""); }
-                    }
+                // `.dd-clear`: a full-width link-coloured line.
+                if CollUi.sort-keys.length > 0: Rectangle {
+                    height: 1.25 * Theme.rem;
+                    accessible-role: button;
+                    accessible-label: @tr("result_table_sort_clear_all" => "Clear all");
+                    accessible-action-default => { CollUi.sort-op("clear", ""); }
+                    Text { text: @tr("result_table_sort_clear_all" => "Clear all"); color: Theme.link; font-size: Theme.font-size * 11 / 13; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { CollUi.sort-op("clear", ""); } }
                 }
             }
         }
@@ -153,7 +171,7 @@ export component FieldsPopoverButton {
     preferred-width: btn.preferred-width;
     min-height: btn.min-height;
     preferred-height: btn.preferred-height;
-    btn := Button {
+    btn := DropButton {
         width: root.width;
         height: root.height;
         text: @tr("result_table_fields_title" => "Fields") + " " + CollUi.fields-summary + " ▾";
@@ -164,35 +182,60 @@ export component FieldsPopoverButton {
     }
     popup := PopupWindow {
         x: 0;
-        y: root.height;
-        width: 18 * Theme.rem;
+        y: root.height + 0.25 * Theme.rem;
+        width: 12 * Theme.rem;
         close-policy: close-on-click-outside;
         PopoverCard {
             VerticalLayout {
                 padding: 0.5 * Theme.rem;
                 spacing: 0.25 * Theme.rem;
-                CheckBox {
-                    text: @tr("result_table_fields_select_all" => "Select all") + (CollUi.fields-some && !CollUi.fields-all-checked ? " (–)" : "");
-                    checked <=> CollUi.fields-all-checked;
-                    toggled => { CollUi.fields-all-toggle(self.checked); }
+                // `.dd-allnone`: Select all (600), a rule under it.
+                HorizontalLayout {
+                    height: 1.5 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    TinyCheck {
+                        y: (parent.height - self.height) / 2;
+                        label: @tr("result_table_fields_select_all" => "Select all");
+                        checked: CollUi.fields-all-checked;
+                        mixed: CollUi.fields-some && !CollUi.fields-all-checked;
+                        toggled(on) => {
+                            CollUi.fields-all-checked = on;
+                            CollUi.fields-all-toggle(on);
+                        }
+                    }
+                    Text { text: @tr("result_table_fields_select_all" => "Select all"); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
                 }
+                Rectangle { height: 1px; background: Theme.bg; }
                 Flickable {
-                    height: min(14 * Theme.rem, CollUi.field-choices.length * 1.75 * Theme.rem);
-                    content-height: CollUi.field-choices.length * 1.75 * Theme.rem;
-                    for c[i] in CollUi.field-choices: CheckBox {
-                        y: i * 1.75 * Theme.rem;
-                        height: 1.75 * Theme.rem;
-                        text: c.path + (c.locked ? " " + @tr("result_table_fields_locked" => "(locked)") : "");
-                        checked: c.shown;
-                        enabled: !c.locked;
-                        toggled => { CollUi.fields-toggle(c.path); }
+                    height: min(14 * Theme.rem, CollUi.field-choices.length * 1.5 * Theme.rem);
+                    content-height: CollUi.field-choices.length * 1.5 * Theme.rem;
+                    for c[i] in CollUi.field-choices: HorizontalLayout {
+                        y: i * 1.5 * Theme.rem;
+                        height: 1.5 * Theme.rem;
+                        spacing: 0.375 * Theme.rem;
+                        TinyCheck {
+                            y: (parent.height - self.height) / 2;
+                            label: c.path;
+                            checked: c.shown;
+                            enabled: !c.locked;
+                            toggled => { CollUi.fields-toggle(c.path); }
+                        }
+                        Text { text: c.path; color: Theme.fg; vertical-alignment: center; overflow: elide; }
+                        if c.locked: Text { text: @tr("result_table_fields_locked" => "(locked)"); color: Theme.overlay1; font-size: Theme.font-size * 10 / 13; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
                     }
                 }
+                Rectangle { height: 1px; background: Theme.bg; }
+                // `.chooser-apply`: 1.75rem, --run, right-aligned.
                 HorizontalLayout {
                     alignment: end;
-                    Button {
+                    BarButton {
+                        height: 1.75 * Theme.rem;
+                        pad: 0.75 * Theme.rem;
                         text: @tr("result_table_fields_apply" => "Apply");
-                        primary: true;
+                        fg: Theme.on-accent;
+                        fill: Theme.run;
+                        hover-fill: Theme.run-hover;
                         clicked => {
                             popup.close();
                             CollUi.fields-apply();

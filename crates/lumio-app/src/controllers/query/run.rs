@@ -26,9 +26,18 @@ use super::outcome::{Recipe, Shown};
 use super::*;
 
 impl QueryTabs {
+    /// [`Self::run`] for the shown tab, meant for the session the strip shows.
+    pub(super) fn run_shown(self: &Arc<Self>, kind: RunKind) {
+        let intended = self.active_id().and_then(|id| self.intended_session(id));
+        self.run(kind, intended);
+    }
+
     /// Run (whole script), Run selection (falls back to the whole script) or Run statement at cursor.
-    pub fn run(self: &Arc<Self>, kind: RunKind) {
+    /// `intended` is the session the caller means (the focused one): another one than the tab's own
+    /// asks "Switch session before running?" first.
+    pub fn run(self: &Arc<Self>, kind: RunKind, intended: Option<String>) {
         let Some(id) = self.active_id() else { return };
+        self.with_tab(id, Tab::show_result);
         let text = editor::text(id);
         let script = match kind {
             RunKind::All => text,
@@ -41,12 +50,20 @@ impl QueryTabs {
                 None => text,
             },
         };
-        self.request_run(id, script);
+        self.request_run(id, script, intended);
     }
 
-    /// The confirm gates of `scriptRun.run`, then the run.
-    pub fn request_run(self: &Arc<Self>, id: u64, script: String) {
-        let Some((session, db)) = self.with_tab(id, |t| (t.session.clone(), t.db.clone())) else { return };
+    /// The session switch gate (0.6.0 `guardSessionSwitch`), then the confirm gates of
+    /// `scriptRun.run`, then the run.
+    pub fn request_run(self: &Arc<Self>, id: u64, script: String, intended: Option<String>) {
+        let Some(session) = self.with_tab(id, |t| t.session.clone()) else { return };
+        if self.gate_switch(id, intended, script.clone(), false) {
+            return;
+        }
+        let db = self.current_db(id);
+        if !db.is_empty() {
+            self.with_tab(id, |t| t.db = db.clone());
+        }
         if db.is_empty() {
             self.with_tab(id, |t| t.error = Some(Text::key("query_tab_select_db_first")));
             return self.refresh();
@@ -85,6 +102,35 @@ impl QueryTabs {
             return self.set_dialog("destructive", &ops.join(", "), prod);
         }
         self.execute(id, &db, &script, false);
+    }
+
+    /// "Run against <to>": rebinds the tab and runs again (0.6.0 `confirmSessionSwitch`).
+    pub(super) fn confirm_switch(self: &Arc<Self>) {
+        let p = {
+            let mut st = lock(&self.st);
+            st.dialog.clear();
+            st.pending_switch.take()
+        };
+        let Some(p) = p else { return self.refresh() };
+        self.rebind_session(p.tab, &p.to);
+        if p.explain {
+            self.explain();
+        } else {
+            self.request_run(p.tab, p.script, Some(p.to));
+        }
+    }
+
+    /// Drops the pending switch: nothing runs, nothing is rebound; an Explain waiting for the run is off.
+    pub(super) fn cancel_switch(self: &Arc<Self>) {
+        let p = {
+            let mut st = lock(&self.st);
+            st.dialog.clear();
+            st.pending_switch.take()
+        };
+        if let Some(p) = p {
+            self.with_tab(p.tab, |t| t.explain.after_run = false);
+        }
+        self.refresh();
     }
 
     /// Starts the script on the runtime; printed lines stream into the console.

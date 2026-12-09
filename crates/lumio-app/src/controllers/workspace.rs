@@ -8,8 +8,9 @@
 //! changed) every few seconds, so a crash loses at most the last moments; the quit path writes once
 //! more just before the prefs flush.
 //!
-//! Collection tabs and query tabs are captured (0.6.0 order: collection tabs, then query tabs) and
-//! reopened; a query tab comes back on its database with its script typed, not run.
+//! One destination per session (its selected database / collection, 0.6.0 `captureTabs`) and the query
+//! tabs are captured (collections first, then queries) and reselected / reopened; a query tab comes
+//! back with its script typed, not run, on the session's selected database.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -23,8 +24,9 @@ use lumio_domain::workspace_snapshot::{parse_snapshot, restore_plan, snapshot, s
 use slint::ComponentHandle;
 
 use super::collection_tabs::CollectionTabs;
+use super::nav_ctl::Nav;
 use super::query::{OpenQueryTab, QueryTabs};
-use super::sessions::{parse_color, Sessions};
+use super::sessions::Sessions;
 use super::toasts;
 use super::vault::Vault;
 use crate::bridge::{lock, Bridge};
@@ -56,37 +58,51 @@ pub struct Workspace {
     tabs: Arc<CollectionTabs>,
     sessions: Arc<Sessions>,
     vault: Arc<Vault>,
+    nav: Arc<Nav>,
     /// Query tabs (set once by `set_query`; without it only collection tabs are kept).
     query: OnceLock<Arc<QueryTabs>>,
     st: Mutex<State>,
 }
 
-/// The open tabs as snapshot entries: collection tabs, then query tabs (0.6.0 `captureTabs`).
-/// `query_active` (a shown query tab) wins over `active` (the collection strip's tab), as a shown
-/// query tab covers the collection content. `conn_of` maps a session id to its saved connection id
-/// (`None` = ad-hoc: never saved).
+/// One session's destination (the collection / database page it shows).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionDest {
+    pub session: String,
+    pub db: Option<String>,
+    pub coll: Option<String>,
+    pub filter: String,
+}
+
+/// 0.6.0 `captureTabs`: one Collection entry per session with a saved connection and a selection
+/// (`coll` None = database page), then the query tabs. `dest_active` is the destination on screen
+/// (index into `dests`); a shown query tab (`query_active`) wins over it.
 pub fn capture(
-    tabs: &[super::collection_tabs::OpenTab],
-    active: Option<usize>,
+    dests: &[SessionDest],
+    dest_active: Option<usize>,
     queries: &[OpenQueryTab],
     query_active: Option<usize>,
     conn_of: impl Fn(&str) -> Option<i64>,
 ) -> (Vec<LiveTab>, Option<usize>) {
-    let mut live: Vec<LiveTab> = tabs
-        .iter()
-        .map(|(session, db, coll, filter)| LiveTab {
+    let mut live = Vec::new();
+    let mut active = None;
+    for (i, d) in dests.iter().enumerate() {
+        let Some(db) = d.db.as_ref() else { continue };
+        let Some(conn_id) = conn_of(&d.session) else { continue };
+        if dest_active == Some(i) {
+            active = Some(live.len());
+        }
+        live.push(LiveTab {
             kind: SnapshotKind::Collection,
-            conn_id: conn_of(session),
+            conn_id: Some(conn_id),
             db: Some(db.clone()),
-            coll: Some(coll.clone()),
-            filter_text: filter.clone(),
+            coll: d.coll.clone(),
+            filter_text: if d.coll.is_some() { d.filter.clone() } else { String::new() },
             script_text: String::new(),
-        })
-        .collect();
-    let active = match query_active {
-        Some(q) if q < queries.len() => Some(live.len() + q),
-        _ => active,
-    };
+        });
+    }
+    if let Some(q) = query_active.filter(|q| *q < queries.len()) {
+        active = Some(live.len() + q);
+    }
     live.extend(queries.iter().map(|(session, db, script)| LiveTab {
         kind: SnapshotKind::Query,
         conn_id: conn_of(session),
@@ -98,12 +114,43 @@ pub fn capture(
     (live, active)
 }
 
-/// The tabs of `conn_id` this app can reopen: collection tabs with a database and a collection
-/// (database pages are not a tab here), and query tabs.
+/// Old Slint snapshots hold several collection tabs per connection; 0.6.0 has one destination per
+/// session. Keeps the active entry of a connection, else its last; re-maps the active index.
+pub fn collapse_collections(tabs: Vec<SnapshotTab>, active: Option<usize>) -> (Vec<SnapshotTab>, Option<usize>) {
+    let is_coll = |t: &SnapshotTab| t.kind == SnapshotKind::Collection;
+    let keep: Vec<bool> = tabs
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            if !is_coll(t) {
+                return true;
+            }
+            let same = |j: &usize| is_coll(&tabs[*j]) && tabs[*j].conn_id == t.conn_id;
+            match active.filter(|a| *a < tabs.len() && same(a)) {
+                Some(a) => a == i,
+                None => (i + 1..tabs.len()).all(|j| !same(&j)),
+            }
+        })
+        .collect();
+    let new_active = active.filter(|a| keep.get(*a).copied().unwrap_or(false)).map(|a| keep[..a].iter().filter(|k| **k).count());
+    (tabs.into_iter().zip(keep).filter_map(|(t, k)| k.then_some(t)).collect(), new_active)
+}
+
+/// The plan with one destination per connection (see [`collapse_collections`]).
+pub(crate) fn collapsed(mut plan: RestorePlan) -> RestorePlan {
+    let (tabs, active) = collapse_collections(std::mem::take(&mut plan.tabs), plan.active_tab);
+    plan.tab_count = tabs.len();
+    plan.tabs = tabs;
+    plan.active_tab = active;
+    plan
+}
+
+/// The tabs of `conn_id` this app can reopen: collection and database pages (a database is
+/// enough, supersedes r109) and query tabs.
 pub fn reopenable(plan: &RestorePlan, conn_id: i64) -> Vec<SnapshotTab> {
     plan.tabs
         .iter()
-        .filter(|t| t.conn_id == conn_id && (t.kind == SnapshotKind::Query || (t.db.is_some() && t.coll.is_some())))
+        .filter(|t| t.conn_id == conn_id && (t.kind == SnapshotKind::Query || t.db.is_some()))
         .cloned()
         .collect()
 }
@@ -120,8 +167,8 @@ pub fn prod_list(conns: &[PlannedConnection]) -> String {
 type Then = Box<dyn FnOnce(&Arc<Workspace>) + Send>;
 
 impl Workspace {
-    pub fn new(b: Bridge, prefs: Arc<Prefs>, tabs: Arc<CollectionTabs>, sessions: Arc<Sessions>, vault: Arc<Vault>) -> Arc<Workspace> {
-        Arc::new(Workspace { b, prefs, tabs, sessions, vault, query: OnceLock::new(), st: Mutex::new(State::default()) })
+    pub fn new(b: Bridge, prefs: Arc<Prefs>, tabs: Arc<CollectionTabs>, sessions: Arc<Sessions>, vault: Arc<Vault>, nav: Arc<Nav>) -> Arc<Workspace> {
+        Arc::new(Workspace { b, prefs, tabs, sessions, vault, nav, query: OnceLock::new(), st: Mutex::new(State::default()) })
     }
 
     /// Query tabs are captured and reopened too once this is set.
@@ -157,7 +204,7 @@ impl Workspace {
     pub(crate) fn offer(self: &Arc<Self>, snap: &lumio_domain::workspace_snapshot::WorkspaceSnapshot, saved: Vec<SavedConnection>) {
         let known: Vec<KnownConnection> =
             saved.iter().map(|c| KnownConnection { id: i64::from(c.id), label: c.label.clone(), environment: Environment::parse(&c.environment).unwrap_or_default() }).collect();
-        let plan = restore_plan(snap, &known);
+        let plan = collapsed(restore_plan(snap, &known));
         if plan.tab_count == 0 {
             return self.settle();
         }
@@ -232,7 +279,7 @@ impl Workspace {
     }
 
     /// Opens saved connection `c` through the normal connect path, then its `tabs`.
-    fn connect_one(self: &Arc<Self>, c: PlannedConnection, tabs: Vec<SnapshotTab>, next: Then) {
+    pub(crate) fn connect_one(self: &Arc<Self>, c: PlannedConnection, tabs: Vec<SnapshotTab>, next: Then) {
         let saved = lock(&self.st).saved.iter().find(|s| i64::from(s.id) == c.conn_id).cloned();
         let Some(req) = saved.and_then(|s| conn_form::saved_request(&s).ok()) else {
             self.connect_failed(&c.label);
@@ -241,7 +288,6 @@ impl Workspace {
         let me = self.clone();
         self.sessions.focus_or_open(req, move |_, ok| {
             if ok {
-                lock(&me.st).connected.insert(c.conn_id);
                 me.open_tabs(c.conn_id, tabs);
             } else {
                 me.connect_failed(&c.label);
@@ -250,38 +296,41 @@ impl Workspace {
         });
     }
 
-    fn open_tabs(&self, conn_id: i64, tabs: Vec<SnapshotTab>) {
+    /// Reselects `conn_id`'s destination and reopens its query tabs (0.6.0 `s.nav.selectCollection`:
+    /// no focus; the filter is typed, never run).
+    pub(crate) fn open_tabs(&self, conn_id: i64, tabs: Vec<SnapshotTab>) {
         let Ok(id) = u32::try_from(conn_id) else { return };
         let session = saved_session_id(id);
-        let color = self.sessions.session_info(&session).and_then(|i| parse_color(&i.color));
+        lock(&self.st).connected.insert(conn_id);
         for t in tabs {
-            match t.kind {
-                SnapshotKind::Query => {
-                    if let Some(q) = self.query.get() {
-                        q.restore(&session, t.db.as_deref(), &t.script_text);
-                    }
+            match (t.kind, t.db, t.coll) {
+                (SnapshotKind::Query, ..) => {
+                    self.nav.open_query(Some(&session), None, &t.script_text, None);
                 }
-                SnapshotKind::Collection => {
-                    if let (Some(db), Some(coll)) = (t.db, t.coll) {
-                        self.tabs.open_with_draft(session.clone(), color, db, coll, t.filter_text);
-                    }
+                (SnapshotKind::Collection, Some(db), Some(coll)) => {
+                    self.tabs.seed_filter_text(&session, &db, &coll, t.filter_text);
+                    self.nav.restore_selection(&session, &db, Some(&coll));
                 }
+                (SnapshotKind::Collection, Some(db), None) => self.nav.restore_selection(&session, &db, None),
+                _ => {}
             }
         }
     }
 
-    fn focus_target(&self, plan: &RestorePlan) {
+    /// Shows the snapshot's active entry: the query tab it reopened, else its session's destination.
+    pub(crate) fn focus_target(&self, plan: &RestorePlan) {
         let Some(t) = plan.active_tab.and_then(|i| plan.tabs.get(i)) else { return };
         if !lock(&self.st).connected.contains(&t.conn_id) {
             return;
         }
         let Ok(id) = u32::try_from(t.conn_id) else { return };
+        let session = saved_session_id(id);
         if t.kind == SnapshotKind::Query {
-            if let Some(q) = self.query.get() {
-                q.show_restored(&saved_session_id(id), &t.script_text);
+            if let Some(w) = self.query.get().and_then(|q| q.find_by_script(&session, &t.script_text)) {
+                self.nav.activate_work(w);
             }
-        } else if let (Some(db), Some(coll)) = (t.db.as_deref(), t.coll.as_deref()) {
-            self.tabs.show_tab(&saved_session_id(id), db, coll);
+        } else {
+            self.nav.focus_destination(&session);
         }
     }
 
@@ -318,10 +367,20 @@ impl Workspace {
         if !lock(&self.st).ready {
             return;
         }
-        let (tabs, active) = self.tabs.open_tabs();
+        let snap = self.nav.snapshot();
+        let dests: Vec<SessionDest> = snap
+            .sessions()
+            .iter()
+            .filter_map(|s| {
+                let (db, coll) = snap.nav(s)?.selection()?;
+                let filter = coll.map(|c| self.tabs.peek_filter_text(s, db, c)).unwrap_or_default();
+                Some(SessionDest { session: s.clone(), db: Some(db.into()), coll: coll.map(String::from), filter })
+            })
+            .collect();
+        let dest_active = snap.active().and_then(|a| dests.iter().position(|d| d.session == a));
         let (queries, query_active) = self.query.get().map(|q| q.open_tabs()).unwrap_or_default();
         let conn_of = |session: &str| self.sessions.session_info(session).and_then(|i| i.conn_id).map(i64::from);
-        let (live, active) = capture(&tabs, active, &queries, query_active, conn_of);
+        let (live, active) = capture(&dests, dest_active, &queries, query_active, conn_of);
         let text = snapshot_to_json(&snapshot(&live, active)).to_string();
         let mut st = lock(&self.st);
         if st.last.as_deref() == Some(text.as_str()) {
@@ -356,50 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_keeps_saved_sessions_and_the_typed_filter() {
-        let tabs = vec![
-            ("saved-3".to_string(), "shop".to_string(), "orders".to_string(), "{a: 1}".to_string()),
-            ("adhoc-1".to_string(), "x".to_string(), "y".to_string(), String::new()),
-        ];
-        let (live, active) = capture(&tabs, Some(1), &[], None, |s| (s == "saved-3").then_some(3));
-        assert_eq!(live[0].conn_id, Some(3));
-        assert_eq!(live[0].filter_text, "{a: 1}");
-        assert_eq!(live[1].conn_id, None);
-        // The ad-hoc tab is left out of the snapshot (and so is the focus that was on it).
-        let snap = snapshot(&live, active);
-        assert_eq!(snap.tabs.len(), 1);
-        assert_eq!(snap.active_tab, None);
-        let json = snapshot_to_json(&snap);
-        assert_eq!(json["tabs"][0]["kind"], "collection");
-        assert_eq!(json["tabs"][0]["connId"], 3);
-        assert_eq!(json["version"], 1);
-    }
-
-    #[test]
-    fn capture_adds_query_tabs_after_the_collection_tabs_with_their_script() {
-        let tabs = vec![("saved-3".to_string(), "shop".to_string(), "orders".to_string(), String::new())];
-        let queries = vec![("saved-3".to_string(), "shop".to_string(), "db.orders.find()".to_string()), ("saved-4".to_string(), String::new(), "1".to_string())];
-        let conn_of = |s: &str| s.strip_prefix("saved-").and_then(|n| n.parse().ok());
-        // A shown query tab is the focused one.
-        let (live, active) = capture(&tabs, Some(0), &queries, Some(1), conn_of);
-        assert_eq!(active, Some(2));
-        let snap = snapshot(&live, active);
-        let json = snapshot_to_json(&snap);
-        assert_eq!(json["tabs"][1]["kind"], "query");
-        assert_eq!(json["tabs"][1]["db"], "shop");
-        assert_eq!(json["tabs"][1]["coll"], serde_json::Value::Null);
-        assert_eq!(json["tabs"][1]["scriptText"], "db.orders.find()");
-        assert_eq!(json["tabs"][2]["db"], serde_json::Value::Null, "no database picked");
-        assert_eq!(json["activeTab"], 2);
-        // No query tab shown: the collection strip's tab keeps the focus.
-        assert_eq!(capture(&tabs, Some(0), &queries, None, conn_of).1, Some(0));
-        // The 0.6.0 reader takes the shape back.
-        let back = parse_snapshot(Some(&json.to_string())).unwrap();
-        assert_eq!((back.tabs[1].kind, back.tabs[1].script_text.as_str()), (SnapshotKind::Query, "db.orders.find()"));
-    }
-
-    #[test]
-    fn collection_tabs_with_a_collection_and_query_tabs_are_reopened() {
+    fn collection_tabs_database_pages_and_query_tabs_are_reopened() {
         let plan = RestorePlan {
             tabs: vec![tab(1, SnapshotKind::Collection, Some("a")), tab(1, SnapshotKind::Query, None), tab(1, SnapshotKind::Collection, None), tab(2, SnapshotKind::Collection, Some("b"))],
             active_tab: None,
@@ -409,9 +425,99 @@ mod tests {
             confirm: Vec::new(),
         };
         let r = reopenable(&plan, 1);
-        assert_eq!(r.len(), 2, "the database page is skipped");
+        assert_eq!(r.len(), 3, "the database page is reopened");
         assert_eq!(r[0].coll.as_deref(), Some("a"));
         assert_eq!(r[1].kind, SnapshotKind::Query);
+        assert_eq!(r[2].coll, None);
+    }
+
+    fn dest(session: &str, db: Option<&str>, coll: Option<&str>, filter: &str) -> SessionDest {
+        SessionDest { session: session.into(), db: db.map(Into::into), coll: coll.map(Into::into), filter: filter.into() }
+    }
+
+    fn conn(s: &str) -> Option<i64> {
+        s.strip_prefix("saved-").and_then(|n| n.parse().ok())
+    }
+
+    #[test]
+    fn capture_keeps_one_destination_per_session_then_query_tabs() {
+        let dests = vec![
+            dest("saved-1", Some("shop"), Some("orders"), "{a: 1}"),
+            dest("adhoc-1", Some("x"), Some("y"), ""),
+            dest("saved-2", None, None, ""),
+            dest("saved-3", Some("log"), Some("events"), ""),
+        ];
+        let queries = vec![("saved-1".to_string(), "shop".to_string(), "db.orders.find()".to_string()), ("saved-3".to_string(), String::new(), "1".to_string())];
+        // Destination on screen: ad-hoc and selection-less sessions are left out, the active index re-maps.
+        let (live, active) = capture(&dests, Some(3), &queries, None, conn);
+        assert_eq!(live.len(), 4);
+        assert_eq!((live[0].kind, live[0].conn_id, live[0].filter_text.as_str()), (SnapshotKind::Collection, Some(1), "{a: 1}"));
+        assert_eq!((live[1].conn_id, live[1].coll.as_deref()), (Some(3), Some("events")));
+        assert_eq!((live[2].kind, live[2].script_text.as_str(), live[2].db.as_deref()), (SnapshotKind::Query, "db.orders.find()", Some("shop")));
+        assert_eq!(live[3].db, None);
+        assert_eq!(active, Some(1));
+        // A shown query tab wins.
+        assert_eq!(capture(&dests, Some(0), &queries, Some(1), conn).1, Some(3));
+        // Nothing on a dropped destination.
+        assert_eq!(capture(&dests, Some(1), &queries, None, conn).1, None);
+        assert_eq!(capture(&dests, None, &queries, Some(9), conn).1, None, "stale query index");
+        let json = snapshot_to_json(&snapshot(&live, active));
+        assert_eq!(json["tabs"][0]["kind"], "collection");
+        assert_eq!(json["activeTab"], 1);
+    }
+
+    #[test]
+    fn database_pages_are_captured_and_reopened() {
+        let dests = vec![dest("saved-1", Some("shop"), None, "ignored")];
+        let (live, active) = capture(&dests, Some(0), &[], None, conn);
+        assert_eq!((live[0].db.as_deref(), live[0].coll.as_deref(), live[0].filter_text.as_str()), (Some("shop"), None, ""));
+        assert_eq!(active, Some(0));
+        let snap = snapshot(&live, active);
+        let back = parse_snapshot(Some(&snapshot_to_json(&snap).to_string())).unwrap();
+        assert_eq!(back.tabs[0].coll, None);
+        let plan = RestorePlan { tabs: back.tabs, active_tab: back.active_tab, dropped: 0, tab_count: 1, auto: Vec::new(), confirm: Vec::new() };
+        let r = reopenable(&plan, 1);
+        assert_eq!((r.len(), r[0].db.as_deref(), r[0].coll.as_deref()), (1, Some("shop"), None));
+    }
+
+    #[test]
+    fn old_slint_snapshot_keeps_one_collection_per_connection_active_or_last() {
+        let coll = |conn, c: &str| tab(conn, SnapshotKind::Collection, Some(c));
+        let tabs = vec![coll(1, "a"), coll(1, "b"), coll(2, "x"), coll(1, "c"), coll(2, "y"), tab(1, SnapshotKind::Query, None)];
+        // Active = 1 (conn 1's "b"): that one is kept for conn 1; conn 2 has no active entry: its last.
+        let (kept, active) = collapse_collections(tabs.clone(), Some(1));
+        let names: Vec<_> = kept.iter().map(|t| (t.conn_id, t.coll.as_deref())).collect();
+        assert_eq!(names, [(1, Some("b")), (2, Some("y")), (1, None)]);
+        assert_eq!(active, Some(0));
+        // Active on conn 2's last entry.
+        let (kept, active) = collapse_collections(tabs.clone(), Some(4));
+        assert_eq!(kept.iter().map(|t| t.coll.as_deref()).collect::<Vec<_>>(), [Some("c"), Some("y"), None]);
+        assert_eq!(active, Some(1));
+        // Active query tab: both connections keep their last collection; the query stays active.
+        let (kept, active) = collapse_collections(tabs.clone(), Some(5));
+        assert_eq!(kept.len(), 3);
+        assert_eq!(active, Some(2));
+        // No active at all.
+        let (kept, active) = collapse_collections(tabs, None);
+        assert_eq!((kept.len(), active), (3, None));
+        assert_eq!(collapse_collections(Vec::new(), Some(0)), (Vec::new(), None));
+    }
+
+    #[test]
+    fn the_plan_keeps_one_destination_per_connection() {
+        let coll = |conn, c: &str| tab(conn, SnapshotKind::Collection, Some(c));
+        let plan = RestorePlan {
+            tabs: vec![coll(1, "a"), coll(1, "b"), tab(1, SnapshotKind::Query, None), coll(2, "x")],
+            active_tab: Some(1),
+            dropped: 2,
+            tab_count: 4,
+            auto: Vec::new(),
+            confirm: Vec::new(),
+        };
+        let p = collapsed(plan);
+        assert_eq!((p.tab_count, p.dropped, p.active_tab), (3, 2, Some(0)));
+        let kept: Vec<_> = reopenable(&p, 1).iter().map(|t| (t.kind, t.coll.clone())).collect();
+        assert_eq!(kept, [(SnapshotKind::Collection, Some("b".to_string())), (SnapshotKind::Query, None)]);
     }
 
     #[test]

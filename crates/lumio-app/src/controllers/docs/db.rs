@@ -31,7 +31,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use tokio::sync::Semaphore;
 
 use super::gate::{CountKind, Request};
-use super::{picker, Docs};
+use super::{picker, Ddl, Docs};
 use crate::bridge::lock;
 use crate::controllers::now_ms;
 use crate::controllers::toasts;
@@ -93,6 +93,8 @@ struct DiagEdge {
 
 #[derive(Default)]
 struct Diagram {
+    /// The card is open (from its button until Close).
+    shown: bool,
     nodes: Vec<DiagramNode>,
     edges: Vec<DiagEdge>,
     selected: Option<usize>,
@@ -106,6 +108,8 @@ struct Diagram {
 
 #[derive(Default)]
 struct IndexCheck {
+    /// The card is open (from its button until Close).
+    shown: bool,
     rows: Vec<(String, IndexRow)>,
     done: usize,
     total: usize,
@@ -182,8 +186,27 @@ async fn count_colls(core: Core, session: String, db: String, colls: Vec<String>
 }
 
 impl Docs {
-    /// Opens the database screen of `db` on `tab` ("collections" | "indexcheck" | "diagram").
-    pub fn open_database(self: &Arc<Self>, session: &str, db: &str, tab: &str) {
+    /// What `Nav` shows of the database page (`None`: not on screen; runs stop, the state is dropped).
+    pub fn show_database(self: &Arc<Self>, shown: Option<(String, String)>) {
+        let Some((s, d)) = shown else {
+            self.close_db();
+            return;
+        };
+        let wanted = lock(&self.want_db_tab).take();
+        let same = lock(&self.db).as_ref().is_some_and(|st| st.session == s && st.db == d);
+        if !same {
+            self.open_database(&s, &d);
+        }
+        // Sidebar "Check indexes" / "Relationship diagram": open that card.
+        match wanted.as_deref() {
+            Some("indexcheck") => self.check_start(),
+            Some("diagram") => self.diag_start(),
+            _ => {}
+        }
+    }
+
+    /// Loads the database page of `db`: collection rows (stats on demand) and the summary.
+    pub fn open_database(self: &Arc<Self>, session: &str, db: &str) {
         let colls: Vec<String> = self.sessions.palette_namespaces().into_iter().filter(|(s, _, d, _)| s == session && d == db).map(|(_, _, _, c)| c).collect();
         let mut rows: Vec<(String, StatsState, bool)> = colls.into_iter().map(|c| (c, StatsState::Idle, false)).collect();
         sort_rows(&mut rows, "name", true);
@@ -204,12 +227,10 @@ impl Docs {
         self.b.with_ui(|ui| {
             let g = ui.global::<DbUi>();
             g.set_db(db.into());
-            g.set_tab(tab.into());
             g.set_error(Msg::default());
             g.set_bulk_failed("".into());
             g.set_sum_collections("".into());
             self.push_db(ui);
-            self.show(ui, "database");
         });
         let (core, me, s, d) = (self.b.core.clone(), self.clone(), session.to_string(), db.to_string());
         self.b.run(async move { stats::db_stats(s, d, core.state::<AppState>()).await }, move |ui, res| {
@@ -222,11 +243,6 @@ impl Docs {
             }
             let _ = me;
         });
-        match tab {
-            "indexcheck" => self.check_start(),
-            "diagram" => self.diag_start(),
-            _ => {}
-        }
     }
 
     pub(super) fn wire_db(self: &Arc<Self>, ui: &AppWindow) {
@@ -267,7 +283,6 @@ impl Docs {
         g.on_open(move |i| {
             let t = lock(&me.db).as_ref().and_then(|s| s.colls.get(i.max(0) as usize).map(|c| (s.session.clone(), s.db.clone(), c.0.clone())));
             if let Some((s, d, c)) = t {
-                me.close_db();
                 me.sessions.open_collection(&s, d, c);
             }
         });
@@ -276,17 +291,30 @@ impl Docs {
         let me = self.clone();
         g.on_check_cancel(move || me.cancel_runs());
         let me = self.clone();
+        g.on_check_close(move || {
+            if let Some(s) = lock(&me.db).as_ref() {
+                *lock(&s.check) = IndexCheck::default();
+            }
+            me.b.with_ui(|ui| me.push_db(ui));
+        });
+        let me = self.clone();
         g.on_check_open(move |i| {
             let t = lock(&me.db).as_ref().and_then(|s| lock(&s.check).rows.get(i.max(0) as usize).map(|r| (s.session.clone(), s.db.clone(), r.0.clone())));
             if let Some((s, d, c)) = t {
-                me.close_db();
-                me.open_admin(&s, &d, &c, "indexes");
+                me.request_admin(&s, &d, &c, "indexes");
             }
         });
         let me = self.clone();
         g.on_diag_start(move || me.diag_start());
         let me = self.clone();
         g.on_diag_cancel(move || me.cancel_runs());
+        let me = self.clone();
+        g.on_diag_close(move || {
+            if let Some(s) = lock(&me.db).as_ref() {
+                *lock(&s.diagram) = Diagram::default();
+            }
+            me.b.with_ui(|ui| me.push_db(ui));
+        });
         let me = self.clone();
         g.on_edge_click(move |i| {
             if let Some(s) = lock(&me.db).as_ref() {
@@ -313,13 +341,9 @@ impl Docs {
                 d.selected.and_then(|i| d.edges.iter().filter(|e| !e.removed).nth(i)).map(|e| (s.session.clone(), s.db.clone(), e.edge.to.clone(), id_in_filter(&e.sample_ids)))
             });
             if let Some((s, d, c, filter)) = t {
-                me.close_db();
-                me.sessions.open_collection(&s, d.clone(), c.clone());
                 me.apply_filter(&s, &d, &c, filter);
             }
         });
-        let me = self.clone();
-        g.on_close(move || me.close_db());
 
         let n = ui.global::<NameUi>();
         let me = self.clone();
@@ -336,7 +360,6 @@ impl Docs {
             s.generation.fetch_add(1, Ordering::SeqCst);
             s.cancel.store(true, Ordering::SeqCst);
         }
-        self.b.with_ui(|ui| self.show(ui, ""));
     }
 
     fn cancel_runs(&self) {
@@ -417,6 +440,7 @@ impl Docs {
                 let core = me.b.core.clone();
                 let me2 = me.clone();
                 let (s2, d2) = (session.clone(), db.clone());
+                let all = colls.clone();
                 me.b.run(
                     async move {
                         let mut failed = Vec::new();
@@ -430,6 +454,7 @@ impl Docs {
                         failed
                     },
                     move |ui, failed| {
+                        let dropped: Vec<String> = all.iter().filter(|c| !failed.contains(c)).cloned().collect();
                         me2.sessions.refresh_session(&session);
                         if let Some(s) = lock(&me2.db).as_mut().filter(|s| s.db == db) {
                             if drop {
@@ -448,6 +473,11 @@ impl Docs {
                         }
                         me2.push_db(ui);
                         me2.changed(ui, &session, &db, "");
+                        if drop {
+                            for coll in dropped {
+                                me2.fire_ddl(Ddl::DroppedCollection { session: session.clone(), db: db.clone(), coll });
+                            }
+                        }
                     },
                 );
             }),
@@ -487,6 +517,7 @@ impl Docs {
         g.set_sort_col(s.sort.0.as_str().into());
         g.set_sort_asc(s.sort.1);
         let c = lock(&s.check);
+        g.set_check_shown(c.shown);
         g.set_check_running(c.running);
         g.set_check_finished(c.finished);
         g.set_check_done(c.done as i32);
@@ -521,7 +552,7 @@ impl Docs {
         };
         cancel.store(false, Ordering::SeqCst);
         let my = gen.load(Ordering::SeqCst);
-        *lock(&check) = IndexCheck { total: colls.len(), running: true, ..Default::default() };
+        *lock(&check) = IndexCheck { shown: true, total: colls.len(), running: true, ..Default::default() };
         self.b.with_ui(|ui| self.push_db(ui));
         let core = self.b.core.clone();
         let weak = self.b.ui.clone();
@@ -590,6 +621,18 @@ impl Docs {
         );
     }
 
+    /// Test hook: one collection's index-check result arrived (rows of `coll`, its days of usage data).
+    #[cfg(test)]
+    pub(super) fn check_result(&self, coll: &str, rows: Vec<IndexRow>, days: Option<u64>) {
+        if let Some(s) = lock(&self.db).as_ref() {
+            let mut k = lock(&s.check);
+            k.done += 1;
+            k.min_days = days.or(k.min_days);
+            k.rows.extend(rows.into_iter().map(|r| (coll.to_string(), r)));
+        }
+        self.b.with_ui(|ui| self.push_db(ui));
+    }
+
     // ---- diagram ---------------------------------------------------------------------------------
 
     fn diag_start(self: &Arc<Self>) {
@@ -604,7 +647,7 @@ impl Docs {
                 decisions.insert(id, d == super::ref_edges::Decision::Removed);
             }
         }
-        *lock(&diagram) = Diagram { running: true, ..Default::default() };
+        *lock(&diagram) = Diagram { shown: true, running: true, ..Default::default() };
         self.b.with_ui(|ui| self.push_db(ui));
         let core = self.b.core.clone();
         let weak = self.b.ui.clone();
@@ -820,6 +863,7 @@ impl Docs {
             let Some(s) = st.as_ref() else { return };
             let d = lock(&s.diagram);
             let g = ui.global::<DbUi>();
+            g.set_diag_shown(d.shown);
             g.set_diag_running(d.running);
             g.set_diag_finished(d.finished);
             g.set_diag_done(d.done as i32);
@@ -922,6 +966,10 @@ impl Docs {
             NameTarget::NewCollection { session, .. } | NameTarget::Rename { session, .. } | NameTarget::Duplicate { session, .. } | NameTarget::NewDatabase { session } => session.clone(),
         };
         let sid = session.clone();
+        let renamed = match &target {
+            NameTarget::Rename { session, db, coll } => Some(Ddl::Renamed { session: session.clone(), db: db.clone(), old: coll.clone(), new: v2.clone() }),
+            _ => None,
+        };
         self.b.run(
             async move {
                 let st = core.state::<AppState>();
@@ -940,6 +988,9 @@ impl Docs {
                         *lock(&me.name) = None;
                         n.set_mode("".into());
                         me.sessions.refresh_session(&sid);
+                        if let Some(e) = renamed {
+                            me.fire_ddl(e);
+                        }
                     }
                     Err(e) => n.set_error(error_msg(&e)),
                 }
@@ -965,7 +1016,10 @@ impl Docs {
                 let me2 = me.clone();
                 let (s, d) = (session.clone(), db.clone());
                 me.b.run(async move { admin::drop_database(s, d, core.state::<AppState>()).await }, move |ui, res| match res {
-                    Ok(()) => me2.sessions.refresh_session(&session),
+                    Ok(()) => {
+                        me2.sessions.refresh_session(&session);
+                        me2.fire_ddl(Ddl::DroppedDatabase { session: session.clone(), db: db.clone() });
+                    }
                     Err(e) => crate::controllers::toasts::push(ui, crate::ToastLevel::Error, error_msg(&e)),
                 });
             }),

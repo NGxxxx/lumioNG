@@ -3,7 +3,7 @@
 import { Button, LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
 import { Messages, Msg } from "../../messages.slint";
-import { Modal } from "../../components/modal.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { TableRow, ServerTable, ErrorStrip } from "table.slint";
 
 export global GridfsUi {
@@ -136,19 +136,17 @@ export component GridfsPreview inherits Modal {
         Text {
             text: GridfsUi.preview-text;
             color: Theme.fg;
-            font-family: "monospace";
+            font-family: Theme.mono;
             wrap: word-wrap;
             accessible-role: text;
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("gridfs_download_button" => "Download");
             clicked => { GridfsUi.download-previewed(); }
         }
-        Button {
+        DialogButton {
             text: @tr("common_close" => "Close");
             primary: true;
             clicked => { GridfsUi.close-preview(); }
@@ -169,14 +167,12 @@ export component GridfsDownload inherits Modal {
             accepted => { GridfsUi.start-download(); }
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { GridfsUi.close-download(); }
         }
-        Button {
+        DialogButton {
             text: @tr("gridfs_download_button" => "Download");
             primary: true;
             enabled: GridfsUi.download-path != "" && !GridfsUi.download-active;

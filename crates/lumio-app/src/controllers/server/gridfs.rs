@@ -164,10 +164,11 @@ impl Gridfs {
         }
     }
 
-    pub fn close(&self, b: &Bucket) {
+    /// Forgets every bucket of a closed session.
+    pub fn close_session(&self, session: &str) {
         let mut st = lock(&self.st);
-        st.tabs.remove(b);
-        if st.shown.as_ref() == Some(b) {
+        st.tabs.retain(|b, _| b.session != session);
+        if st.shown.as_ref().is_some_and(|b| b.session == session) {
             st.shown = None;
         }
     }

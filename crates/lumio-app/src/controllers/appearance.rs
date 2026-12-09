@@ -50,6 +50,24 @@ pub fn apply_theme(ui: &AppWindow, key: ThemeKey) {
     g.set_focus_ring(color(t.focus_ring));
     g.set_placeholder(color(t.placeholder));
     g.set_backdrop(color_alpha(t.backdrop));
+    g.set_tab_active_fg(color(t.tab_active_fg));
+    g.set_row_selected(color(t.row_selected));
+    g.set_text_selection(color(t.text_selection));
+    g.set_row_divider(color(t.row_divider));
+    g.set_text_strong(color(t.text_strong));
+    g.set_danger(color(t.danger));
+    g.set_warn(color(t.warn));
+    g.set_run(color(t.run));
+    g.set_run_hover(color(t.run_hover));
+    g.set_subtext1(color(t.subtext1));
+    g.set_overlay2(color(t.overlay2));
+    g.set_overlay1(color(t.overlay1));
+    g.set_overlay0(color(t.overlay0));
+    g.set_surface1(color(t.surface1));
+    g.set_pink(color(t.pink));
+    g.set_mauve(color(t.mauve));
+    g.set_teal(color(t.teal));
+    g.set_peach(color(t.peach));
 }
 
 /// Pushes the UI-size preset (`rem` base and body text size) into the `Theme` global.

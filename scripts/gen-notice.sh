@@ -34,6 +34,12 @@ ${crates}
 
 == Vendored files (license header kept in the file) ==
 js-beautify v2.0.3  —  MIT  (crates/lumio-core/src/script/vendor/js_beautify.js)
+
+== Bundled fonts (embedded in the binary; subset to Latin, Latin Extended, Vietnamese) ==
+Geist v1.800  —  OFL-1.1  (crates/lumio-ui/fonts/Geist[wght].ttf)
+Geist Mono v1.701  —  OFL-1.1  (crates/lumio-ui/fonts/GeistMono[wght].ttf)
+
+$(cat crates/lumio-ui/fonts/OFL.txt)
 EOF
 
 echo "NOTICE: $(printf '%s\n' "$crates" | wc -l) crates"

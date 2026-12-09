@@ -11,8 +11,12 @@ pub mod commands;
 pub mod grid_bridge;
 pub mod grid_layout;
 pub mod grid_menu;
+pub mod nav;
+pub mod nav_ctl;
 pub mod connections;
 pub mod csfle_settings;
+#[cfg(debug_assertions)]
+pub mod dev_open;
 pub mod docs;
 pub mod palette;
 pub mod peek;

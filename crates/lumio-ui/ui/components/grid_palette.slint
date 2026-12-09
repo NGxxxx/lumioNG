@@ -1,0 +1,19 @@
+// The data grids' colours (collection and query results), from the 0.6.0 ResultGrid styles and
+// `theme.ts` `jsonValueColor`: rows on the panel (`--zebra` = base), strings green, numbers blue,
+// booleans pink, dates teal, ObjectIds subtext0, null / missing overlay0, previews subtext1.
+import { GridPalette } from "@lumio-grid/data_grid.slint";
+import { Theme } from "../theme.slint";
+
+export global GridTheme {
+    out property <GridPalette> palette: {
+        bg: Theme.panel, header-bg: Theme.panel, header-fg: Theme.subtext1, fg: Theme.fg, muted: Theme.muted,
+        border: Theme.cell-border, row-hover: Theme.row-hover, selected: Theme.row-selected, accent: Theme.accent,
+        pending-bg: Theme.warn-bg, pending-mark: Theme.warn,
+        str-fg: Theme.ok-fg, num-fg: Theme.accent, bool-fg: Theme.pink, date-fg: Theme.teal,
+        null-fg: Theme.overlay0, missing-fg: Theme.overlay0, oid-fg: Theme.muted, container-fg: Theme.subtext1,
+        font-size: Theme.font-size, mono-font: Theme.mono,
+        badge-fg: Theme.overlay2, rownum-fg: Theme.overlay1, divider: Theme.row-divider,
+        pill-fg: Theme.muted, pill-bg: Theme.border,
+        green: Theme.ok-fg, yellow: Theme.warn, blue: Theme.accent, red: Theme.danger,
+    };
+}

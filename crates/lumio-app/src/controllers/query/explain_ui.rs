@@ -17,15 +17,25 @@ impl QueryTabs {
     /// editor changed since), then shows the plan.
     pub(super) fn explain(self: &Arc<Self>) {
         let Some(id) = self.active_id() else { return };
+        self.with_tab(id, Tab::show_result);
+        // Gated first, even with a plan at hand (0.6.0 `explainAfterRun`).
+        let intended = self.intended_session(id);
+        if self.gate_switch(id, intended.clone(), String::new(), true) {
+            return;
+        }
         let ready = self.with_tab(id, |t| t.explain.hint.is_some() && !t.explain.dirty && !t.running).unwrap_or(false);
         if ready {
             self.with_tab(id, |t| t.view = View::Explain);
             self.start_explain();
         } else {
             self.with_tab(id, |t| t.explain.after_run = true);
-            self.run(RunKind::All);
-            // A run that never started (no db, confirm pending…) must not explain later.
-            if !self.with_tab(id, |t| t.running).unwrap_or(false) && lock(&self.st).pending.is_none() {
+            self.run(RunKind::All, intended);
+            // A run that never started (no db, confirm or session switch pending…) must not explain later.
+            let waiting = {
+                let st = lock(&self.st);
+                st.pending.is_some() || st.pending_switch.is_some()
+            };
+            if !self.with_tab(id, |t| t.running).unwrap_or(false) && !waiting {
                 self.with_tab(id, |t| t.explain.after_run = false);
             }
         }

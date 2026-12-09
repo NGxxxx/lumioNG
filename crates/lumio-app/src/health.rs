@@ -12,6 +12,11 @@ pub const RECONNECT_AFTER_FAILURES: u32 = 3;
 /// Waits before each retry of a session that was connected and then lost; the last value repeats.
 pub const RETRY_BACKOFF: [Duration; 4] = [Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120), Duration::from_secs(300)];
 
+/// Whether the ping timer has work: a live session to ping or a lost one awaiting its retry.
+pub fn ping_timer_needed(live: usize, lost: usize) -> bool {
+    live > 0 || lost > 0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Connecting,
@@ -72,6 +77,13 @@ pub fn backoff(attempts: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ping_timer_needs_a_live_or_lost_session() {
+        assert!(!ping_timer_needed(0, 0));
+        assert!(ping_timer_needed(1, 0));
+        assert!(ping_timer_needed(0, 1));
+    }
 
     #[test]
     fn a_failed_ping_degrades_once_and_the_third_reconnects() {

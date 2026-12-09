@@ -38,6 +38,9 @@ export component LinkButton inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
     in property <length> font-size: Theme.font-size;
+    in property <string> font-family;
+    in property <color> fg: Theme.link;
+    in property <color> disabled-fg: Theme.muted;
     callback clicked();
 
     accessible-role: button;
@@ -49,7 +52,8 @@ export component LinkButton inherits Rectangle {
     label := Text {
         text: root.text;
         font-size: root.font-size;
-        color: root.enabled ? Theme.link : Theme.muted;
+        font-family: root.font-family;
+        color: root.enabled ? root.fg : root.disabled-fg;
         vertical-alignment: center;
     }
 
@@ -58,7 +62,7 @@ export component LinkButton inherits Rectangle {
         x: label.x;
         width: label.width;
         height: 1px;
-        background: area.has-hover && root.enabled ? Theme.link : transparent;
+        background: area.has-hover && root.enabled ? root.fg : transparent;
     }
 
     area := TouchArea {
@@ -68,25 +72,31 @@ export component LinkButton inherits Rectangle {
     }
 }
 
-// DEV / STG / PROD badge (text, never colour alone). Empty for an unlabeled environment.
+// DEV / STG / PROD badge (text, never colour alone; 0.6.0 EnvBadge). Empty for an unlabeled environment.
 export component EnvBadge inherits Rectangle {
     // Persisted value: "" | "dev" | "staging" | "prod".
     in property <string> env;
+    // 0.6.0 `size="md"` (title bar).
+    in property <bool> md;
     property <string> short: env == "dev" ? "DEV" : env == "staging" ? "STG" : env == "prod" ? "PROD" : "";
+    property <length> fs: (root.md ? 0.6875 : 0.625) * Theme.rem;
 
     visible: short != "";
-    width: short == "" ? 0 : t.preferred-width + 0.5 * Theme.rem;
-    height: t.preferred-height + 0.125 * Theme.rem;
+    width: short == "" ? 0 : t.preferred-width + 2 * (root.md ? 0.4375 : 0.3125) * Theme.rem;
+    height: (root.md ? 1.125 : 1) * Theme.rem;
     border-radius: Theme.radius-sm;
     background: env == "prod" ? Theme.error-bg : env == "staging" ? Theme.warn-bg : Theme.ok-bg;
+    border-width: env == "prod" ? 1px : 0;
+    border-color: Theme.danger.with-alpha(0.35);
     accessible-role: text;
     accessible-label: @tr("env_chip_title" => "{0} environment", short);
 
     t := Text {
         text: root.short;
-        font-size: Theme.font-size * 0.78;
+        font-size: root.fs;
         font-weight: 600;
-        color: env == "prod" ? Theme.error : env == "staging" ? Theme.warn-fg : Theme.ok-fg;
+        letter-spacing: root.fs * 0.04;
+        color: env == "prod" ? Theme.danger : env == "staging" ? Theme.warn-fg : Theme.ok-fg;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -95,10 +105,10 @@ export component EnvBadge inherits Rectangle {
 // Session status: 0 connecting, 1 connected, 2 degraded, 3 error (controllers/sessions.rs).
 export component StatusDot inherits Rectangle {
     in property <int> status;
-    width: 0.625 * Theme.rem;
+    width: 0.5 * Theme.rem;
     height: self.width;
     border-radius: self.width / 2;
-    background: status == 1 ? Theme.ok-fg : status == 2 ? Theme.warn-fg : status == 3 ? Theme.error : transparent;
+    background: status == 1 ? Theme.ok-fg : status == 2 ? Theme.warn : status == 3 ? Theme.danger : transparent;
     border-width: status == 0 ? 1.5px : 0;
     border-color: Theme.muted;
     accessible-role: text;
@@ -148,3 +158,238 @@ export component ErrorText inherits Text {
     wrap: word-wrap;
     accessible-role: text;
 }
+
+// 0.6.0 small bordered button: `.bar button` (1.5rem, `--gray-b8` border, panel), `.drop-btn` /
+// `.mode-btn` of the collection toolbar (1.875rem) and the pager's `.pg-btn` (1.375rem).
+export component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    in property <length> pad: 0.625 * Theme.rem;
+    in property <color> fg: Theme.fg;
+    in property <color> fill: Theme.panel;
+    in property <color> hover-fill: Theme.bg;
+    in property <length> font-size: Theme.font-size;
+    in property <string> font-family;
+    callback clicked();
+    min-width: t.preferred-width + 2 * root.pad;
+    horizontal-stretch: 0;
+    height: 1.5 * Theme.rem;
+    border-width: 1px;
+    border-color: Theme.surface1;
+    border-radius: Theme.radius;
+    background: ta.has-hover && root.enabled ? root.hover-fill : root.fill;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    t := Text {
+        text: root.text;
+        color: root.enabled ? root.fg : Theme.surface1;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 0.6.0 `input`: panel background, `--border` border, `--radius`, accent border while focused.
+export component MiniInput inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    // Accessible label (defaults to the placeholder).
+    in property <string> label: root.placeholder;
+    in property <bool> mono;
+    in property <bool> invalid;
+    in property <TextHorizontalAlignment> align: TextHorizontalAlignment.left;
+    in property <InputType> input-type: InputType.text;
+    in property <color> fill: Theme.panel;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback accepted(string);
+    callback edited(string);
+    public function focus-input() { input.focus(); }
+    public function select-all() { input.select-all(); }
+    height: 1.5 * Theme.rem;
+    min-width: 2 * Theme.rem;
+    border-width: 1px;
+    border-color: root.invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.border;
+    border-radius: Theme.radius;
+    background: root.fill;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: text-input;
+    accessible-label: root.label;
+    accessible-value: input.text;
+    accessible-action-set-value(v) => {
+        input.text = v;
+        root.edited(v);
+    }
+    if input.text == "" && !input.has-focus: Text {
+        x: 0.5 * Theme.rem;
+        width: parent.width - 1 * Theme.rem;
+        text: root.placeholder;
+        color: Theme.placeholder;
+        font-family: root.mono ? Theme.mono : "";
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: root.align;
+    }
+    input := TextInput {
+        x: 0.5 * Theme.rem;
+        width: parent.width - 1 * Theme.rem;
+        accessible-role: none;
+        single-line: true;
+        color: root.invalid ? Theme.error : Theme.fg;
+        font-family: root.mono ? Theme.mono : "";
+        vertical-alignment: center;
+        horizontal-alignment: root.align;
+        input-type: root.input-type;
+        enabled: root.enabled;
+        selection-background-color: Theme.text-selection;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+    }
+}
+
+// 0.6.0 native checkbox at 13 px (`accent-color: var(--accent)`).
+export component TinyCheck inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> mixed;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    border-width: root.checked || root.mixed ? 0 : 1px;
+    border-color: Theme.overlay0;
+    background: root.checked || root.mixed ? (root.enabled ? Theme.accent : Theme.overlay0) : Theme.panel;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.toggled(!root.checked); } }
+    if root.checked: Path {
+        width: 9px;
+        height: 9px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: "M3 8.5 L6.5 12 L13 4.5";
+        stroke: Theme.on-accent;
+        stroke-width: 2.2px;
+    }
+    if root.mixed && !root.checked: Rectangle {
+        width: 7px;
+        height: 2px;
+        background: Theme.on-accent;
+    }
+    TouchArea {
+        x: -3px;
+        y: -3px;
+        width: parent.width + 6px;
+        height: parent.height + 6px;
+        enabled: root.enabled;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// 0.6.0 small native `<select>` (GridDepthSelect: 1.375rem, `--gray-c4` border, `--bg`, radius-sm):
+// the value and a chevron; the options open in a popup. Bound to a VALUE like `Select`.
+export component MiniSelect inherits Rectangle {
+    in property <[string]> values;
+    in property <[string]> labels;
+    in-out property <string> value;
+    in property <string> label;
+    property <int> index: root.index-of(root.value);
+    pure function index-of(v: string) -> int {
+        if values.length > 0 && values[0] == v { return 0; }
+        if values.length > 1 && values[1] == v { return 1; }
+        if values.length > 2 && values[2] == v { return 2; }
+        if values.length > 3 && values[3] == v { return 3; }
+        if values.length > 4 && values[4] == v { return 4; }
+        if values.length > 5 && values[5] == v { return 5; }
+        if values.length > 6 && values[6] == v { return 6; }
+        if values.length > 7 && values[7] == v { return 7; }
+        return 0;
+    }
+    height: 1.375 * Theme.rem;
+    min-width: t.preferred-width + 1.5 * Theme.rem;
+    horizontal-stretch: 0;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.index < root.labels.length ? root.labels[root.index] : "";
+    accessible-action-default => { popup.show(); }
+    t := Text {
+        x: 0.375 * Theme.rem;
+        text: root.index < root.labels.length ? root.labels[root.index] : "";
+        color: Theme.subtext1;
+        vertical-alignment: center;
+    }
+    Text {
+        x: parent.width - self.width - 0.3125 * Theme.rem;
+        text: "⌄";
+        color: Theme.muted;
+        font-size: Theme.font-size * 0.85;
+        vertical-alignment: center;
+    }
+    TouchArea { mouse-cursor: pointer; clicked => { popup.show(); } }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: max(root.width, 4 * Theme.rem);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.surface1;
+            border-radius: Theme.radius;
+            VerticalLayout {
+                padding: 2px;
+                for l[i] in root.labels: Rectangle {
+                    height: 1.375 * Theme.rem;
+                    border-radius: Theme.radius-sm;
+                    background: opt.has-hover ? Theme.menu-hover : i == root.index ? Theme.selected : transparent;
+                    Text { x: 0.375 * Theme.rem; text: l; color: Theme.fg; vertical-alignment: center; }
+                    opt := TouchArea {
+                        clicked => {
+                            root.value = root.values[i];
+                            popup.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The pager's `.pg-btn` (1.375rem, `--gray-c4` border on `--bg`, radius-sm, `--gray-44` text).
+export component PgButton inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    callback clicked();
+    min-width: t.preferred-width + 1 * Theme.rem;
+    horizontal-stretch: 0;
+    height: 1.375 * Theme.rem;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    t := Text { text: root.text; color: Theme.subtext1; horizontal-alignment: center; vertical-alignment: center; }
+    TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+

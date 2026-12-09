@@ -1,12 +1,12 @@
 //! Open sessions (port of `sessionManager.svelte.ts`, the sidebar of `NamespacePanel.svelte` and the
 //! timers of `sessionHealth.svelte.ts`).
 //! Several sessions are open at once, each with its own id (`conn:<id>` for a saved connection,
-//! `adhoc:<n>` otherwise), colour, environment badge, status and namespace tree. Reconnecting one
-//! keeps every tab open; closing one closes only its own tabs.
+//! `adhoc:<n>` otherwise), colour, environment badge, status and namespace tree. Which one is focused
+//! and what it shows lives in `Nav` (row clicks go there). Closing one closes only its own tabs.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use lumio_core::error::AppError;
@@ -19,10 +19,11 @@ use lumio_domain::session::{adhoc_label, adhoc_session_id, alloc_color, saved_se
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::collection_tabs::CollectionTabs;
+use super::nav::Page;
 use super::toasts;
 use crate::bridge::{lock, Bridge};
 use crate::conn_form::ConnectRequest;
-use crate::health::{after_ping, backoff, Status, PING_INTERVAL};
+use crate::health::{after_ping, backoff, ping_timer_needed, Status, PING_INTERVAL};
 use crate::msg::{error_msg, msg};
 use crate::{AppWindow, Msg, NsRow, SessionsUi, ToastLevel};
 
@@ -113,7 +114,6 @@ struct HealthState {
 #[derive(Default)]
 struct State {
     sessions: Vec<Session>,
-    active: Option<String>,
     adhoc_seq: u64,
     query: String,
     rows: Vec<Row>,
@@ -123,8 +123,6 @@ struct State {
     /// (`show-system-databases`), set by controllers/settings.rs.
     sort: CollectionSortMode,
     show_system: bool,
-    /// The database last clicked in the sidebar (Go to › Database).
-    last_db: Option<(String, String)>,
     /// Collections opened from the sidebar / palette: `(connection id, db, coll)`; drained by the
     /// recent-collections hook (0.6.0 `recentCollections.touch`).
     on_open: Option<OpenHook>,
@@ -140,8 +138,6 @@ type OpenHook = Arc<dyn Fn(Option<u32>, &str, &str) + Send + Sync>;
 /// Completion of a connect: `(window, succeeded)`.
 type Done = Box<dyn FnOnce(&AppWindow, bool) + Send>;
 type ConnectedHook = Box<dyn Fn(&AppWindow, u32) + Send + Sync>;
-/// `(view, session id, db, collection)`: view "overview" (db / collection empty) or "gridfs" (collection = bucket).
-type ServerViewHook = Box<dyn Fn(&str, &str, &str, &str) + Send + Sync>;
 
 /// What other screens (server / admin tabs) need to know about an open session.
 #[derive(Debug, Clone, PartialEq)]
@@ -177,12 +173,54 @@ pub struct Sessions {
     tabs: Arc<CollectionTabs>,
     st: Mutex<State>,
     on_connected: Mutex<Option<ConnectedHook>>,
-    on_server_view: Mutex<Option<ServerViewHook>>,
+    nav: OnceLock<Weak<super::nav_ctl::Nav>>,
+}
+
+thread_local! {
+    static HEALTH_TIMER: slint::Timer = slint::Timer::default();
+    static HEALTH_OWNER: std::cell::RefCell<std::sync::Weak<Sessions>> = const { std::cell::RefCell::new(std::sync::Weak::new()) };
+}
+
+fn health_timer_needed(st: &State) -> bool {
+    ping_timer_needed(st.sessions.iter().filter(|s| s.status.is_live()).count(), st.health.lost.len())
+}
+
+/// Records a finished reconnect: success clears the loss, failure schedules the next backoff retry.
+fn record_reconnect(st: &mut State, sid: &str, ok: bool, now: Instant) {
+    st.health.reconnecting.remove(sid);
+    if ok {
+        st.health.lost.remove(sid);
+        st.health.failures.remove(sid);
+    } else if st.sessions.iter().any(|s| s.id == sid) {
+        let attempts = st.health.lost.get(sid).map(|(a, _)| *a).unwrap_or(0);
+        st.health.lost.insert(sid.to_string(), (attempts + 1, now + backoff(attempts)));
+    }
+}
+
+/// Starts / stops the 30 s health ping timer. UI thread.
+fn sync_health_timer(needed: bool) {
+    HEALTH_TIMER.with(|t| {
+        if !needed {
+            t.stop();
+        } else if !t.running() {
+            t.start(slint::TimerMode::Repeated, PING_INTERVAL, || {
+                if let Some(me) = HEALTH_OWNER.with(|o| o.borrow().upgrade()) {
+                    me.check_all();
+                }
+            });
+        }
+    });
 }
 
 impl Sessions {
     pub fn new(b: Bridge, tabs: Arc<CollectionTabs>) -> Arc<Sessions> {
-        Arc::new(Sessions { b, tabs, st: Mutex::new(State::default()), on_connected: Mutex::new(None), on_server_view: Mutex::new(None) })
+        Arc::new(Sessions { b, tabs, st: Mutex::new(State::default()), on_connected: Mutex::new(None), nav: OnceLock::new() })
+    }
+
+    /// The bridge to the runtime and window (the debug `LUMIO_DEV_OPEN` hook).
+    #[cfg(debug_assertions)]
+    pub(crate) fn bridge(&self) -> &Bridge {
+        &self.b
     }
 
     /// Called after every successful connect of a saved connection (stamps "last connected").
@@ -190,10 +228,16 @@ impl Sessions {
         *lock(&self.on_connected) = Some(Box::new(f));
     }
 
-    /// Called when a server / admin view is asked for from the sidebar: the "Overview" row, or
-    /// "Browse GridFS files" on a bucket's `.files` collection.
-    pub fn set_on_server_view(&self, f: impl Fn(&str, &str, &str, &str) + Send + Sync + 'static) {
-        *lock(&self.on_server_view) = Some(Box::new(f));
+    pub fn set_nav(&self, nav: Weak<super::nav_ctl::Nav>) {
+        let _ = self.nav.set(nav);
+    }
+
+    fn nav(&self) -> Option<Arc<super::nav_ctl::Nav>> {
+        self.nav.get().and_then(Weak::upgrade)
+    }
+
+    fn active_id(&self) -> Option<String> {
+        self.nav()?.active_session_id()
     }
 
     /// The open session `id`.
@@ -208,9 +252,8 @@ impl Sessions {
 
     /// The focused session.
     pub fn active_session(&self) -> Option<SessionInfo> {
-        let st = lock(&self.st);
-        let id = st.active.as_deref()?;
-        st.sessions.iter().find(|s| s.id == id).map(SessionInfo::of)
+        let id = self.active_id()?;
+        lock(&self.st).sessions.iter().find(|s| s.id == id).map(SessionInfo::of)
     }
 
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
@@ -246,11 +289,8 @@ impl Sessions {
             timer.start(slint::TimerMode::SingleShot, FILTER_DEBOUNCE, move || me.set_query(q.clone()));
         });
 
-        // Health pings; kept alive by the closure owning it for the app's lifetime.
-        let health = slint::Timer::default();
-        let me = self.clone();
-        health.start(slint::TimerMode::Repeated, PING_INTERVAL, move || me.check_all());
-        std::mem::forget(health);
+        // Health pings run only while a session is live or awaiting a retry (see `sync_health_timer`).
+        HEALTH_OWNER.with(|o| *o.borrow_mut() = Arc::downgrade(self));
 
         self.push(ui);
     }
@@ -283,8 +323,7 @@ impl Sessions {
                 }
                 s.req.mcp_access = req.mcp_access.clone();
                 let meta = (env_changed && s.status.is_live()).then(|| (s.id.clone(), s.label.clone(), req.environment.clone()));
-                st.active = Some(id);
-                Err(meta)
+                Err((id, meta))
             } else {
                 let label = if req.conn_id.is_some() { req.label.clone() } else { adhoc_label(st.adhoc_seq) };
                 let color = if req.color.is_empty() {
@@ -305,16 +344,21 @@ impl Sessions {
                     expanded: HashSet::new(),
                     connected_at: None,
                 });
-                st.active = Some(id.clone());
                 Ok(id)
             }
         };
         match opened {
             Ok(id) => {
+                if let Some(nav) = self.nav() {
+                    nav.session_opened(&id, false);
+                }
                 self.b.with_ui(|ui| self.push(ui));
                 self.perform_connect(id, Box::new(done));
             }
-            Err(meta) => {
+            Err((id, meta)) => {
+                if let Some(nav) = self.nav() {
+                    nav.session_opened(&id, true);
+                }
                 if let Some((id, label, env)) = meta {
                     let core = self.b.core.clone();
                     self.b.run(async move { connection::set_session_meta(id, label, env, core.state::<AppState>()).await }, |_, _| {});
@@ -379,6 +423,11 @@ impl Sessions {
                     }
                 };
                 me.push(ui);
+                if conn_id.is_ok() {
+                    if let Some(nav) = me.nav() {
+                        nav.session_connected(&id);
+                    }
+                }
                 match conn_id {
                     Ok(conn_id) => {
                         if let (Some(c), Some(hook)) = (conn_id, lock(&me.on_connected).as_ref()) {
@@ -409,7 +458,9 @@ impl Sessions {
     }
 
     fn focus(&self, id: &str) {
-        lock(&self.st).active = Some(id.to_string());
+        if let Some(nav) = self.nav() {
+            nav.focus_session(id);
+        }
     }
 
     fn row_clicked(self: &Arc<Self>, i: usize) {
@@ -432,44 +483,31 @@ impl Sessions {
                 }
             }
             Row::Overview { index } => {
-                let id = {
-                    let mut st = lock(&self.st);
-                    let Some(id) = st.sessions.get(index).map(|s| s.id.clone()) else { return };
-                    st.active = Some(id.clone());
-                    id
-                };
-                self.b.with_ui(|ui| self.push(ui));
-                if let Some(hook) = lock(&self.on_server_view).as_ref() {
-                    hook("overview", &id, "", "");
+                let Some(id) = lock(&self.st).sessions.get(index).map(|s| s.id.clone()) else { return };
+                if let Some(nav) = self.nav() {
+                    nav.select_host(&id);
                 }
             }
+            // 0.6.0 `selectDb`: the database page, and the database opens / closes in the tree.
             Row::Db { index, db, .. } => {
-                {
+                let id = {
                     let mut st = lock(&self.st);
                     let Some(s) = st.sessions.get_mut(index) else { return };
                     if !s.expanded.remove(&db) {
                         s.expanded.insert(db.clone());
                     }
-                    let id = s.id.clone();
-                    st.last_db = Some((id.clone(), db));
-                    st.active = Some(id);
-                }
+                    s.id.clone()
+                };
                 self.b.with_ui(|ui| self.push(ui));
+                if let Some(nav) = self.nav() {
+                    nav.select_database(&id, &db);
+                }
             }
             Row::Coll { index, db, coll } => {
-                let target = {
-                    let mut st = lock(&self.st);
-                    let s = st.sessions.get(index).map(|s| (s.id.clone(), s.color.clone(), s.label.clone()));
-                    if let Some((id, _, _)) = &s {
-                        st.active = Some(id.clone());
-                    }
-                    s
-                };
-                if let Some((id, color, _label)) = target {
-                    lock(&self.st).last_db = Some((id.clone(), db.clone()));
-                    self.b.with_ui(|ui| self.push(ui));
-                    self.opened(&id, &db, &coll);
-                    self.tabs.open(id, parse_color(&color), db, coll);
+                let Some(id) = lock(&self.st).sessions.get(index).map(|s| s.id.clone()) else { return };
+                self.opened(&id, &db, &coll);
+                if let Some(nav) = self.nav() {
+                    nav.select_collection(&id, &db, &coll);
                 }
             }
             Row::Error { .. } | Row::Footer { .. } => {}
@@ -499,17 +537,42 @@ impl Sessions {
         out
     }
 
-    /// Opens (or shows) the tab of `db.coll` on session `id`.
+    /// Shows the collection page of `db.coll` on session `id` (palette, workspace restore).
     pub fn open_collection(self: &Arc<Self>, id: &str, db: String, coll: String) {
-        let color = {
-            let mut st = lock(&self.st);
-            let Some(color) = st.sessions.iter().find(|s| s.id == id).map(|s| s.color.clone()) else { return };
-            st.active = Some(id.to_string());
-            color
-        };
-        self.b.with_ui(|ui| self.push(ui));
+        if !lock(&self.st).sessions.iter().any(|s| s.id == id) {
+            return;
+        }
         self.opened(id, &db, &coll);
-        self.tabs.open(id.to_string(), parse_color(&color), db, coll);
+        if let Some(nav) = self.nav() {
+            nav.select_collection(id, &db, &coll);
+        }
+    }
+
+    /// The bucket name when `db.coll` is a GridFS bucket's `.files` collection (with its `.chunks`, or
+    /// probed empty: 0.6.0 AppShell / `gridfsBucketProbe`).
+    pub fn gridfs_bucket(&self, id: &str, db: &str, coll: &str) -> Option<String> {
+        let st = lock(&self.st);
+        let s = st.sessions.iter().find(|s| s.id == id)?;
+        let colls = s.databases.iter().find(|d| d.name == db).map(|d| d.collections.as_slice()).unwrap_or_default();
+        let empty = st.gridfs_empty.contains(&(id.to_string(), db.to_string(), coll.to_string()));
+        detect_gridfs_bucket(colls, coll, empty)
+    }
+
+    /// Redraws the sidebar (the selected row follows `Nav`).
+    pub fn refresh_rows(&self) {
+        self.b.with_ui(|ui| self.push(ui));
+    }
+
+    /// Headless tests: session `id` connected with this tree (no server).
+    #[cfg(test)]
+    pub(crate) fn set_test_tree(&self, id: &str, dbs: &[(&str, &[&str])]) {
+        {
+            let mut st = lock(&self.st);
+            let Some(s) = st.sessions.iter_mut().find(|s| s.id == id) else { return };
+            s.status = Status::Connected;
+            s.databases = dbs.iter().map(|(n, c)| DbInfo { name: n.to_string(), collections: c.iter().map(|x| x.to_string()).collect() }).collect();
+        }
+        self.b.with_ui(|ui| self.push(ui));
     }
 
     /// What sidebar row `i` points at — `(session id, db, coll)`; `db` is
@@ -577,39 +640,21 @@ impl Sessions {
 
     /// File › Refresh: re-reads the focused session's tree.
     pub fn refresh_active(self: &Arc<Self>) {
+        let active = self.active_id();
         let index = {
             let st = lock(&self.st);
-            st.active.as_deref().and_then(|a| st.sessions.iter().position(|s| s.id == a))
+            active.as_deref().and_then(|a| st.sessions.iter().position(|s| s.id == a))
         };
         if let Some(i) = index {
             self.refresh(i);
         }
     }
 
-    /// Focus the session `id` (a sidebar header click, Go to on another session's tab).
-    pub fn set_active(&self, id: &str) {
-        if lock(&self.st).sessions.iter().any(|s| s.id == id) {
-            self.focus(id);
-            self.b.with_ui(|ui| self.push(ui));
-        }
-    }
-
-    /// The database last clicked in the sidebar on the focused session, else its first user database.
-    pub fn focused_db(&self) -> Option<(String, String)> {
-        let st = lock(&self.st);
-        let active = st.active.as_deref()?;
-        if let Some((s, d)) = st.last_db.as_ref().filter(|(s, _)| s == active) {
-            return Some((s.clone(), d.clone()));
-        }
-        let s = st.sessions.iter().find(|s| s.id == active)?;
-        let db = s.databases.iter().find(|d| !matches!(d.name.as_str(), "admin" | "local" | "config")).or(s.databases.first())?;
-        Some((s.id.clone(), db.name.clone()))
-    }
-
     /// Status bar: the focused session's label, its collection count and when it connected (live only).
     pub fn status_info(&self) -> Option<(String, usize, Option<Instant>)> {
+        let active = self.active_id()?;
+        let active = active.as_str();
         let st = lock(&self.st);
-        let active = st.active.as_deref()?;
         let s = st.sessions.iter().find(|s| s.id == active && s.status.is_live())?;
         Some((s.label.clone(), s.databases.iter().map(|d| d.collections.len()).sum(), s.connected_at))
     }
@@ -688,23 +733,14 @@ impl Sessions {
                     self.ask_close(i);
                 }
             }
+            // A bucket's `.files` collection shows the GridFS panel as its Data view.
             "gridfs" => {
-                let target = {
-                    let st = lock(&self.st);
-                    match (&row, st.sessions.get(index)) {
-                        (Some(Row::Coll { db, coll, .. }), Some(s)) => {
-                            let colls = s.databases.iter().find(|d| &d.name == db).map(|d| d.collections.clone()).unwrap_or_default();
-                            let empty = st.gridfs_empty.contains(&(s.id.clone(), db.clone(), coll.clone()));
-                            detect_gridfs_bucket(&colls, coll, empty).map(|b| (s.id.clone(), db.clone(), b))
-                        }
-                        _ => None,
-                    }
-                };
-                if let (Some((id, db, bucket)), Some(hook)) = (target, lock(&self.on_server_view).as_ref()) {
-                    hook("gridfs", &id, &db, &bucket);
+                let id = lock(&self.st).sessions.get(index).map(|s| s.id.clone());
+                if let (Some(id), Some(Row::Coll { db, coll, .. }), Some(nav)) = (id, &row, self.nav()) {
+                    nav.select_collection(&id, db, coll);
                 }
             }
-            // Server screens for the row's scope (session = deployment, database, collection).
+            // Work tabs for the row's scope (session = deployment, database, collection).
             "watch" | "watch-queries" | "compare" => {
                 let id = lock(&self.st).sessions.get(index).map(|s| s.id.clone());
                 let (db, coll) = match &row {
@@ -712,8 +748,12 @@ impl Sessions {
                     Some(Row::Coll { db, coll, .. }) => (db.clone(), coll.clone()),
                     _ => (String::new(), String::new()),
                 };
-                if let (Some(id), Some(hook)) = (id, lock(&self.on_server_view).as_ref()) {
-                    hook(action, &id, &db, &coll);
+                if let (Some(id), Some(nav)) = (id, self.nav()) {
+                    match action {
+                        "compare" => nav.open_compare(Some(&id), &db, &coll),
+                        "watch" => nav.open_watch(Some(&id), Some(db), Some(coll), None, "changes"),
+                        _ => nav.open_watch(Some(&id), Some(db), Some(coll), None, "queries"),
+                    }
                 }
             }
             "reconnect" => {
@@ -768,17 +808,18 @@ impl Sessions {
         }
     }
 
+    /// Closes session `id`: its work tabs are released (`Nav::session_closed`), then its cached Data view.
     pub fn close_session(self: &Arc<Self>, id: &str) {
         {
             let mut st = lock(&self.st);
             st.sessions.retain(|s| s.id != id);
             st.health.failures.remove(id);
             st.health.lost.remove(id);
-            if st.active.as_deref() == Some(id) {
-                st.active = st.sessions.last().map(|s| s.id.clone());
-            }
         }
-        self.tabs.close_session(id);
+        if let Some(nav) = self.nav() {
+            nav.session_closed(id);
+        }
+        self.tabs.evict_session(id);
         self.b.with_ui(|ui| self.push(ui));
         let core = self.b.core.clone();
         let sid = id.to_string();
@@ -788,7 +829,9 @@ impl Sessions {
     // ---- health -------------------------------------------------------------------------------
 
     fn forget_lost(&self, id: &str) {
-        lock(&self.st).health.lost.remove(id);
+        let mut st = lock(&self.st);
+        st.health.lost.remove(id);
+        sync_health_timer(health_timer_needed(&st));
     }
 
     /// Pings every connected or degraded session once, and retries lost ones whose backoff expired.
@@ -861,14 +904,9 @@ impl Sessions {
         let sid = id.clone();
         self.reconnect(&id, move |_, ok| {
             let mut st = lock(&me.st);
-            st.health.reconnecting.remove(&sid);
-            if ok {
-                st.health.lost.remove(&sid);
-                st.health.failures.remove(&sid);
-            } else if st.sessions.iter().any(|s| s.id == sid) {
-                let attempts = st.health.lost.get(&sid).map(|(a, _)| *a).unwrap_or(0);
-                st.health.lost.insert(sid, (attempts + 1, Instant::now() + backoff(attempts)));
-            }
+            record_reconnect(&mut st, &sid, ok, Instant::now());
+            // The reconnect's own push ran before this; the timer must follow `lost`.
+            sync_health_timer(health_timer_needed(&st));
         });
     }
 
@@ -876,9 +914,22 @@ impl Sessions {
 
     /// Rebuilds the sidebar rows. UI thread only.
     fn push(&self, ui: &AppWindow) {
+        let snap = self.nav().map(|n| n.snapshot());
+        let active = snap.as_ref().and_then(|n| n.active().map(String::from));
+        // The selected row of the focused session: Overview (host page), its database or collection.
+        let sel: Option<(Option<String>, Option<String>)> = snap.as_ref().and_then(|n| {
+            let a = n.active()?;
+            let nav = n.nav(a)?;
+            match nav.page()? {
+                Page::Host => Some((None, None)),
+                Page::Database => Some((nav.selection().map(|(d, _)| d.to_string()), None)),
+                Page::Collection => nav.selection().map(|(d, c)| (Some(d.to_string()), c.map(String::from))),
+            }
+        });
         let mut st = lock(&self.st);
+        sync_health_timer(health_timer_needed(&st));
         let rows = build_rows(&st.sessions, &st.query, st.sort);
-        let active = st.active.clone();
+        let is_active = |index: usize| active.as_deref() == st.sessions.get(index).map(|s| s.id.as_str());
         let ns: Vec<NsRow> = rows
             .iter()
             .map(|r| {
@@ -898,15 +949,17 @@ impl Sessions {
                             ..Default::default()
                         }
                     }
-                    Row::Overview { index } => NsRow { kind: 5, session: *index as i32, ..Default::default() },
+                    Row::Overview { index } => NsRow { kind: 5, session: *index as i32, active: is_active(*index) && sel == Some((None, None)), ..Default::default() },
                     Row::Db { index, db, open } => {
-                        NsRow { kind: 1, session: *index as i32, db: db.as_str().into(), text: db.as_str().into(), expanded: *open, ..Default::default() }
+                        let active = is_active(*index) && sel == Some((Some(db.clone()), None));
+                        NsRow { kind: 1, session: *index as i32, db: db.as_str().into(), text: db.as_str().into(), expanded: *open, active, ..Default::default() }
                     }
                     Row::Coll { index, db, coll } => {
                         let colls = s(*index).databases.iter().find(|d| &d.name == db).map(|d| d.collections.as_slice()).unwrap_or_default();
                         let empty = st.gridfs_empty.contains(&(s(*index).id.clone(), db.clone(), coll.clone()));
                         let gridfs = detect_gridfs_bucket(colls, coll, empty).is_some();
-                        NsRow { kind: 2, session: *index as i32, db: db.as_str().into(), text: coll.as_str().into(), gridfs, ..Default::default() }
+                        let active = is_active(*index) && sel == Some((Some(db.clone()), Some(coll.clone())));
+                        NsRow { kind: 2, session: *index as i32, db: db.as_str().into(), text: coll.as_str().into(), gridfs, active, ..Default::default() }
                     }
                     Row::Error { index } => {
                         let m = s(*index).tree_error.clone().unwrap_or_default();
@@ -958,6 +1011,17 @@ mod tests {
             expanded: HashSet::new(),
             connected_at: None,
         }
+    }
+
+    #[test]
+    fn a_failed_reconnect_of_the_only_session_keeps_the_health_timer() {
+        let mut st = State::default();
+        st.sessions.push(session(Status::Connecting, &[]));
+        assert!(!health_timer_needed(&st), "nothing live, nothing lost");
+        record_reconnect(&mut st, "conn:1", false, Instant::now());
+        assert!(health_timer_needed(&st), "a lost session awaits its retry");
+        record_reconnect(&mut st, "conn:1", true, Instant::now());
+        assert!(!health_timer_needed(&st));
     }
 
     #[test]

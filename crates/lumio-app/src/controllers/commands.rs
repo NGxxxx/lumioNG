@@ -12,17 +12,19 @@ use std::sync::{Arc, OnceLock};
 use lumio_domain::commands::shortcut;
 use lumio_domain::shortcuts::{format_combo, matches_event, KeyPress, Platform};
 use lumio_domain::toolbar_layout::{toolbar_for, ToolbarStyle, ViewKey};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::collection_tabs::CollectionTabs;
 use super::docs::Docs;
+use super::nav::{crumb, CollectionView, DocMode, HostSection, Page, WorkKind, Zone};
+use super::nav_ctl::{Nav, NavSnapshot};
 use super::query::QueryTabs;
 use super::server::ServerTabs;
 use super::sessions::Sessions;
 use super::settings::Settings;
 use crate::bridge::Bridge;
 use crate::msg::msg;
-use crate::{AppWindow, CollUi, ConnUi, Msg, QueryUi, ServerUi, SessionsUi, ShellUi, ToolbarItem};
+use crate::{AppWindow, CollUi, ConnUi, Msg, NavUi, QueryUi, ServerUi, ShellUi, ToolbarItem};
 
 /// Commands the root key handler dispatches (General + Navigation groups of the shortcut sheet).
 /// Not here: Mod+T, Mod+K, F1 (menu `@keys`), Mod+S (the root key handler / document form, ruling 122),
@@ -51,6 +53,8 @@ pub const GLOBAL_KEYS: [&str; 18] = [
 ];
 
 thread_local! {
+    /// Last pushed `(menu-enabled, goto-checked)`.
+    static LAST_MENU: std::cell::RefCell<(Vec<bool>, Vec<bool>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     static STATUS_TIMER: std::cell::RefCell<Option<slint::Timer>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -104,49 +108,37 @@ pub fn global_command(text: &str, control: bool, shift: bool, alt: bool, meta: b
     GLOBAL_KEYS.iter().copied().find(|id| shortcut(id).is_some_and(|c| matches_event(c, &press, Platform::Other)))
 }
 
-/// Strip of a shown tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Strip {
-    Coll,
-    Server,
-    Query,
-}
+/// The Tools menu (0.6.0 MenuBar; the menu itself is in `app.slint`): MCP server toggle, MCP settings, Audit log, settings export / import.
+#[cfg(test)]
+const TOOLS_MENU: [&str; 5] = ["tools.toggleMcp", "tools.mcpSettings", "tools.auditLog", "tools.exportSettings", "tools.importSettings"];
 
-/// Every tab in on-screen order (collection strip without Welcome, then server, then query tabs).
-pub fn tab_order(colls: usize, servers: usize, queries: usize) -> Vec<(Strip, usize)> {
-    let mut v: Vec<(Strip, usize)> = (1..=colls).map(|i| (Strip::Coll, i)).collect();
-    v.extend((0..servers).map(|i| (Strip::Server, i)));
-    v.extend((0..queries).map(|i| (Strip::Query, i)));
-    v
-}
+/// Menu items whose enabled state Rust pushes (`ShellUi.menu-enabled[i]` in app.slint).
+pub const MENU_IDS: [&str; 21] = [
+    "file.refresh",
+    "file.newDocument",
+    "file.import",
+    "file.export",
+    "query.history",
+    "query.run",
+    "query.runSelection",
+    "query.stop",
+    "query.explain",
+    "query.aggregate",
+    "query.watch",
+    "query.save",
+    "goto.host",
+    "goto.database",
+    "goto.data",
+    "goto.schema",
+    "goto.indexes",
+    "goto.info",
+    "goto.nextTab",
+    "goto.prevTab",
+    "view.closeWorkTab",
+];
 
-/// Go to › Next / Previous tab: the neighbour of `shown` in `order`, wrapping (nothing shown: the first).
-pub fn cycle(order: &[(Strip, usize)], shown: Option<(Strip, usize)>, dir: i32) -> Option<(Strip, usize)> {
-    if order.is_empty() {
-        return None;
-    }
-    let n = order.len() as i32;
-    let next = match shown.and_then(|s| order.iter().position(|t| *t == s)) {
-        Some(i) => (i as i32 + dir).rem_euclid(n),
-        None => 0,
-    };
-    order.get(next as usize).copied()
-}
-
-/// The view whose panel header is shown (0.6.0 AppShell `viewKey`): the collection data view, the Host
-/// tab, the query / watch / compare tabs (no header actions); `None` on Welcome and other server tabs.
-pub fn toolbar_view(coll_shown: bool, server_kind: &str, query_shown: bool) -> Option<ViewKey> {
-    if query_shown {
-        return Some(ViewKey::Query);
-    }
-    match server_kind {
-        "host" => Some(ViewKey::Host),
-        "watch" => Some(ViewKey::Watch),
-        "compare" => Some(ViewKey::Compare),
-        "" if coll_shown => Some(ViewKey::CollectionData),
-        _ => None,
-    }
-}
+/// Go to items with a check mark (`ShellUi.goto-checked[i]`).
+pub const GOTO_IDS: [&str; 6] = ["goto.host", "goto.database", "goto.data", "goto.schema", "goto.indexes", "goto.info"];
 
 /// Header label of a command (0.6.0 AppShell `COMMAND_LABELS`).
 pub fn toolbar_label(id: &str) -> &'static str {
@@ -184,6 +176,72 @@ pub fn toolbar_parts(view: ViewKey) -> (Vec<&'static str>, Option<&'static str>,
     (icons, primary, more)
 }
 
+/// What command enablement depends on (0.6.0 `+page.svelte` derived state).
+#[derive(Debug, Clone, Default)]
+pub struct CmdContext {
+    pub connected: bool,
+    pub page: Option<Page>,
+    pub sel_db: Option<String>,
+    pub sel_coll: Option<String>,
+    pub read_only: bool,
+    pub on_destination: bool,
+    pub data_view_active: bool,
+    pub query_shown: bool,
+    pub query_running: bool,
+    pub query_has_selection: bool,
+    pub zone_work: bool,
+    pub work_count: usize,
+    pub undo_available: bool,
+    pub can_export: bool,
+    /// The shown document tab can save (0.6.0 `activeDocumentForm.canSave`).
+    pub doc_form_can_save: bool,
+}
+
+/// Whether `id` can run (0.6.0 `disabled` of each command); unlisted commands are always enabled.
+pub fn command_enabled(id: &str, c: &CmdContext) -> bool {
+    let writable = !c.read_only;
+    match id {
+        "file.refresh" | "file.newQuery" | "query.watch" => c.connected,
+        "file.newDocument" => c.sel_coll.is_some() && writable,
+        "file.import" => c.sel_db.is_some() && writable,
+        "file.export" => c.can_export,
+        "query.run" | "query.explain" | "query.history" => c.query_shown,
+        "query.save" => c.query_shown || c.doc_form_can_save,
+        "query.runSelection" => c.query_shown && c.query_has_selection,
+        "query.stop" => c.query_shown && c.query_running,
+        "query.aggregate" | "goto.data" | "goto.schema" | "goto.indexes" | "goto.info" => c.sel_coll.is_some(),
+        "goto.host" => c.page.is_some(),
+        "goto.database" => c.sel_db.is_some(),
+        "goto.nextTab" | "goto.prevTab" => c.work_count > 1,
+        "view.closeWorkTab" => c.zone_work,
+        "view.resetLayout" | "grid.focusFilter" => c.data_view_active,
+        "edit.undo" => c.undo_available,
+        _ => true,
+    }
+}
+
+/// Check mark of a Go to menu item (AppShell `gotoItems`).
+pub fn goto_checked(id: &str, c: &CmdContext, view: CollectionView) -> bool {
+    let on = |p: Page| c.on_destination && c.page == Some(p);
+    match id {
+        "goto.host" => on(Page::Host),
+        "goto.database" => on(Page::Database),
+        "goto.data" => c.data_view_active,
+        "goto.schema" => on(Page::Collection) && view == CollectionView::Schema,
+        "goto.indexes" => on(Page::Collection) && view == CollectionView::Indexes,
+        "goto.info" => on(Page::Collection) && view == CollectionView::Info,
+        _ => false,
+    }
+}
+
+/// The header entries of the shown view; none for query, watch, compare or nothing shown.
+pub fn header_for(view: Option<ViewKey>) -> (Vec<&'static str>, Option<&'static str>, Vec<&'static str>) {
+    match view {
+        None | Some(ViewKey::Query | ViewKey::Watch | ViewKey::Compare) => Default::default(),
+        Some(v) => toolbar_parts(v),
+    }
+}
+
 /// The quit confirmation's lines (0.6.0: message, running tasks, uncommitted cell edits).
 pub fn quit_lines(jobs: usize, pending: usize) -> Vec<Msg> {
     let mut v = vec![msg("page_quit_message", &[])];
@@ -201,14 +259,15 @@ pub struct Commands {
     sessions: Arc<Sessions>,
     tabs: Arc<CollectionTabs>,
     settings: Arc<Settings>,
+    nav: Arc<Nav>,
     server: OnceLock<Arc<ServerTabs>>,
     docs: OnceLock<Arc<Docs>>,
     query: OnceLock<Arc<QueryTabs>>,
 }
 
 impl Commands {
-    pub fn new(b: Bridge, sessions: Arc<Sessions>, tabs: Arc<CollectionTabs>, settings: Arc<Settings>) -> Arc<Commands> {
-        Arc::new(Commands { b, sessions, tabs, settings, server: OnceLock::new(), docs: OnceLock::new(), query: OnceLock::new() })
+    pub fn new(b: Bridge, sessions: Arc<Sessions>, tabs: Arc<CollectionTabs>, settings: Arc<Settings>, nav: Arc<Nav>) -> Arc<Commands> {
+        Arc::new(Commands { b, sessions, tabs, settings, nav, server: OnceLock::new(), docs: OnceLock::new(), query: OnceLock::new() })
     }
 
     pub fn set_links(&self, server: Arc<ServerTabs>, docs: Arc<Docs>) {
@@ -236,6 +295,8 @@ impl Commands {
         g.on_confirm_quit(super::shell::quit_now);
         let me = self.clone();
         g.on_context_changed(move || me.push_status());
+        // Start-up: no session yet, so 0.6.0's "Not connected" until the first status push.
+        g.set_title_crumb(lumio_domain::breadcrumb::build_breadcrumb(None, None, None).into());
         // The system window's close button asks only when work would be lost.
         let me = self.clone();
         ui.window().on_close_requested(move || {
@@ -258,13 +319,19 @@ impl Commands {
         self.push_status();
     }
 
+    /// `(db, coll)` selected on the focused session.
+    fn selection(snap: &NavSnapshot) -> (Option<String>, Option<String>) {
+        snap.active().and_then(|a| snap.nav(a)).and_then(|n| n.selection()).map_or((None, None), |(d, c)| (Some(d.to_string()), c.map(String::from)))
+    }
+
     pub fn push_status(&self) {
         let info = self.sessions.status_info();
+        let snap = self.nav.snapshot();
         self.b.with_ui(|ui| {
             let g = ui.global::<ShellUi>();
             match &info {
                 Some((label, colls, at)) => {
-                    let label = self.tabs.current_target().filter(|(s, _, _)| self.sessions.active_session().is_some_and(|a| a.id == *s)).map(|(_, d, _)| d).unwrap_or_else(|| label.clone());
+                    let label = Self::selection(&snap).0.unwrap_or_else(|| label.clone());
                     g.set_status_label(label.into());
                     g.set_status_colls(*colls as i32);
                     g.set_status_connected(lumio_domain::host::format_uptime(at.map(|t| t.elapsed().as_secs_f64())).into());
@@ -274,47 +341,51 @@ impl Commands {
                     g.set_status_connected("—".into());
                 }
             }
-            self.push_header(ui);
+            self.push_header(ui, &snap);
         });
     }
 
-    /// Panel header (0.6.0 Toolbar: breadcrumb + the shown view's actions) and the title bar's
-    /// breadcrumb / environment chip of the focused session.
-    fn push_header(&self, ui: &AppWindow) {
+    /// Panel header (0.6.0 Toolbar: breadcrumb + the shown view's actions), the menu states and the
+    /// title bar's breadcrumb / environment chip of the focused session.
+    fn push_header(&self, ui: &AppWindow, snap: &NavSnapshot) {
         let g = ui.global::<ShellUi>();
-        let (srv, q) = (ui.global::<ServerUi>(), ui.global::<QueryUi>());
-        let coll_shown = ui.get_current_tab() > 0 && srv.get_active() < 0 && q.get_active() < 0;
-        let kind = if q.get_active() < 0 { srv.get_kind().to_string() } else { String::new() };
-        let view = toolbar_view(coll_shown, &kind, q.get_active() >= 0);
-        let target = self.tabs.current_target();
-        // Where the actions apply: a collection names its namespace, the Host tab its session.
-        let crumb: Vec<slint::SharedString> = match view {
-            Some(ViewKey::CollectionData) => target.as_ref().map(|(_, d, c)| vec![d.as_str().into(), c.as_str().into()]).unwrap_or_default(),
-            Some(ViewKey::Host) => srv.get_tabs().row_data(srv.get_active().max(0) as usize).map(|t| vec![t.title]).unwrap_or_default(),
-            _ => Vec::new(),
-        };
+        let ctx = self.context(ui, snap);
+        let active = snap.active().and_then(|a| self.sessions.session_info(a));
+        let label = active.as_ref().map(|a| a.label.clone()).unwrap_or_default();
+        let parts: Vec<slint::SharedString> = crumb(snap, &label).into_iter().map(Into::into).collect();
         let platform = crate::command_labels::current_platform();
         let item = |id: &str| ToolbarItem {
             id: id.into(),
             label: crate::msg::msg(toolbar_label(id), &[]),
             hint: shortcut(id).map(|c| format_combo(c, platform)).unwrap_or_default().into(),
-            enabled: self.enabled(ui, id),
+            enabled: command_enabled(id, &ctx),
         };
-        let (icons, primary, more) = view.map(toolbar_parts).unwrap_or_default();
+        let (icons, primary, more) = header_for(snap.view_key());
         g.set_toolbar_items(ModelRc::new(VecModel::from(icons.into_iter().map(item).collect::<Vec<_>>())));
         g.set_toolbar_primary(primary.map(item).unwrap_or_default());
         g.set_toolbar_more(ModelRc::new(VecModel::from(more.into_iter().map(item).collect::<Vec<_>>())));
-        g.set_toolbar_crumb(ModelRc::new(VecModel::from(crumb)));
-        // Title bar: the breadcrumb of the focused session (db / coll of the current tab when it
-        // belongs to that session) and its environment chip.
-        let active = self.sessions.active_session().filter(|s| s.live);
-        let (db, coll) = match (&active, &target) {
-            (Some(a), Some((s, d, c))) if a.id == *s => (Some(d.as_str()), Some(c.as_str())),
-            _ => (None, None),
-        };
-        let title = active.as_ref().map(|a| lumio_domain::breadcrumb::build_breadcrumb(Some(&a.label), db, coll)).unwrap_or_default();
+        g.set_toolbar_crumb(ModelRc::new(VecModel::from(parts)));
+        let view = snap.active().and_then(|a| snap.nav(a)).map_or(CollectionView::Data, |n| n.collection_view());
+        // Models are rebuilt only when a value changed (this runs every second).
+        let enabled: Vec<bool> = MENU_IDS.iter().map(|id| command_enabled(id, &ctx)).collect();
+        let checked: Vec<bool> = GOTO_IDS.iter().map(|id| goto_checked(id, &ctx, view)).collect();
+        LAST_MENU.with(|l| {
+            let mut l = l.borrow_mut();
+            if l.0 != enabled {
+                g.set_menu_enabled(ModelRc::new(VecModel::from(enabled.clone())));
+                l.0 = enabled;
+            }
+            if l.1 != checked {
+                g.set_goto_checked(ModelRc::new(VecModel::from(checked.clone())));
+                l.1 = checked;
+            }
+        });
+        // Title bar: the focused session and its selection, and its environment chip.
+        let live = active.filter(|s| s.live);
+        let (db, coll) = Self::selection(snap);
+        let title = lumio_domain::breadcrumb::build_breadcrumb(live.as_ref().map(|a| a.label.as_str()), db.as_deref(), coll.as_deref());
         g.set_title_crumb(title.into());
-        g.set_focus_env(active.map(|a| a.environment).unwrap_or_default().into());
+        g.set_focus_env(live.map(|a| a.environment).unwrap_or_default().into());
     }
 
     /// `(running background tasks, uncommitted cell edits)`.
@@ -332,73 +403,46 @@ impl Commands {
         });
     }
 
+    /// The enablement inputs of the moment (0.6.0 `+page.svelte` derived state).
+    fn context(&self, ui: &AppWindow, snap: &NavSnapshot) -> CmdContext {
+        let info = snap.active().and_then(|a| self.sessions.session_info(a));
+        let (sel_db, sel_coll) = Self::selection(snap);
+        let q = ui.global::<QueryUi>();
+        let query_shown = matches!(snap.shown_work().map(|t| &t.kind), Some(WorkKind::Query { .. }));
+        let data_view_active = snap.data_view_active();
+        CmdContext {
+            connected: info.as_ref().is_some_and(|i| i.live),
+            page: snap.page(),
+            sel_db,
+            sel_coll,
+            read_only: info.as_ref().is_some_and(|i| i.read_only),
+            on_destination: snap.on_destination(),
+            data_view_active,
+            query_shown,
+            query_running: query_shown && q.get_running(),
+            query_has_selection: query_shown && q.get_has_selection(),
+            zone_work: matches!(snap.zone(), Some(Zone::Work(_))),
+            work_count: snap.work().len(),
+            undo_available: ui.global::<CollUi>().get_undo_available(),
+            can_export: data_view_active,
+            doc_form_can_save: match snap.shown_work() {
+                Some(t) if matches!(t.kind, WorkKind::Document { .. }) => self.docs.get().is_some_and(|d| d.form_can_save(t.id)),
+                _ => false,
+            },
+        }
+    }
+
     /// Whether `id` can run now (0.6.0 `disabled` of each command; the palette greys the rest out).
     pub fn enabled(&self, ui: &AppWindow, id: &str) -> bool {
-        let has_session = ui.global::<SessionsUi>().get_session_count() > 0;
-        let (srv, q) = (ui.global::<ServerUi>(), ui.global::<QueryUi>());
-        let coll_current = ui.get_current_tab() > 0;
-        let coll_shown = coll_current && srv.get_active() < 0 && q.get_active() < 0;
-        let query_shown = q.get_active() >= 0;
-        let read_only = || self.tabs.current_target().and_then(|(s, _, _)| self.sessions.session_info(&s)).is_some_and(|s| s.read_only);
-        match id {
-            "file.refresh" | "file.newQuery" | "query.watch" | "goto.host" | "goto.database" => has_session,
-            "file.newDocument" => coll_shown && !read_only(),
-            "file.import" => has_session && !(coll_shown && read_only()),
-            "file.export" | "view.resetLayout" | "grid.focusFilter" => coll_shown,
-            // The app-wide undo stack (ruling 131): any recorded write, whatever tab is shown.
-            "edit.undo" => ui.global::<CollUi>().get_undo_available(),
-            "query.run" | "query.explain" | "query.save" | "query.history" => query_shown,
-            "query.runSelection" => query_shown && q.get_has_selection(),
-            "query.stop" => query_shown && q.get_running(),
-            "query.aggregate" | "goto.data" | "goto.schema" | "goto.indexes" | "goto.info" => coll_current,
-            "goto.nextTab" | "goto.prevTab" => self.tab_list(ui).len() > 1,
-            "view.closeWorkTab" => self.shown_tab(ui).is_some(),
-            _ => true,
-        }
+        command_enabled(id, &self.context(ui, &self.nav.snapshot()))
     }
 
-    /// `db.coll` of the shown collection tab (palette context chip).
-    pub fn shown_collection(&self, ui: &AppWindow) -> Option<String> {
-        let shown = ui.get_current_tab() > 0 && ui.global::<ServerUi>().get_active() < 0 && ui.global::<QueryUi>().get_active() < 0;
-        self.tabs.current_target().filter(|_| shown).map(|(_, d, c)| format!("{d}.{c}"))
-    }
-
-    /// The database screen of `db` (palette Databases group, Go to › Database).
-    pub fn open_database(&self, session: &str, db: &str) {
-        if let Some(docs) = self.docs.get() {
-            docs.open_database(session, db, "collections");
-        }
-    }
-
-    fn tab_list(&self, ui: &AppWindow) -> Vec<(Strip, usize)> {
-        tab_order(ui.get_tabs().row_count().saturating_sub(1), ui.global::<ServerUi>().get_tabs().row_count(), ui.global::<QueryUi>().get_tabs().row_count())
-    }
-
-    fn shown_tab(&self, ui: &AppWindow) -> Option<(Strip, usize)> {
-        let (q, s) = (ui.global::<QueryUi>().get_active(), ui.global::<ServerUi>().get_active());
-        if q >= 0 {
-            Some((Strip::Query, q as usize))
-        } else if s >= 0 {
-            Some((Strip::Server, s as usize))
-        } else if ui.get_current_tab() > 0 {
-            Some((Strip::Coll, ui.get_current_tab() as usize))
-        } else {
-            None
-        }
-    }
-
-    fn show(&self, ui: &AppWindow, tab: (Strip, usize)) {
-        match tab.0 {
-            Strip::Coll => {
-                ui.global::<ServerUi>().invoke_deactivate();
-                ui.global::<QueryUi>().invoke_deactivate();
-                ui.invoke_select_tab(tab.1 as i32);
-            }
-            Strip::Server => {
-                ui.global::<QueryUi>().invoke_deactivate();
-                ui.global::<ServerUi>().invoke_select(tab.1 as i32);
-            }
-            Strip::Query => ui.global::<QueryUi>().invoke_select(tab.1 as i32),
+    /// `db.coll` selected on the focused session's collection page (palette context chip).
+    pub fn shown_collection(&self, _ui: &AppWindow) -> Option<String> {
+        let snap = self.nav.snapshot();
+        match (snap.page(), Self::selection(&snap)) {
+            (Some(Page::Collection), (Some(d), Some(c))) => Some(format!("{d}.{c}")),
+            _ => None,
         }
     }
 
@@ -410,7 +454,9 @@ impl Commands {
         }
         let g = ui.global::<ShellUi>();
         let (srv, q) = (ui.global::<ServerUi>(), ui.global::<QueryUi>());
-        let coll_shown = ui.get_current_tab() > 0 && srv.get_active() < 0 && q.get_active() < 0;
+        let snap = self.nav.snapshot();
+        let active = snap.active().map(String::from);
+        let (sel_db, sel_coll) = Self::selection(&snap);
         match id {
             "file.sessionManager" => {
                 let c = ui.global::<ConnUi>();
@@ -418,17 +464,19 @@ impl Commands {
             }
             "file.refresh" => {
                 self.sessions.refresh_active();
-                if coll_shown {
-                    self.tabs.command("refresh");
+                self.nav.bump_shown_collection();
+            }
+            "file.newQuery" => self.nav.new_query(),
+            "file.newDocument" => {
+                if let (Some(d), Some(c)) = (&sel_db, &sel_coll) {
+                    self.nav.open_document(active.as_deref(), d, c, DocMode::Insert, None);
                 }
             }
-            "file.newQuery" => q.invoke_command("new".into()),
-            "file.newDocument" => self.tabs.command("new_doc"),
             "file.import" => {
-                if coll_shown {
+                if snap.data_view_active() {
                     self.tabs.command("import");
-                } else if let (Some(docs), Some((s, db))) = (self.docs.get(), self.sessions.focused_db()) {
-                    docs.open_import(&s, &db, None);
+                } else if let (Some(docs), Some(s), Some(d)) = (self.docs.get(), &active, &sel_db) {
+                    docs.open_import(s, d, sel_coll.as_deref());
                 }
             }
             "file.export" => self.tabs.command("export"),
@@ -437,49 +485,55 @@ impl Commands {
             "query.runSelection" => q.invoke_run_selection(),
             "query.stop" => q.invoke_cancel(),
             "query.explain" => q.invoke_explain(),
-            "query.save" => q.invoke_save(),
+            // On a document tab: the form's Save (0.6.0 `activeDocumentForm`).
+            "query.save" => match (snap.shown_work(), self.docs.get()) {
+                (Some(t), Some(docs)) if matches!(t.kind, WorkKind::Document { .. }) => docs.save_form(t.id),
+                _ => q.invoke_save(),
+            },
             "query.history" => q.invoke_command("history".into()),
             "query.aggregate" => {
-                if let (Some(query), Some((s, db, coll))) = (self.query.get(), self.tabs.current_target()) {
-                    query.open_new(&s, &db, &coll);
+                if let (Some(s), Some(d), Some(c)) = (&active, &sel_db, &sel_coll) {
+                    self.nav.open_query(Some(s), Some(d), &lumio_domain::query_statement::aggregate_template(c), None);
                 }
             }
-            "query.watch" => match (self.server.get(), self.tabs.current_target().filter(|_| coll_shown)) {
-                (Some(server), Some((s, db, coll))) => server.open_watch(&s, &db, &coll, "changes"),
-                _ => srv.invoke_command("watch".into()),
-            },
+            // Watches what the destination shows: the collection, the database, or the deployment.
+            "query.watch" => {
+                let page = snap.page();
+                let db = sel_db.filter(|_| page != Some(Page::Host));
+                let coll = sel_coll.filter(|_| page == Some(Page::Collection));
+                self.nav.open_watch(active.as_deref(), db, coll, None, "changes");
+            }
             "goto.host" => {
-                if let Some((s, _, _)) = self.tabs.current_target().filter(|_| coll_shown) {
-                    self.sessions.set_active(&s);
+                if let Some(s) = &active {
+                    self.nav.select_host(s);
                 }
-                srv.invoke_command("host".into());
             }
             "goto.database" => {
-                let target = self.tabs.current_target().filter(|_| coll_shown).map(|(s, d, _)| (s, d)).or_else(|| self.sessions.focused_db());
-                if let (Some(docs), Some((s, db))) = (self.docs.get(), target) {
-                    docs.open_database(&s, &db, "collections");
+                if let (Some(s), Some(d)) = (&active, &sel_db) {
+                    self.nav.select_database(s, d);
                 }
             }
-            "goto.data" => self.show(&ui, (Strip::Coll, ui.get_current_tab() as usize)),
-            "goto.schema" | "goto.indexes" | "goto.info" => self.tabs.command(id.trim_start_matches("goto.")),
-            "goto.nextTab" | "goto.prevTab" => {
-                let dir = if id == "goto.nextTab" { 1 } else { -1 };
-                if let Some(t) = cycle(&self.tab_list(&ui), self.shown_tab(&ui), dir) {
-                    self.show(&ui, t);
+            "goto.data" | "goto.schema" | "goto.indexes" | "goto.info" => {
+                if let Some(v) = CollectionView::parse(id.trim_start_matches("goto.")) {
+                    self.nav.show_collection_view(v);
                 }
             }
-            "view.closeWorkTab" => match self.shown_tab(&ui) {
-                Some((Strip::Query, i)) => q.invoke_close(i as i32),
-                Some((Strip::Server, i)) => srv.invoke_close(i as i32),
-                Some((Strip::Coll, i)) => ui.invoke_close_tab(i as i32),
-                None => {}
-            },
+            "goto.nextTab" => self.nav.cycle_work(1),
+            "goto.prevTab" => self.nav.cycle_work(-1),
+            "view.closeWorkTab" => {
+                if let Some(Zone::Work(w)) = snap.zone() {
+                    self.nav.close_work(w);
+                }
+            }
             "view.resetToDefault" => g.set_modal("reset".into()),
             "view.resetLayout" => self.tabs.command("reset_layout"),
             "view.commandPalette" => ui.invoke_open_palette(),
-            "view.toggleLog" => srv.invoke_command("cmdlog".into()),
+            // A query tab has its own log tab (0.6.0 `activeDataView.toggleLog`), else the dock.
+            "view.toggleLog" if ui.global::<NavUi>().get_work_kind() == "query" => q.invoke_command("toggle-log".into()),
+            "view.toggleLog" => g.set_log_open(!g.get_log_open()),
             "view.toggleWrap" => self.settings.toggle_wrap(),
-            "view.toggleSavedQueries" => q.invoke_command("saved".into()),
+            "view.toggleStageEdits" => self.settings.toggle_stage_cell_edits(),
+            "view.toggleSavedQueries" => g.invoke_toggle_saved_queries(),
             "view.toggleTheme" => ui.invoke_set_theme(if ui.get_theme_key() == "latte" { "mocha".into() } else { "latte".into() }),
             "view.nativeFrame" => g.invoke_set_native_frame(!g.get_native_frame()),
             "help.about" => g.set_modal("about".into()),
@@ -487,19 +541,36 @@ impl Commands {
             "help.mongoshCompat" => q.invoke_command("compat".into()),
             "help.exportDiagnostics" => srv.invoke_command("diagnostics".into()),
             "tools.mcpSettings" => srv.invoke_command("mcp".into()),
-            "tools.auditLog" => srv.invoke_command("audit".into()),
+            "tools.auditLog" => g.set_modal("audit".into()),
             "tools.toggleMcp" => srv.invoke_command("toggle-mcp".into()),
             "tools.exportSettings" => self.settings.export_settings(),
             "tools.importSettings" => self.settings.import_settings(),
             "edit.undo" => self.tabs.command("undo"),
             "grid.focusFilter" => self.tabs.focus_search(),
-            other => match other.strip_prefix("server.") {
-                // Server / admin screens of the Tools menu and the palette.
-                Some(screen) => srv.invoke_command(screen.into()),
-                None => match other.strip_prefix("density.") {
-                    Some(d) => self.settings.set_density(super::settings::Density::parse(Some(d))),
-                    None => return false,
-                },
+            // Palette entries for the host page's sections and Compare (Slint additions, ruling 34).
+            "server.ops" | "server.users" | "server.roles" => {
+                let Some(s) = &active else {
+                    ui.global::<ConnUi>().set_manager_open(true);
+                    return true;
+                };
+                let sec = match id {
+                    "server.ops" => HostSection::CurrentOps,
+                    "server.users" => HostSection::Users,
+                    _ => HostSection::Roles,
+                };
+                self.nav.select_host(s);
+                self.nav.set_host_section(sec);
+            }
+            "server.compare" => {
+                if active.is_some() {
+                    self.nav.open_compare(active.as_deref(), sel_db.as_deref().unwrap_or(""), sel_coll.as_deref().unwrap_or(""));
+                } else {
+                    ui.global::<ConnUi>().set_manager_open(true);
+                }
+            }
+            other => match other.strip_prefix("density.") {
+                Some(d) => self.settings.set_density(super::settings::Density::parse(Some(d))),
+                None => return false,
             },
         }
         true
@@ -567,27 +638,6 @@ mod tests {
     }
 
     #[test]
-    fn next_and_previous_tab_wrap_across_the_strips() {
-        let order = tab_order(2, 1, 1);
-        assert_eq!(order, vec![(Strip::Coll, 1), (Strip::Coll, 2), (Strip::Server, 0), (Strip::Query, 0)]);
-        assert_eq!(cycle(&order, Some((Strip::Coll, 2)), 1), Some((Strip::Server, 0)));
-        assert_eq!(cycle(&order, Some((Strip::Query, 0)), 1), Some((Strip::Coll, 1)), "wraps around");
-        assert_eq!(cycle(&order, Some((Strip::Coll, 1)), -1), Some((Strip::Query, 0)));
-        assert_eq!(cycle(&order, None, -1), Some((Strip::Coll, 1)), "from Welcome: the first tab (0.6.0)");
-        assert_eq!(cycle(&[], None, 1), None);
-    }
-
-    #[test]
-    fn the_header_follows_the_shown_view() {
-        assert_eq!(toolbar_view(true, "", false), Some(ViewKey::CollectionData));
-        assert_eq!(toolbar_view(false, "", false), None, "Welcome");
-        assert_eq!(toolbar_view(false, "host", false), Some(ViewKey::Host));
-        assert_eq!(toolbar_view(false, "watch", false), Some(ViewKey::Watch));
-        assert_eq!(toolbar_view(false, "cmdlog", false), None);
-        assert_eq!(toolbar_view(true, "host", true), Some(ViewKey::Query), "a query tab covers the rest");
-    }
-
-    #[test]
     fn header_parts_follow_the_0_6_0_layout() {
         let (icons, primary, more) = toolbar_parts(ViewKey::CollectionData);
         assert_eq!(icons, ["file.refresh", "file.import", "file.export", "query.watch"]);
@@ -601,6 +651,117 @@ mod tests {
                 assert_ne!(toolbar_label(id), "", "{id} has a label");
             }
         }
+    }
+
+    fn ctx() -> CmdContext {
+        CmdContext { connected: true, page: Some(Page::Host), ..Default::default() }
+    }
+
+    #[test]
+    fn goto_and_tab_commands_follow_0_6_0_enablement() {
+        let mut c = ctx();
+        assert!(command_enabled("goto.host", &c));
+        assert!(!command_enabled("goto.database", &c));
+        assert!(!command_enabled("goto.data", &c));
+        c.sel_db = Some("shop".into());
+        assert!(command_enabled("goto.database", &c));
+        assert!(!command_enabled("goto.schema", &c));
+        c.sel_coll = Some("orders".into());
+        assert!(command_enabled("goto.data", &c) && command_enabled("goto.schema", &c));
+        assert!(!command_enabled("goto.host", &CmdContext::default()), "no page");
+        c.work_count = 1;
+        assert!(!command_enabled("goto.nextTab", &c) && !command_enabled("goto.prevTab", &c));
+        c.work_count = 2;
+        assert!(command_enabled("goto.nextTab", &c) && command_enabled("goto.prevTab", &c));
+        assert!(!command_enabled("view.closeWorkTab", &c));
+        c.zone_work = true;
+        assert!(command_enabled("view.closeWorkTab", &c));
+        assert!(command_enabled("file.newQuery", &c) && command_enabled("query.watch", &c));
+        assert!(!command_enabled("file.newQuery", &CmdContext::default()));
+        assert!(!command_enabled("query.watch", &CmdContext::default()));
+    }
+
+    #[test]
+    fn write_commands_are_disabled_on_read_only_sessions() {
+        let mut c = ctx();
+        c.sel_db = Some("shop".into());
+        c.sel_coll = Some("orders".into());
+        assert!(command_enabled("file.newDocument", &c) && command_enabled("file.import", &c));
+        c.read_only = true;
+        assert!(!command_enabled("file.newDocument", &c) && !command_enabled("file.import", &c));
+        c.read_only = false;
+        c.sel_coll = None;
+        assert!(!command_enabled("file.newDocument", &c), "needs a collection");
+        assert!(command_enabled("file.import", &c), "a database is enough");
+        c.sel_db = None;
+        assert!(!command_enabled("file.import", &c));
+    }
+
+    #[test]
+    fn go_to_checks_the_destination_on_screen() {
+        let mut c = ctx();
+        c.on_destination = true;
+        assert!(goto_checked("goto.host", &c, CollectionView::Data));
+        c.page = Some(Page::Database);
+        assert!(goto_checked("goto.database", &c, CollectionView::Data) && !goto_checked("goto.host", &c, CollectionView::Data));
+        c.page = Some(Page::Collection);
+        c.data_view_active = true;
+        assert!(goto_checked("goto.data", &c, CollectionView::Data));
+        c.data_view_active = false;
+        assert!(goto_checked("goto.schema", &c, CollectionView::Schema) && !goto_checked("goto.data", &c, CollectionView::Schema));
+        assert!(goto_checked("goto.indexes", &c, CollectionView::Indexes) && goto_checked("goto.info", &c, CollectionView::Info));
+        c.on_destination = false;
+        assert!(!goto_checked("goto.schema", &c, CollectionView::Schema), "a work tab is shown");
+        assert!(!goto_checked("file.refresh", &c, CollectionView::Data));
+    }
+
+    #[test]
+    fn header_for_has_no_actions_for_query_watch_compare() {
+        assert_eq!(header_for(Some(ViewKey::Host)), toolbar_parts(ViewKey::Host));
+        assert_eq!(header_for(Some(ViewKey::CollectionData)).1, Some("file.newDocument"));
+        for v in [Some(ViewKey::Query), Some(ViewKey::Watch), Some(ViewKey::Compare), None] {
+            assert_eq!(header_for(v), (vec![], None, vec![]));
+        }
+    }
+
+    #[test]
+    fn query_save_is_enabled_on_a_query_tab_or_a_savable_document_form() {
+        let mut c = ctx();
+        assert!(!command_enabled("query.save", &c));
+        c.doc_form_can_save = true;
+        assert!(command_enabled("query.save", &c), "0.6.0 +page.svelte: the document form's Save");
+        c.doc_form_can_save = false;
+        c.query_shown = true;
+        assert!(command_enabled("query.save", &c));
+    }
+
+    /// Each menu line reading `ShellUi.menu-enabled[i]` / `goto-checked[i]` runs `MENU_IDS[i]` / `GOTO_IDS[i]`.
+    #[test]
+    fn menu_state_indexes_match_their_commands() {
+        let app = include_str!("../../../lumio-ui/ui/app.slint");
+        let index_of = |line: &str, prop: &str| line.split(prop).nth(1).and_then(|r| r.split(']').next()).and_then(|n| n.parse::<usize>().ok());
+        let mut seen = 0;
+        for line in app.lines().filter(|l| l.contains("menu-enabled[")) {
+            let i = index_of(line, "menu-enabled[").expect("index");
+            let id = line.split("root.run(\"").nth(1).and_then(|r| r.split('"').next()).expect("command id");
+            assert_eq!(MENU_IDS[i], id, "{line}");
+            if let Some(j) = index_of(line, "goto-checked[") {
+                assert_eq!(GOTO_IDS[j], id, "{line}");
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, MENU_IDS.len(), "every id has its menu item");
+    }
+
+    #[test]
+    fn tools_menu_matches_0_6_0() {
+        assert_eq!(TOOLS_MENU, ["tools.toggleMcp", "tools.mcpSettings", "tools.auditLog", "tools.exportSettings", "tools.importSettings"]);
+        // The window's Tools menu runs exactly these ids, in this order (no server screens, no log, no Atlas).
+        let app = include_str!("../../../lumio-ui/ui/app.slint");
+        let menu = &app[app.find("title: root.menu-titles[4];").expect("Tools menu")..app.find("title: root.menu-titles[5];").expect("Help menu")];
+        let ids: Vec<&str> = menu.match_indices("root.run(\"").map(|(i, p)| menu[i + p.len()..].split('"').next().unwrap()).collect();
+        assert_eq!(ids, TOOLS_MENU);
+        assert!(!menu.contains("ServerUi.command"));
     }
 
     #[test]

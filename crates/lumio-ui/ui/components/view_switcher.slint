@@ -1,0 +1,92 @@
+// Segmented control switching a page's views (port of ViewSwitcher.svelte): a tablist; arrow keys move
+// to the previous / next view, Home / End to the first / last.
+import { Theme } from "../theme.slint";
+
+export struct ViewItem {
+    key: string,
+    label: string,
+}
+
+export component ViewSwitcher inherits Rectangle {
+    in property <[ViewItem]> items;
+    in property <string> value;
+    // Accessible name of the tablist.
+    in property <string> label;
+    callback changed(string);
+
+    // Index of `value` (pages have at most six views).
+    property <int> cur: items[0].key == value ? 0 : items[1].key == value ? 1 : items[2].key == value ? 2
+        : items[3].key == value ? 3 : items[4].key == value ? 4 : items[5].key == value ? 5 : -1;
+
+    function go(i: int) {
+        root.changed(root.items[Math.mod(i + root.items.length, root.items.length)].key);
+    }
+
+    accessible-role: tab-list;
+    accessible-label: root.label;
+    height: 1.875 * Theme.rem;
+    width: row.preferred-width;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+    background: Theme.bg;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.items.length == 0 {
+                return reject;
+            }
+            if e.text == Key.RightArrow {
+                root.go(root.cur + 1);
+                return accept;
+            }
+            if e.text == Key.LeftArrow {
+                root.go(root.cur - 1);
+                return accept;
+            }
+            if e.text == Key.Home {
+                root.go(0);
+                return accept;
+            }
+            if e.text == Key.End {
+                root.go(root.items.length - 1);
+                return accept;
+            }
+            reject
+        }
+
+        row := HorizontalLayout {
+            padding: 0.125 * Theme.rem;
+            spacing: 0.125 * Theme.rem;
+            for it in root.items: seg := Rectangle {
+                property <bool> active: it.key == root.value;
+                accessible-role: tab;
+                accessible-label: it.label;
+                accessible-item-selected: self.active;
+                accessible-action-default => {
+                    keys.focus();
+                    root.changed(it.key);
+                }
+                min-width: lbl.preferred-width + 1.25 * Theme.rem;
+                border-radius: Theme.radius-sm;
+                background: self.active ? Theme.menu-hover : transparent;
+                border-width: self.active ? 1px : 0;
+                border-color: Theme.border;
+                lbl := Text {
+                    text: it.label;
+                    color: seg.active || ta.has-hover ? Theme.fg : Theme.muted;
+                    font-size: Theme.font-size * 0.92;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        keys.focus();
+                        root.changed(it.key);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -542,7 +542,7 @@ impl Builder {
                     None => Default::default(),
                 };
                 StageRow {
-                    pick: stage_names().iter().position(|n| *n == s.name).map_or(-1, |p| p as i32),
+                    pick: stage_options().iter().position(|o| o.0.is_empty() && o.1 == s.name).map_or(-1, |p| p as i32),
                     name: s.name.as_str().into(),
                     enabled: s.enabled,
                     summary: summary_of(s, model.as_ref(), now).into(),
@@ -562,8 +562,19 @@ impl Builder {
 }
 
 /// Every stage operator of the picker, grouped as in 0.6.0.
+#[cfg(test)]
 pub fn stage_names() -> Vec<&'static str> {
     STAGE_CATEGORIES.iter().flat_map(|(_, names)| names.iter().copied()).collect()
+}
+
+/// The grouped picker rows (0.6.0 StagePicker): `(category, "", "")` heads its group, then
+/// `("", name, detail)` per stage (detail from `mongo_ops::PIPELINE_STAGES`).
+pub fn stage_options() -> Vec<(&'static str, &'static str, &'static str)> {
+    let detail = |n: &str| lumio_domain::mongo_ops::PIPELINE_STAGES.iter().find(|e| e.label == n).and_then(|e| e.detail).unwrap_or("");
+    STAGE_CATEGORIES
+        .iter()
+        .flat_map(|(cat, names)| std::iter::once((*cat, "", "")).chain(names.iter().map(move |n| ("", *n, detail(n)))))
+        .collect()
 }
 
 #[cfg(test)]
@@ -653,7 +664,7 @@ mod tests {
     fn operator_picker_and_next_step_chips() {
         let mut b = Builder::default();
         b.sync(SCRIPT, 0);
-        assert_eq!(b.rows(0)[2].pick, stage_names().iter().position(|n| *n == "$limit").unwrap() as i32);
+        assert_eq!(b.rows(0)[2].pick, stage_options().iter().position(|o| o.1 == "$limit").unwrap() as i32);
         // Another operator: the body becomes its default; the same operator changes nothing.
         assert!(!b.rename(2, "$limit"));
         assert!(b.rename(2, "$skip"));
@@ -739,6 +750,19 @@ mod tests {
         assert_eq!(value_json("shipped"), "\"shipped\"");
         assert_eq!(value_json("100"), "100");
         assert_eq!(value_text("\"a\""), "a");
+    }
+
+    // StagePicker.svelte: `<optgroup>` per category, options "name — detail".
+    #[test]
+    fn stage_options_group_like_the_0_6_0_picker() {
+        let o = stage_options();
+        assert_eq!(o[0], ("filter", "", ""));
+        assert_eq!(o[1], ("", "$match", "filter documents"));
+        let heads: Vec<&str> = o.iter().filter(|r| !r.0.is_empty()).map(|r| r.0).collect();
+        assert_eq!(heads, ["filter", "reshape", "group", "join", "output"]);
+        let names: Vec<&str> = o.iter().filter(|r| r.0.is_empty()).map(|r| r.1).collect();
+        assert_eq!(names, stage_names());
+        assert!(o.iter().filter(|r| r.0.is_empty()).all(|r| !r.2.is_empty()), "every stage has its detail");
     }
 
     #[test]

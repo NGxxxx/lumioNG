@@ -1,8 +1,8 @@
 // Help › About: logo, tagline, version, author, source link, licence, and the Slint attribution
 // (Slint is used under the GNU GPLv3; LumioNG is AGPL-3.0-only).
-import { AboutSlint, Button } from "std-widgets.slint";
+import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { Modal } from "modal.slint";
+import { Modal, ModalFooter, DialogButton } from "modal.slint";
 import { ShellUi } from "shell_dialogs.slint";
 
 export component AboutDialog {
@@ -15,7 +15,9 @@ export component AboutDialog {
         width: root.width;
         height: root.height;
         title: @tr("menu_about" => "About");
+        card-width: 26 * Theme.rem;
         dismiss => { root.dismiss(); }
+        enter => { root.dismiss(); }
 
         VerticalLayout {
             spacing: 0.5 * Theme.rem;
@@ -33,12 +35,13 @@ export component AboutDialog {
                 }
             }
 
-            Text {
-                text: "LumioNG";
-                horizontal-alignment: center;
-                font-size: Theme.font-size * 2;
-                font-weight: 600;
-                color: Theme.fg;
+            // 0.6.0 `.name`: 1.625rem 600, "NG" in the accent.
+            HorizontalLayout {
+                alignment: center;
+                accessible-role: text;
+                accessible-label: "LumioNG";
+                Text { text: "Lumio"; font-size: 1.625 * Theme.rem; font-weight: 600; color: Theme.fg; }
+                Text { text: "NG"; font-size: 1.625 * Theme.rem; font-weight: 600; color: Theme.accent; }
             }
 
             Text {
@@ -61,11 +64,11 @@ export component AboutDialog {
 
                     Row {
                         Text { text: @tr("about_dialog_label_version" => "Version"); color: Theme.muted; }
-                        Text { text: root.version; color: Theme.fg; }
+                        Text { text: root.version; color: Theme.fg; font-family: Theme.mono; font-size: 0.78125 * Theme.rem; vertical-alignment: center; }
                     }
                     Row {
                         Text { text: @tr("about_dialog_label_build" => "Build"); color: Theme.muted; }
-                        Text { text: ShellUi.about-build; color: Theme.fg; font-family: "monospace"; }
+                        Text { text: ShellUi.about-build; color: Theme.fg; font-family: Theme.mono; font-size: 0.78125 * Theme.rem; vertical-alignment: center; }
                     }
                     Row {
                         Text { text: @tr("about_dialog_label_platform" => "Platform"); color: Theme.muted; }
@@ -135,21 +138,19 @@ export component AboutDialog {
                     max-width: 18 * Theme.rem;
                 }
             }
+        }
 
-            HorizontalLayout {
-                alignment: end;
-                spacing: 0.5 * Theme.rem;
-                // Copies the build facts for a bug report ("Copied" for 1.5 s).
-                Button {
-                    text: ShellUi.about-copied ? @tr("about_dialog_copied" => "Copied") : @tr("about_dialog_copy" => "Copy info");
-                    accessible-label: @tr("about_dialog_copy" => "Copy info");
-                    clicked => { ShellUi.about-copy(); }
-                }
-                Button {
-                    text: @tr("common_close" => "Close");
-                    primary: true;
-                    clicked => { root.dismiss(); }
-                }
+        ModalFooter {
+            // Copies the build facts for a bug report ("Copied" for 1.5 s).
+            DialogButton {
+                text: ShellUi.about-copied ? @tr("about_dialog_copied" => "Copied") : @tr("about_dialog_copy" => "Copy info");
+                accessible-label: @tr("about_dialog_copy" => "Copy info");
+                clicked => { ShellUi.about-copy(); }
+            }
+            DialogButton {
+                text: @tr("common_close" => "Close");
+                primary: true;
+                clicked => { root.dismiss(); }
             }
         }
     }

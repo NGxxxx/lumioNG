@@ -6,6 +6,7 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi, SavedRow } from "../conn_ui.slint";
 import { EnvBadge } from "../widgets.slint";
+import { DialogButton } from "modal.slint";
 import { ConnectionForm } from "connection_form.slint";
 
 component SessionRow inherits Rectangle {
@@ -137,37 +138,50 @@ export component SessionManager inherits Rectangle {
     }
     TouchArea { clicked => { ConnUi.close-manager(); } }
 
+    // 0.6.0 `.panel`: 58 × 38rem, popover, `--c-surface1`, 0.75rem corners.
     panel := Rectangle {
-        width: min(62 * Theme.rem, root.width - 2 * Theme.rem);
-        height: min(44 * Theme.rem, root.height - 2 * Theme.rem);
+        width: min(58 * Theme.rem, root.width - 1.5 * Theme.rem);
+        height: min(38 * Theme.rem, root.height - 1.5 * Theme.rem);
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         background: Theme.popover;
-        border-radius: Theme.radius-lg;
+        border-radius: 0.75 * Theme.rem;
         border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000059;
+        border-color: Theme.surface1;
+        drop-shadow-blur: 48px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #0000008c;
         clip: true;
 
         TouchArea { }
 
         VerticalLayout {
+            // `.header`: 2.75rem, 0 0.5rem 0 1rem, 0.875rem 600 title, a borderless 1.75rem close.
             HorizontalLayout {
-                padding: 0.75 * Theme.rem;
-                padding-left: 1.5 * Theme.rem;
+                height: 2.75 * Theme.rem;
+                padding-left: Theme.rem;
+                padding-right: 0.5 * Theme.rem;
                 Text {
                     text: @tr("session_manager_title" => "Session manager");
-                    font-size: Theme.font-size * 1.15;
+                    font-size: 0.875 * Theme.rem;
                     font-weight: 600;
                     color: Theme.fg;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                Button {
-                    text: "✕";
-                    accessible-label: @tr("session_manager_close" => "Close");
-                    clicked => { ConnUi.close-manager(); }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 1.75 * Theme.rem;
+                        height: 1.75 * Theme.rem;
+                        border-radius: Theme.radius;
+                        background: close-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: @tr("session_manager_close" => "Close");
+                        accessible-action-default => { ConnUi.close-manager(); }
+                        Text { text: "✕"; color: close-ta.has-hover ? Theme.fg : Theme.muted; font-size: 0.6875 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
+                        close-ta := TouchArea { mouse-cursor: pointer; clicked => { ConnUi.close-manager(); } }
+                    }
                 }
             }
             Rectangle { height: 1px; background: Theme.border; }
@@ -180,42 +194,63 @@ export component SessionManager inherits Rectangle {
             }
 
             Rectangle { height: 1px; background: Theme.border; }
+            // `.footer`: 3.25rem, 0 0.75rem; `.foot-btn`s (0 0.75rem, faded when disabled).
             HorizontalLayout {
-                padding: 0.75 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
-                Button {
+                height: 3.25 * Theme.rem;
+                padding-left: 0.75 * Theme.rem;
+                padding-right: 0.75 * Theme.rem;
+                padding-top: 0.6875 * Theme.rem;
+                padding-bottom: 0.6875 * Theme.rem;
+                spacing: 0.3125 * Theme.rem;
+                DialogButton {
                     text: "+ " + @tr("session_manager_btn_new" => "New");
+                    pad: 0.75 * Theme.rem;
+                    fade: true;
                     clicked => { ConnUi.new-connection(); }
                 }
-                Button {
+                DialogButton {
                     text: @tr("session_manager_btn_save" => "Save");
+                    pad: 0.75 * Theme.rem;
+                    fade: true;
                     enabled: ConnUi.form.label != "" || ConnUi.form.host != "";
                     clicked => { ConnUi.save(); }
                 }
-                Button {
+                DialogButton {
                     text: @tr("app_conn_duplicate" => "Duplicate");
+                    pad: 0.75 * Theme.rem;
+                    fade: true;
                     enabled: ConnUi.selected-id >= 0;
                     clicked => { ConnUi.duplicate(@tr("app_conn_copy_label" => "{0} (copy)", ConnUi.form.label)); }
                 }
-                Button {
+                DialogButton {
                     text: "✕ " + @tr("session_manager_btn_delete" => "Delete");
+                    pad: 0.75 * Theme.rem;
+                    danger: true;
+                    fade: true;
                     enabled: ConnUi.selected-id >= 0;
                     clicked => { ConnUi.delete-selected(); }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                Button {
+                Rectangle { width: 0.1875 * Theme.rem; }
+                DialogButton {
                     text: ConnUi.testing ? @tr("session_manager_testing" => "Testing…") : @tr("session_manager_btn_test" => "Test");
+                    pad: 0.75 * Theme.rem;
+                    fade: true;
                     enabled: !ConnUi.testing && ConnUi.form.host != "";
                     clicked => { ConnUi.test(); }
                 }
-                Button {
+                DialogButton {
                     text: ConnUi.connecting ? @tr("session_manager_btn_connecting" => "Connecting…") : @tr("session_manager_btn_open" => "Open");
                     primary: true;
+                    pad: 1.25 * Theme.rem;
+                    fade: true;
                     enabled: !ConnUi.connecting && ConnUi.form.host != "";
                     clicked => { ConnUi.open(); }
                 }
-                Button {
+                DialogButton {
                     text: @tr("session_manager_btn_cancel" => "Cancel");
+                    flat: true;
+                    pad: Theme.rem;
                     clicked => { ConnUi.close-manager(); }
                 }
             }

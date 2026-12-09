@@ -34,7 +34,7 @@ pub mod types;
 pub use common::GridAction;
 pub use json::DataJsonGrid;
 pub use store::{DocRef, DocStore};
-pub use table::{DataTableGrid, TableLayout};
+pub use table::{DataTableGrid, InlineEdit, TableLayout};
 pub use tree::DataTreeGrid;
 
 /// Folder holding `data_grid.slint` (for hosts that compile `.slint` at run time, e.g. previews).

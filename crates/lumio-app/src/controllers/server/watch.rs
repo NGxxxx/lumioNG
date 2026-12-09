@@ -37,6 +37,11 @@ pub const MAX_CHARS: usize = 64_000_000;
 /// The shown tab is redrawn at most this often while events stream in.
 const PUSH_EVERY: Duration = Duration::from_millis(250);
 
+thread_local! {
+    static PUSH_TIMER: slint::Timer = slint::Timer::default();
+    static PUSH_OWNER: std::cell::RefCell<std::sync::Weak<Watch>> = const { std::cell::RefCell::new(std::sync::Weak::new()) };
+}
+
 static WATCH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// What a Watch tab watches: a collection, a database (`coll` empty) or the deployment (both empty).
@@ -251,11 +256,48 @@ pub struct Watch {
     log: Mutex<Option<LogHook>>,
     open_doc: Mutex<Option<OpenDocHook>>,
     open_query: Mutex<Option<OpenQueryHook>>,
+    /// Called when the set of recording tabs changed (the strip's dot), and that set.
+    on_live: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    live: Mutex<Vec<Scope>>,
 }
 
 impl Watch {
     pub fn new(b: Bridge, confirm: Arc<Confirm>) -> Arc<Watch> {
-        Arc::new(Watch { b, confirm, st: Mutex::new(State::default()), log: Mutex::new(None), open_doc: Mutex::new(None), open_query: Mutex::new(None) })
+        Arc::new(Watch {
+            b,
+            confirm,
+            st: Mutex::new(State::default()),
+            log: Mutex::new(None),
+            open_doc: Mutex::new(None),
+            open_query: Mutex::new(None),
+            on_live: Mutex::new(None),
+            live: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub fn set_on_live_changed(&self, f: impl Fn() + Send + Sync + 'static) {
+        *lock(&self.on_live) = Some(Box::new(f));
+    }
+
+    /// Calls the live hook when a tab started or stopped recording since the last check.
+    pub(super) fn note_live(&self) {
+        let now: Vec<Scope> = {
+            let st = lock(&self.st);
+            let mut v: Vec<Scope> = st.tabs.iter().filter(|(_, t)| t.changes.status == "recording" || t.queries.status == "recording").map(|(s, _)| s.clone()).collect();
+            v.sort_by(|a, b| (&a.session, &a.db, &a.coll, &a.id).cmp(&(&b.session, &b.db, &b.coll, &b.id)));
+            v
+        };
+        let changed = {
+            let mut live = lock(&self.live);
+            let changed = *live != now;
+            *live = now;
+            changed
+        };
+        if changed {
+            if let Some(f) = lock(&self.on_live).as_ref() {
+                f();
+            }
+        }
     }
 
     /// "Open document" on a change event opens the document form through `f`.
@@ -418,15 +460,24 @@ impl Watch {
         let me = self.clone();
         g.on_q_export(move || me.export(true));
 
-        let timer = slint::Timer::default();
-        let me = self.clone();
-        timer.start(slint::TimerMode::Repeated, PUSH_EVERY, move || {
-            let dirty = std::mem::take(&mut lock(&me.st).dirty);
-            if dirty {
-                me.b.with_ui(|ui| me.push(ui));
+        PUSH_OWNER.with(|o| *o.borrow_mut() = Arc::downgrade(self));
+    }
+
+    /// The redraw timer runs only while a Watch tab is shown. UI thread.
+    fn sync_push_timer(&self, shown: bool) {
+        PUSH_TIMER.with(|t| {
+            if !shown {
+                t.stop();
+            } else if !t.running() {
+                t.start(slint::TimerMode::Repeated, PUSH_EVERY, || {
+                    let Some(me) = PUSH_OWNER.with(|o| o.borrow().upgrade()) else { return };
+                    let dirty = std::mem::take(&mut lock(&me.st).dirty);
+                    if dirty {
+                        me.b.with_ui(|ui| me.push(ui));
+                    }
+                });
             }
         });
-        std::mem::forget(timer); // lives as long as the app
     }
 
     fn with_shown(self: &Arc<Self>, f: impl FnOnce(&Arc<Self>, Scope)) {
@@ -489,7 +540,10 @@ impl Watch {
             st.visible.clear();
             st.q_visible.clear();
         }
+        let shown = s.is_some();
         st.shown = s;
+        drop(st);
+        self.sync_push_timer(shown);
     }
 
     /// Stops both recordings and forgets the tab.
@@ -506,6 +560,12 @@ impl Watch {
                 self.stop(&s.session, id);
             }
         }
+    }
+
+    /// Whether the tab's state exists (headless tests).
+    #[cfg(test)]
+    pub(crate) fn is_open(&self, s: &Scope) -> bool {
+        lock(&self.st).tabs.contains_key(s)
     }
 
     /// Whether either mode of the tab records right now (the strip's live dot).

@@ -1,6 +1,6 @@
 //! Command log (port of `commandLog.svelte.ts` + `CommandLog.svelte` + `CommandLogView.svelte`): the
 //! mongosh form of the commands the app ran, newest last, at most [`LIMIT`] entries within a memory
-//! budget (older entries are cut to a preview). Shown as an app-wide server tab.
+//! budget (older entries are cut to a preview). Docked under the main panel (`ShellUi.log-open`).
 //!
 //! "Save to file" (prefs key `command-log-to-file`, off by default): every command is also
 //! appended in full to a daily file (`lumio_core::services::command_log`, kept 7 days / 100 MB); a
@@ -96,7 +96,6 @@ struct State {
     selected: Option<u64>,
     /// Full text of the selected clipped entry, read back from the log file.
     full: Option<(u64, String)>,
-    shown: bool,
     to_file: bool,
     /// The last write to the log file failed (cleared by the next success).
     file_error: bool,
@@ -119,6 +118,8 @@ impl CommandLog {
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
         let g = ui.global::<CmdLogUi>();
         g.set_to_file(lock(&self.st).to_file);
+        let me = self.clone();
+        g.on_opened(move || me.b.with_ui(|ui| me.push(ui)));
         let me = self.clone();
         g.on_select(move |i| me.select(i));
         let me = self.clone();
@@ -215,14 +216,14 @@ impl CommandLog {
     /// Records a command run on `session` that took `took_ms`. Any thread.
     pub fn record(self: &Arc<Self>, session: &str, text: String, took_ms: u64) {
         let at_ms = now_ms();
-        let (shown, file_text, n) = {
+        let (file_text, n) = {
             let mut st = lock(&self.st);
             st.n += 1;
             let length = text.chars().count();
             let file_text = st.to_file.then(|| text.clone());
             let n = st.n;
             append(&mut st.entries, Entry { n, text, length, clipped: false, session: session.to_string(), at_ms, took_ms, file: None });
-            (st.shown, file_text, st.n)
+            (file_text, st.n)
         };
         if let Some(text) = file_text {
             let label = self.label(session);
@@ -244,13 +245,19 @@ impl CommandLog {
                 me.push(ui);
             });
         }
-        if shown {
-            // Redraw on the UI thread (records may come from the runtime).
-            let me = self.clone();
-            let _ = self.b.ui.upgrade_in_event_loop(move |ui| me.push(&ui));
+        // On the UI thread (records may come from the runtime).
+        let me = self.clone();
+        let _ = self.b.ui.upgrade_in_event_loop(move |ui| me.after_record(&ui));
+    }
+
+    /// A new entry: redraws while the log is on screen, else the status-bar "Log" button counts it as
+    /// unseen. UI thread.
+    pub fn after_record(&self, ui: &AppWindow) {
+        if ui.get_log_visible() {
+            self.push(ui);
         } else {
-            // The status-bar "Log" button's unseen dot counts every entry.
-            let _ = self.b.ui.upgrade_in_event_loop(move |ui| ui.global::<CmdLogUi>().set_total(n as i32));
+            let g = ui.global::<CmdLogUi>();
+            g.set_unseen(g.get_unseen() + 1);
         }
     }
 
@@ -286,10 +293,6 @@ impl CommandLog {
         });
     }
 
-    pub fn show(&self, shown: bool) {
-        lock(&self.st).shown = shown;
-    }
-
     fn label(&self, session: &str) -> String {
         self.sessions.session_info(session).map(|i| i.label).unwrap_or_else(|| session.to_string())
     }
@@ -297,12 +300,13 @@ impl CommandLog {
     pub fn push(&self, ui: &AppWindow) {
         let st = lock(&self.st);
         let entries: Vec<(Entry, String)> = st.entries.iter().map(|e| (e.clone(), self.label(&e.session))).collect();
-        let (selected, full, to_file, file_error, n) = (st.selected, st.full.clone(), st.to_file, st.file_error, st.n as i32);
+        let (selected, full, to_file, file_error) = (st.selected, st.full.clone(), st.to_file, st.file_error);
         drop(st);
         let g = ui.global::<CmdLogUi>();
         // On screen: everything logged so far has been seen.
-        g.set_total(n);
-        ui.global::<crate::ShellUi>().set_log_seen(n);
+        if ui.get_log_visible() {
+            g.set_unseen(0);
+        }
         g.set_to_file(to_file);
         g.set_file_error(file_error);
         push_rows(ui, &entries, selected, full);

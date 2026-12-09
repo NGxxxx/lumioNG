@@ -1,6 +1,7 @@
-//! Audit log tab (port of `audit.svelte.ts` + `AuditLogView.svelte`): which environments are audited
+//! Audit log dialog (port of `audit.svelte.ts` + `AuditLogView.svelte`): which environments are audited
 //! (pushed to the core at startup and on change, prefs key `audit-scope`), the entries of a
-//! period / environment, the hash-chain check and the export to a typed path. App-wide (no session).
+//! period / environment, the hash-chain check and the export to a typed path. Opened from
+//! Tools > Audit log (`ShellUi.modal == "audit"`); nothing is kept while it is closed.
 
 use std::sync::{Arc, Mutex};
 
@@ -59,7 +60,6 @@ struct State {
     connection: String,
     entries: Vec<AuditEntry>,
     loading: bool,
-    loaded: bool,
     error: Option<Msg>,
     verify: Option<(Msg, bool)>,
     generation: u64,
@@ -75,7 +75,7 @@ pub struct Audit {
 impl Audit {
     pub fn new(b: Bridge, prefs: Arc<Prefs>, confirm: Arc<Confirm>) -> Arc<Audit> {
         let scope = parse_audit_scope(prefs.get(SCOPE_KEY).as_deref());
-        let st = State { scope, range: AuditRange::Week, env: 0, connection: String::new(), entries: Vec::new(), loading: false, loaded: false, error: None, verify: None, generation: 0 };
+        let st = State { scope, range: AuditRange::Week, env: 0, connection: String::new(), entries: Vec::new(), loading: false, error: None, verify: None, generation: 0 };
         Arc::new(Audit { b, prefs, confirm, st: Mutex::new(st) })
     }
 
@@ -109,6 +109,10 @@ impl Audit {
             me.b.with_ui(|ui| me.push(ui));
         });
         let me = self.clone();
+        g.on_opened(move || me.open_dialog());
+        let me = self.clone();
+        g.on_closed(move || me.close());
+        let me = self.clone();
         g.on_refresh(move || me.load());
         let me = self.clone();
         g.on_verify_chain(move || me.verify());
@@ -123,19 +127,29 @@ impl Audit {
         let _ = audit_set_scope(scope, self.b.core.state::<AppState>());
     }
 
-    /// First show loads the default period.
-    pub fn show(self: &Arc<Self>) {
-        let first = !lock(&self.st).loaded;
-        if first {
-            self.load();
+    /// The dialog opened: loads the period chosen last (0.6.0 loads on mount).
+    pub fn open_dialog(self: &Arc<Self>) {
+        lock(&self.st).verify = None;
+        self.load();
+    }
+
+    /// The dialog was dismissed: drops the entries and ignores a load still in flight.
+    pub fn close(&self) {
+        {
+            let mut st = lock(&self.st);
+            st.generation += 1;
+            st.loading = false;
+            st.entries = Vec::new();
+            st.error = None;
+            st.verify = None;
         }
+        self.b.with_ui(|ui| self.push(ui));
     }
 
     fn load(self: &Arc<Self>) {
         let (from, to, env, generation) = {
             let mut st = lock(&self.st);
             st.loading = true;
-            st.loaded = true;
             st.error = None;
             st.generation += 1;
             let (from, to) = range_bounds(st.range, now_ms());

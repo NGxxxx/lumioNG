@@ -232,7 +232,7 @@ component Notice inherits Rectangle {
         spacing: 0.5 * Theme.rem;
         Text { text: root.title; color: Theme.fg; font-weight: 600; wrap: word-wrap; }
         Text { text: root.body; color: Theme.fg; wrap: word-wrap; }
-        if root.detail != "": Text { text: root.detail; color: Theme.muted; font-family: "monospace"; wrap: word-wrap; }
+        if root.detail != "": Text { text: root.detail; color: Theme.muted; font-family: Theme.mono; wrap: word-wrap; }
         @children
     }
 }
@@ -242,7 +242,7 @@ component Mono inherits ScrollView {
     Text {
         text: root.content;
         color: Theme.fg;
-        font-family: "monospace";
+        font-family: Theme.mono;
         wrap: word-wrap;
         accessible-role: text;
     }
@@ -270,7 +270,7 @@ component ModeSwitch inherits HorizontalLayout {
     Text {
         text: WatchUi.scope == "" ? @tr("watch_scope_deployment" => "Whole deployment") : WatchUi.scope;
         color: Theme.fg;
-        font-family: "monospace";
+        font-family: Theme.mono;
         vertical-alignment: center;
         overflow: elide;
         max-width: 16 * Theme.rem;
@@ -393,7 +393,7 @@ component ChangesPane inherits VerticalLayout {
                 Text { text: WatchUi.d-head; color: Theme.fg; font-weight: 600; overflow: elide; }
                 if WatchUi.d-id != "": HorizontalLayout {
                     spacing: 0.5 * Theme.rem;
-                    Text { horizontal-stretch: 1; text: "_id " + WatchUi.d-id; color: Theme.muted; font-family: "monospace"; overflow: elide; }
+                    Text { horizontal-stretch: 1; text: "_id " + WatchUi.d-id; color: Theme.muted; font-family: Theme.mono; overflow: elide; }
                     LinkButton { text: @tr("watch_copy_id" => "Copy _id"); clicked => { WatchUi.copy-id(); } }
                     if WatchUi.d-can-open: LinkButton { text: @tr("watch_open_doc" => "Open document"); clicked => { WatchUi.open-doc(); } }
                 }
@@ -610,7 +610,7 @@ component QueriesPane inherits VerticalLayout {
                 for label[i] in [@tr("watch_q_m_plan" => "Plan"), @tr("watch_q_m_docs" => "Docs read"), @tr("watch_q_m_keys" => "Keys read"), @tr("watch_q_m_returned" => "Returned"), @tr("watch_q_m_affected" => "Changed")]: HorizontalLayout {
                     spacing: 0.5 * Theme.rem;
                     Text { width: 7 * Theme.rem; text: label; color: Theme.muted; }
-                    Text { text: WatchUi.q-metrics[i]; color: Theme.fg; font-family: "monospace"; overflow: elide; }
+                    Text { text: WatchUi.q-metrics[i]; color: Theme.fg; font-family: Theme.mono; overflow: elide; }
                 }
                 if WatchUi.q-hint.key != "": Text { text: Messages.text(WatchUi.q-hint); color: Theme.warn-fg; wrap: word-wrap; }
                 HorizontalLayout {

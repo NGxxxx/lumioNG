@@ -1,129 +1,64 @@
 // Query tabs (port of QueryTab.svelte + ConsolePane, ExplainPane, QueryHistoryPanel, SavedQueriesPanel,
-// QuerySettingsPopover, SaveQueryDialog, MongoshCompatDialog and the pipeline builder): their own strip
-// next to the collection / server tabs, the shown tab's content and the window-level dialogs.
+// QuerySettingsPopover, SaveQueryDialog, MongoshCompatDialog and the pipeline builder): the shown query
+// work tab's content and the window-level dialogs.
 // State lives in controllers/query.
 import { Button, LineEdit, CheckBox, ComboBox, TextEdit, ScrollView, ListView } from "std-widgets.slint";
 import { CodeEditor } from "@lumio-editor/code_editor.slint";
 import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
+import { GridTheme } from "../../components/grid_palette.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
-import { Modal } from "../../components/modal.slint";
-import { Tooltip } from "../../components/tooltip.slint";
-import { LinkButton } from "../../widgets.slint";
-import { QueryUi, QueryEditorUi, QueryTabItem, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
+import { CollUi } from "../../coll_ui.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
+import { BarButton, LinkButton, MiniInput, PgButton, TinyCheck } from "../../widgets.slint";
+import { QueryUi, QueryEditorUi, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
 import { BuilderPanel } from "builder_view.slint";
 import { DocPeekDrawer } from "../../components/edit_dialogs.slint";
+import { CmdLogUi } from "../server/server_ui.slint";
+import { CmdLogBody } from "../server/tools_view.slint";
 
-export { QueryUi, QueryEditorUi, QueryTabItem, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion }
-
-// Tab strip of the query tabs (same look as the server strip).
-export component QueryTabBar inherits Rectangle {
-    height: 2.25 * Theme.rem;
-    background: Theme.app-bg;
-
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: 1px;
-        for item[i] in QueryUi.tabs: Rectangle {
-            background: i == QueryUi.active ? Theme.panel : (tab-area.has-hover ? Theme.hover : Theme.tab-inactive-bg);
-            accessible-role: tab;
-            accessible-label: tab-title.text;
-            accessible-item-selected: i == QueryUi.active;
-            accessible-action-default => { QueryUi.select(i); }
-
-            tab-area := TouchArea {
-                clicked => { QueryUi.select(i); }
-            }
-
-            HorizontalLayout {
-                padding-left: 0.75 * Theme.rem;
-                padding-right: 0.375 * Theme.rem;
-                spacing: 0.375 * Theme.rem;
-
-                Rectangle {
-                    width: 0.5 * Theme.rem;
-                    height: self.width;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: self.width / 2;
-                    background: item.color;
-                }
-
-                tab-title := Text {
-                    text: (item.running ? "● " : "") + @tr("query_tab_title" => "Query #{0}", item.seq) + (item.title == "" ? "" : " · " + item.title);
-                    color: i == QueryUi.active ? Theme.fg : Theme.muted;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    max-width: 16 * Theme.rem;
-                }
-
-                Rectangle {
-                    width: 1.25 * Theme.rem;
-                    height: 1.25 * Theme.rem;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm;
-                    background: close-area.has-hover ? Theme.menu-hover : transparent;
-                    accessible-role: button;
-                    accessible-label: @tr("tab_bar_close" => "Close tab");
-                    accessible-action-default => { QueryUi.close(i); }
-
-                    Text {
-                        text: "×";
-                        color: Theme.muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    close-area := TouchArea {
-                        clicked => { QueryUi.close(i); }
-                    }
-
-                    Tooltip {
-                        text: @tr("tab_bar_close" => "Close tab");
-                        shown: close-area.has-hover;
-                        below: true;
-                        host-width: parent.width;
-                        host-height: parent.height;
-                    }
-                }
-            }
-
-            Rectangle {
-                y: parent.height - 2px;
-                height: 2px;
-                background: i == QueryUi.active ? Theme.tab-active-border : transparent;
-            }
-        }
-    }
-}
+export { QueryUi, QueryEditorUi, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion }
 
 // Small text button of the title row / panels.
+// 0.6.0 QueryTab `.icon-btn` (1.625rem, borderless, muted) or `.run-btn` (`--run`, 0.75rem 600, play glyph).
 component ToolButton inherits Rectangle {
     in property <string> text;
     in property <string> label;
     in property <bool> enabled: true;
     in property <bool> on;
     in property <bool> primary;
+    // SVG path in a 16×16 box drawn instead of the text; `fill-icon` fills it, else strokes it.
+    in property <string> icon;
+    in property <bool> fill-icon;
     callback clicked();
     accessible-role: button;
     accessible-label: root.label != "" ? root.label : root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    min-width: t.preferred-width + 1 * Theme.rem;
+    horizontal-stretch: 0;
+    min-width: root.icon != "" && !root.primary ? 1.625 * Theme.rem : t.preferred-width + (root.primary ? 1.25 * Theme.rem + 17px : 1 * Theme.rem);
     height: 1.625 * Theme.rem;
     border-radius: Theme.radius;
-    background: root.primary ? (root.enabled ? Theme.accent : Theme.hover) : (root.on ? Theme.selected : (ta.has-hover && root.enabled ? Theme.menu-hover : transparent));
-    opacity: root.enabled ? 1 : 0.45;
+    background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : transparent;
+    opacity: root.enabled ? 1 : 0.4;
+    property <color> fg: root.primary ? Theme.on-accent : (root.on || ta.has-hover) && root.enabled ? Theme.fg : Theme.muted;
+    if root.icon != "": Path {
+        x: root.primary ? 0.625 * Theme.rem : (parent.width - self.width) / 2;
+        width: root.primary ? 11px : 14px;
+        height: self.width;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        fill: root.fill-icon ? root.fg : transparent;
+        stroke: root.fill-icon ? transparent : root.fg;
+        stroke-width: 1.4px;
+    }
     t := Text {
-        text: root.text;
-        color: root.primary ? Theme.on-accent : (root.on ? Theme.fg : Theme.muted);
-        font-weight: root.primary ? 600 : 400;
-        horizontal-alignment: center;
+        x: root.primary ? 0.625 * Theme.rem + 17px : (parent.width - self.width) / 2;
+        text: root.icon != "" && !root.primary ? "" : root.text;
+        color: root.fg;
+        font-size: root.primary ? Theme.font-size * 12 / 13 : Theme.font-size;
+        font-weight: root.primary ? 600 : Theme.fw;
         vertical-alignment: center;
     }
     ta := TouchArea {
@@ -137,19 +72,55 @@ component ToolButton inherits Rectangle {
 component Seg inherits Rectangle {
     in property <string> text;
     in property <bool> active;
+    in property <bool> enabled: true;
     callback clicked();
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.active;
     accessible-action-default => { root.clicked(); }
+    // 0.6.0 `.view-toggle button` / `.mode-toggle button`: 1.25rem, 0.6875rem, `--gray-c4` border on
+    // `--bg`; the active one `--hover` with the `--toggle-on-ring`.
+    horizontal-stretch: 0;
     min-width: label.preferred-width + 1 * Theme.rem;
-    height: 1.375 * Theme.rem;
+    height: 1.25 * Theme.rem;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.menu-hover : transparent;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent.mix(Theme.panel, 0.4) : Theme.border;
+    background: root.active ? Theme.hover : Theme.bg;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-enabled: root.enabled;
     label := Text {
         text: root.text;
-        font-size: Theme.font-size * 0.92;
-        color: root.active || ta.has-hover ? Theme.fg : Theme.muted;
+        font-size: Theme.font-size * 11 / 13;
+        color: root.active ? Theme.tab-active-fg : Theme.subtext1;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One tab of the bottom pane (Result / Command log).
+component BottomTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+    // `.bottom-tabs > button`: 1.25rem, 0 0.625rem, `--th-fg`; active on the panel, 600, 2px underline.
+    min-width: label.preferred-width + 1.25 * Theme.rem;
+    height: 1.25 * Theme.rem;
+    border-radius: 3px;
+    background: root.active ? Theme.panel : transparent;
+    Rectangle { y: parent.height - 2px; height: 2px; background: root.active ? Theme.tab-active-border : transparent; }
+    label := Text {
+        text: root.text;
+        font-weight: root.active ? 600 : Theme.fw;
+        color: root.active ? Theme.tab-active-fg : ta.has-hover ? Theme.fg : Theme.th-fg;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -163,6 +134,7 @@ component Seg inherits Rectangle {
 component QueryEditor inherits Rectangle {
     editor := CodeEditor {
         lines: QueryEditorUi.lines;
+        font-family: Theme.mono;
         view: QueryEditorUi.view;
         colors: QueryEditorUi.colors;
         chrome: QueryEditorUi.chrome;
@@ -201,41 +173,67 @@ component QueryEditor inherits Rectangle {
 }
 
 // Run settings (QuerySettingsPopover.svelte): timeout, result cap, record history.
+// 0.6.0 QuerySettingsPopover: `.popover` (`--radius-lg`, 0.75rem, 0.75rem gaps, min 13rem); label above
+// each control (0.6875rem 600), 1.625rem inputs on `--bg`, 13 px checkboxes with 0.6875rem labels.
+component SettingsCheck inherits HorizontalLayout {
+    in property <string> text;
+    in-out property <bool> checked;
+    callback toggled();
+    spacing: 0.375 * Theme.rem;
+    TinyCheck {
+        y: (parent.height - self.height) / 2;
+        label: root.text;
+        checked: root.checked;
+        toggled(on) => { root.checked = on; root.toggled(); }
+    }
+    Text { text: root.text; color: Theme.fg; font-size: Theme.font-size * 11 / 13; vertical-alignment: center; }
+    Rectangle { horizontal-stretch: 1; }
+}
+
 component SettingsPopover inherits Rectangle {
     background: Theme.popover;
     border-width: 1px;
-    border-color: Theme.border;
-    border-radius: Theme.radius;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: #00000040;
-    width: 17 * Theme.rem;
+    border-color: Theme.surface1;
+    border-radius: Theme.radius-lg;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #0006;
+    width: 13 * Theme.rem;
     height: box.preferred-height;
     TouchArea { }
     box := VerticalLayout {
         padding: 0.75 * Theme.rem;
-        spacing: 0.5 * Theme.rem;
-        Text { text: @tr("query_tab_settings" => "Run settings"); font-weight: 600; color: Theme.fg; }
-        Text { text: @tr("query_tab_settings_timeout" => "Timeout (ms)"); color: Theme.muted; }
-        LineEdit {
-            text <=> QueryUi.timeout-text;
-            input-type: number;
-            accessible-label: @tr("query_tab_settings_timeout" => "Timeout (ms)");
-            edited => { QueryUi.settings-changed(); }
+        spacing: 0.75 * Theme.rem;
+        VerticalLayout {
+            spacing: 0.3125 * Theme.rem;
+            Text { text: @tr("query_tab_settings_timeout" => "Timeout (ms)"); color: Theme.muted; font-size: Theme.font-size * 11 / 13; font-weight: 600; }
+            MiniInput {
+                height: 1.625 * Theme.rem;
+                fill: Theme.bg;
+                text <=> QueryUi.timeout-text;
+                input-type: number;
+                label: @tr("query_tab_settings_timeout" => "Timeout (ms)");
+                edited => { QueryUi.settings-changed(); }
+            }
         }
-        Text { text: @tr("query_tab_settings_cap" => "Result cap"); color: Theme.muted; }
-        LineEdit {
-            text <=> QueryUi.cap-text;
-            input-type: number;
-            enabled: !QueryUi.cap-unlimited;
-            accessible-label: @tr("query_tab_settings_cap" => "Result cap");
-            edited => { QueryUi.settings-changed(); }
+        VerticalLayout {
+            spacing: 0.3125 * Theme.rem;
+            Text { text: @tr("query_tab_settings_cap" => "Result cap"); color: Theme.muted; font-size: Theme.font-size * 11 / 13; font-weight: 600; }
+            MiniInput {
+                height: 1.625 * Theme.rem;
+                fill: Theme.bg;
+                enabled: !QueryUi.cap-unlimited;
+                text <=> QueryUi.cap-text;
+                input-type: number;
+                label: @tr("query_tab_settings_cap" => "Result cap");
+                edited => { QueryUi.settings-changed(); }
+            }
+            SettingsCheck {
+                text: @tr("query_tab_settings_cap_all" => "No limit (ALL)");
+                checked <=> QueryUi.cap-unlimited;
+                toggled => { QueryUi.settings-changed(); }
+            }
         }
-        CheckBox {
-            text: @tr("query_tab_settings_cap_all" => "No limit (ALL)");
-            checked <=> QueryUi.cap-unlimited;
-            toggled => { QueryUi.settings-changed(); }
-        }
-        CheckBox {
+        SettingsCheck {
             text: @tr("settings_record_history" => "Record query history");
             checked <=> QueryUi.record-history;
             toggled => { QueryUi.settings-changed(); }
@@ -243,137 +241,180 @@ component SettingsPopover inherits Rectangle {
     }
 }
 
-// Title row: tab title, db picker, run actions, history / saved / save, script / builder, settings.
+// Title row (0.6.0 QueryTab `.bar`, 1.875rem): title, db, then right-aligned run actions (Run query,
+// icon buttons), the Script / Builder toggle and the run settings. Ours in addition: the session the
+// tab runs on (r424), "Run statement at cursor" and the template list (0.6.0 had it in the menu).
 component TitleRow inherits Rectangle {
-    height: 2.25 * Theme.rem;
+    height: 1.875 * Theme.rem;
     background: Theme.panel;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
     HorizontalLayout {
         padding-left: 0.625 * Theme.rem;
         padding-right: 0.625 * Theme.rem;
-        spacing: 0.375 * Theme.rem;
-        alignment: start;
+        spacing: 0.625 * Theme.rem;
         Text {
             text: @tr("query_tab_title" => "Query #{0}", QueryUi.seq);
-            font-weight: 600;
+            font-weight: 700;
             color: Theme.fg;
             vertical-alignment: center;
         }
+        if QueryUi.db-label != "": Text {
+            text: @tr("query_tab_db_label" => "db: {0}", QueryUi.db-label);
+            color: Theme.overlay2;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 12 * Theme.rem;
+        }
         Text {
             text: QueryUi.session-label;
-            color: QueryUi.session-color == transparent ? Theme.muted : QueryUi.session-color;
+            color: QueryUi.session-color == transparent ? Theme.overlay2 : QueryUi.session-color;
             vertical-alignment: center;
             overflow: elide;
             max-width: 10 * Theme.rem;
         }
-        db-box := ComboBox {
-            width: 10 * Theme.rem;
-            model: QueryUi.dbs;
-            current-value: QueryUi.db;
-            accessible-label: @tr("compare_db" => "Database");
-            selected(v) => { QueryUi.set-db(v); }
-        }
-        if QueryUi.read-only: Text {
-            text: @tr("query_tab_readonly" => "🔒 Read-only");
-            color: Theme.warn-fg;
-            vertical-alignment: center;
-        }
-        Rectangle { width: 0.5 * Theme.rem; }
-        ToolButton {
+        if QueryUi.read-only: Rectangle {
             y: (parent.height - self.height) / 2;
-            text: "▶ " + @tr("toolbar_run_query" => "Run query");
-            label: @tr("toolbar_run_query" => "Run query");
-            primary: true;
-            enabled: !QueryUi.running;
-            clicked => { QueryUi.run(); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: "▶|";
-            label: @tr("toolbar_run_selection" => "Run selection");
-            enabled: !QueryUi.running && QueryUi.has-selection;
-            clicked => { QueryUi.run-selection(); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: "▶¶";
-            label: @tr("app_query_run_statement" => "Run statement at cursor");
-            enabled: !QueryUi.running;
-            clicked => { QueryUi.run-statement(); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: "■";
-            label: @tr("toolbar_stop" => "Stop");
-            enabled: QueryUi.running;
-            clicked => { QueryUi.cancel(); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: @tr("toolbar_explain" => "Explain");
-            enabled: !QueryUi.running;
-            clicked => { QueryUi.explain(); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: "⏱";
-            label: @tr("cmd_query_history" => "Query history");
-            on: QueryUi.history-open;
-            clicked => { QueryUi.command("history"); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: "☰";
-            label: @tr("toolbar_saved_queries" => "Saved queries");
-            on: QueryUi.saved-open;
-            clicked => { QueryUi.command("saved"); }
-        }
-        ToolButton {
-            y: (parent.height - self.height) / 2;
-            text: @tr("toolbar_save" => "Save");
-            clicked => { QueryUi.save(); }
-        }
-        tpl := ComboBox {
-            width: 11 * Theme.rem;
-            enabled: QueryUi.mode == "script";
-            model: [
-                @tr("query_template_find" => "Find with filter, sort and limit"),
-                @tr("query_template_date_range" => "Find in a date range"),
-                @tr("query_template_missing" => "Find documents missing a field"),
-                @tr("query_template_group_count" => "Count per value (group)"),
-                @tr("query_template_duplicates" => "Find duplicate values"),
-                @tr("query_template_lookup" => "Join another collection ($lookup)"),
-                @tr("query_template_distinct" => "Distinct values of a field"),
-                @tr("query_template_update_many" => "Update many documents"),
-                @tr("query_template_indexes" => "List indexes"),
-                @tr("query_template_stats" => "Collection stats"),
-            ];
-            current-index: -1;
-            accessible-label: @tr("query_tab_menu_templates" => "Insert template");
-            selected => {
-                QueryUi.insert-template(self.current-index);
-                self.current-index = -1;
-            }
+            height: ro.preferred-height + 2px;
+            width: ro.preferred-width + 0.75 * Theme.rem;
+            border-width: 1px;
+            border-color: Theme.warn-fg;
+            border-radius: Theme.radius;
+            background: Theme.warn-bg;
+            ro := Text { text: @tr("query_tab_readonly" => "🔒 Read-only"); color: Theme.warn-fg; font-size: Theme.font-size * 11 / 13; horizontal-alignment: center; vertical-alignment: center; }
         }
         Rectangle { horizontal-stretch: 1; }
-        Seg {
-            y: (parent.height - self.height) / 2;
-            text: "⌨ " + @tr("query_tab_editor_mode_script" => "Script");
-            active: QueryUi.mode == "script";
-            clicked => { QueryUi.set-mode("script"); }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 2px;
+            padding-right: 0.5 * Theme.rem;
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                text: @tr("toolbar_run_query" => "Run query");
+                label: @tr("toolbar_run_query" => "Run query");
+                icon: "M4 2.5 L13.5 8 L4 13.5 Z";
+                fill-icon: true;
+                primary: true;
+                enabled: !QueryUi.running;
+                clicked => { QueryUi.run(); }
+            }
+            Rectangle { width: 0.25 * Theme.rem; }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("toolbar_run_selection" => "Run selection");
+                icon: "M3 3 L9 8 L3 13 Z M11.5 3 H12.5 V13 H11.5 Z";
+                fill-icon: true;
+                enabled: !QueryUi.running && QueryUi.has-selection;
+                clicked => { QueryUi.run-selection(); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("app_query_run_statement" => "Run statement at cursor");
+                icon: "M2.5 3 L8 8 L2.5 13 Z M10 4 H14 M10 8 H14 M10 12 H14";
+                enabled: !QueryUi.running;
+                clicked => { QueryUi.run-statement(); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("toolbar_stop" => "Stop");
+                icon: "M4.5 3 H11.5 A1.5 1.5 0 0 1 13 4.5 V11.5 A1.5 1.5 0 0 1 11.5 13 H4.5 A1.5 1.5 0 0 1 3 11.5 V4.5 A1.5 1.5 0 0 1 4.5 3 Z";
+                fill-icon: true;
+                enabled: QueryUi.running;
+                clicked => { QueryUi.cancel(); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("toolbar_explain" => "Explain");
+                icon: "M7 2.5 A4.5 4.5 0 1 0 7 11.5 A4.5 4.5 0 1 0 7 2.5 Z M10.5 10.5 L14 14 M5.5 8.5 V7.5 M7 8.5 V6 M8.5 8.5 V5";
+                enabled: !QueryUi.running;
+                clicked => { QueryUi.explain(); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("cmd_query_history" => "Query history");
+                icon: "M8 2 A6 6 0 1 0 8 14 A6 6 0 1 0 8 2 Z M8 4.5 V8 L10.5 9.5";
+                on: QueryUi.history-open;
+                clicked => { QueryUi.command("history"); }
+            }
+            ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("toolbar_save" => "Save");
+                icon: "M3 2.5 H11 L13.5 5 V13.5 H3 Z M5.5 2.5 V5.5 H10 V2.5 M5 13.5 V9.5 H11 V13.5";
+                clicked => { QueryUi.save(); }
+            }
+            tpl-btn := ToolButton {
+                y: (parent.height - self.height) / 2;
+                label: @tr("query_tab_menu_templates" => "Insert template");
+                icon: "M4 2.5 H10 L12.5 5 V13.5 H4 Z M8.25 6.5 V11.5 M5.75 9 H10.75";
+                enabled: QueryUi.mode == "script";
+                clicked => { tpl-popup.show(); }
+            }
         }
-        if QueryUi.can-builder: Seg {
-            y: (parent.height - self.height) / 2;
-            text: "⚒ " + @tr("query_tab_editor_mode_builder" => "Builder");
-            active: QueryUi.mode == "builder";
-            clicked => { QueryUi.set-mode("builder"); }
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 1px;
+            Seg {
+                y: (parent.height - self.height) / 2;
+                text: "⌨ " + @tr("query_tab_editor_mode_script" => "Script");
+                active: QueryUi.mode == "script";
+                clicked => { QueryUi.set-mode("script"); }
+            }
+            if QueryUi.can-builder: Seg {
+                y: (parent.height - self.height) / 2;
+                text: "⚒ " + @tr("query_tab_editor_mode_builder" => "Builder");
+                active: QueryUi.mode == "builder";
+                clicked => { QueryUi.set-mode("builder"); }
+            }
         }
         ToolButton {
             y: (parent.height - self.height) / 2;
-            text: "⚙";
             label: @tr("query_tab_settings" => "Run settings");
+            icon: "M8 5.5 A2.5 2.5 0 1 0 8 10.5 A2.5 2.5 0 1 0 8 5.5 Z M8 1.5 V3.5 M8 12.5 V14.5 M1.5 8 H3.5 M12.5 8 H14.5 M3.4 3.4 L4.8 4.8 M11.2 11.2 L12.6 12.6 M3.4 12.6 L4.8 11.2 M11.2 4.8 L12.6 3.4";
             on: QueryUi.settings-open;
             clicked => { QueryUi.settings-open = !QueryUi.settings-open; }
+        }
+    }
+    tpl-popup := PopupWindow {
+        // Right edge under the template button.
+        x: tpl-btn.absolute-position.x - root.absolute-position.x + tpl-btn.width - self.width;
+        y: root.height;
+        width: 16 * Theme.rem;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.surface1;
+            border-radius: Theme.radius-lg;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #0006;
+            VerticalLayout {
+                padding: 0.25 * Theme.rem;
+                for t[i] in [
+                    @tr("query_template_find" => "Find with filter, sort and limit"),
+                    @tr("query_template_date_range" => "Find in a date range"),
+                    @tr("query_template_missing" => "Find documents missing a field"),
+                    @tr("query_template_group_count" => "Count per value (group)"),
+                    @tr("query_template_duplicates" => "Find duplicate values"),
+                    @tr("query_template_lookup" => "Join another collection ($lookup)"),
+                    @tr("query_template_distinct" => "Distinct values of a field"),
+                    @tr("query_template_update_many" => "Update many documents"),
+                    @tr("query_template_indexes" => "List indexes"),
+                    @tr("query_template_stats" => "Collection stats"),
+                ]: Rectangle {
+                    height: 1.875 * Theme.rem;
+                    border-radius: Theme.radius-sm;
+                    background: item-ta.has-hover ? Theme.menu-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: t;
+                    accessible-action-default => { QueryUi.insert-template(i); }
+                    Text { x: 0.625 * Theme.rem; text: t; color: item-ta.has-hover ? Theme.fg : Theme.subtext1; vertical-alignment: center; }
+                    item-ta := TouchArea {
+                        clicked => {
+                            tpl-popup.close();
+                            QueryUi.insert-template(i);
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -432,30 +473,42 @@ component ConsolePane inherits VerticalLayout {
 }
 
 // One verdict banner of the explain pane.
+// 0.6.0 ExplainPane `.banner`: a collection scan is `warn` (`--warn-bg2`), an inefficient index scan
+// `caution` (`--warn-bg`), the rest on `--bg`; 0.375rem 0.625rem, the time muted on the right.
 component Verdict inherits Rectangle {
     in property <string> kind;
     in property <string> text;
     in property <string> time;
-    background: root.kind == "collscan" ? Theme.error-bg : root.kind == "ixscan-inefficient" ? Theme.warn-bg : root.kind == "ixscan" ? Theme.ok-bg : Theme.hover;
-    border-radius: Theme.radius-sm;
+    property <bool> amber: root.kind == "collscan" || root.kind == "ixscan-inefficient";
+    // (the verdict text carries its own ⚠)
+    background: root.kind == "collscan" ? Theme.warn.mix(Theme.panel, 0.07) : root.kind == "ixscan-inefficient" ? Theme.warn-bg : Theme.bg;
+    border-radius: Theme.radius;
     height: row.preferred-height;
     row := HorizontalLayout {
-        padding: 0.5 * Theme.rem;
+        padding-top: 0.375 * Theme.rem;
+        padding-bottom: 0.375 * Theme.rem;
+        padding-left: 0.625 * Theme.rem;
+        padding-right: 0.625 * Theme.rem;
         spacing: 0.75 * Theme.rem;
         Text {
             horizontal-stretch: 1;
             text: root.text;
             wrap: word-wrap;
-            color: root.kind == "collscan" ? Theme.error : root.kind == "ixscan-inefficient" ? Theme.warn-fg : root.kind == "ixscan" ? Theme.ok-fg : Theme.fg;
+            color: root.amber ? Theme.warn-fg : Theme.fg;
         }
         if root.time != "": Text { text: root.time; color: Theme.muted; }
     }
 }
 
-// Explain plan (ExplainPane.svelte).
+// Explain plan (ExplainPane.svelte): banner, efficiency, the stage flow with bars, advice, the
+// suggested index card, Refresh on the right, the raw output folded.
 component ExplainPane inherits ScrollView {
+    property <bool> raw-open;
     VerticalLayout {
-        padding: 0.75 * Theme.rem;
+        padding-top: 0.5 * Theme.rem;
+        padding-bottom: 0.5 * Theme.rem;
+        padding-left: 0.75 * Theme.rem;
+        padding-right: 0.75 * Theme.rem;
         spacing: 0.5 * Theme.rem;
         alignment: start;
         if QueryUi.explain-loading: Text { text: @tr("explain_pane_loading" => "Running explain…"); color: Theme.muted; }
@@ -473,72 +526,125 @@ component ExplainPane inherits ScrollView {
                 accessible-role: text;
                 accessible-label: Messages.text(QueryUi.verdict-text);
             }
-            if QueryUi.eff-pct != "": Text { text: @tr("explain_efficiency" => "Read {0} to return {1} — {2}%", QueryUi.eff-examined, QueryUi.eff-returned, QueryUi.eff-pct); color: Theme.muted; }
+            if QueryUi.eff-pct != "": Text { text: @tr("explain_efficiency" => "Read {0} to return {1} — {2}%", QueryUi.eff-examined, QueryUi.eff-returned, QueryUi.eff-pct); color: Theme.fg; }
+            // `.flow`: mono 0.75rem 600 names, a `slowest` chip, 0.6875rem numbers, 0.375rem bars on `--bg`.
             for f in QueryUi.flow: VerticalLayout {
-                spacing: 2px;
+                padding-left: 0.875 * Theme.rem;
+                spacing: 0.1875 * Theme.rem;
                 HorizontalLayout {
-                    spacing: 0.75 * Theme.rem;
-                    Text { text: f.name; font-weight: 600; color: Theme.fg; }
-                    if f.slowest: Text { text: @tr("explain_slowest" => "slowest"); color: Theme.warn-fg; }
+                    spacing: 0.5 * Theme.rem;
+                    Text { text: f.name; font-weight: 600; font-family: Theme.mono; font-size: Theme.font-size * 12 / 13; color: Theme.fg; vertical-alignment: center; }
+                    if f.slowest: Rectangle {
+                        horizontal-stretch: 0;
+                        width: slow-t.preferred-width + 0.625 * Theme.rem;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.warn-bg;
+                        slow-t := Text { text: @tr("explain_slowest" => "slowest"); color: Theme.warn-fg; font-size: Theme.font-size * 10 / 13; horizontal-alignment: center; vertical-alignment: center; }
+                    }
                     Rectangle { horizontal-stretch: 1; }
-                    if f.keys != "": Text { text: @tr("explain_flow_keys" => "keys {0}", f.keys); color: Theme.muted; }
-                    if f.docs != "": Text { text: @tr("explain_flow_docs" => "docs {0}", f.docs); color: Theme.muted; }
-                    if f.returned != "": Text { text: @tr("explain_flow_returned" => "→ {0} returned", f.returned); color: Theme.muted; }
-                    if f.ms != "": Text { text: @tr("explain_flow_ms" => "{0} ms", f.ms); color: Theme.muted; }
+                    if f.keys != "": Text { text: @tr("explain_flow_keys" => "keys {0}", f.keys); color: Theme.muted; font-size: Theme.font-size * 11 / 13; vertical-alignment: center; }
+                    if f.docs != "": Text { text: @tr("explain_flow_docs" => "docs {0}", f.docs); color: Theme.muted; font-size: Theme.font-size * 11 / 13; vertical-alignment: center; }
+                    if f.returned != "": Text { text: @tr("explain_flow_returned" => "→ {0} returned", f.returned); color: Theme.muted; font-size: Theme.font-size * 11 / 13; vertical-alignment: center; }
+                    if f.ms != "": Text { text: @tr("explain_flow_ms" => "{0} ms", f.ms); color: f.slowest ? Theme.warn-fg : Theme.muted; font-weight: f.slowest ? 600 : Theme.fw; font-size: Theme.font-size * 11 / 13; vertical-alignment: center; }
                 }
                 Rectangle {
                     height: 0.375 * Theme.rem;
-                    background: Theme.hover;
-                    border-radius: 2px;
+                    background: Theme.bg;
+                    border-radius: Theme.radius-sm;
+                    clip: true;
                     Rectangle {
                         x: 0;
                         width: parent.width * max(f.width, 0.006);
-                        background: f.slowest ? Theme.warn-fg : Theme.accent;
-                        border-radius: 2px;
+                        background: Theme.accent;
+                        border-radius: Theme.radius-sm;
                     }
                 }
             }
-            for a in QueryUi.advice: Text { text: Messages.text(a); color: Theme.fg; wrap: word-wrap; }
+            // `.advice`: amber boxes, 0.75rem.
+            for a in QueryUi.advice: Rectangle {
+                background: Theme.warn.mix(Theme.panel, 0.07);
+                border-radius: Theme.radius;
+                VerticalLayout {
+                    padding-top: 0.375 * Theme.rem;
+                    padding-bottom: 0.375 * Theme.rem;
+                    padding-left: 0.625 * Theme.rem;
+                    padding-right: 0.625 * Theme.rem;
+                    Text { text: Messages.text(a); color: Theme.warn-fg; font-size: Theme.font-size * 12 / 13; wrap: word-wrap; }
+                }
+            }
             if QueryUi.advice-move: HorizontalLayout {
                 alignment: start;
-                Button {
+                BarButton {
                     text: @tr("explain_advice_move" => "Move $match first");
+                    font-size: Theme.font-size * 12 / 13;
                     clicked => { QueryUi.move-match-first(); }
                 }
             }
-            if QueryUi.suggestion != "": VerticalLayout {
-                spacing: 0.375 * Theme.rem;
-                Text { text: @tr("explain_pane_suggested_index_title" => "Suggested index"); font-weight: 600; color: Theme.fg; }
-                TextEdit { text: QueryUi.suggestion; read-only: true; height: 2.5 * Theme.rem; }
-                HorizontalLayout {
-                    alignment: start;
-                    spacing: 0.5 * Theme.rem;
-                    Button { text: @tr("explain_pane_copy_snippet" => "Copy"); clicked => { QueryUi.copy-suggestion(); } }
-                    Button { text: @tr("explain_pane_create_index" => "Create index"); clicked => { QueryUi.create-index(); } }
+            // `.suggestion`: a bordered card, the snippet in mono on `--bg`.
+            if QueryUi.suggestion != "": Rectangle {
+                border-width: 1px;
+                border-color: Theme.border;
+                border-radius: Theme.radius;
+                VerticalLayout {
+                    padding-top: 0.5 * Theme.rem;
+                    padding-bottom: 0.5 * Theme.rem;
+                    padding-left: 0.625 * Theme.rem;
+                    padding-right: 0.625 * Theme.rem;
+                    spacing: 0.375 * Theme.rem;
+                    Text { text: @tr("explain_pane_suggested_index_title" => "Suggested index"); font-weight: 600; color: Theme.fg; }
+                    Rectangle {
+                        background: Theme.bg;
+                        border-radius: Theme.radius;
+                        HorizontalLayout {
+                            padding-top: 0.25 * Theme.rem;
+                            padding-bottom: 0.25 * Theme.rem;
+                            padding-left: 0.375 * Theme.rem;
+                            padding-right: 0.375 * Theme.rem;
+                            TextInput { text: QueryUi.suggestion; read-only: true; color: Theme.fg; font-family: Theme.mono; selection-background-color: Theme.text-selection; }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 0.5 * Theme.rem;
+                        BarButton { text: @tr("explain_pane_copy_snippet" => "Copy"); clicked => { QueryUi.copy-suggestion(); } }
+                        BarButton { text: @tr("explain_pane_create_index" => "Create index"); clicked => { QueryUi.create-index(); } }
+                    }
                 }
             }
             if QueryUi.has-prev: HorizontalLayout {
                 spacing: 0.75 * Theme.rem;
                 VerticalLayout {
-                    Text { text: @tr("explain_pane_before" => "Before"); color: Theme.muted; }
+                    Text { text: @tr("explain_pane_before" => "Before"); color: Theme.muted; font-size: Theme.font-size * 11 / 13; }
                     Verdict { kind: QueryUi.prev-verdict; text: Messages.text(QueryUi.prev-verdict-text); }
                 }
                 VerticalLayout {
-                    Text { text: @tr("explain_pane_after" => "After"); color: Theme.muted; }
+                    Text { text: @tr("explain_pane_after" => "After"); color: Theme.muted; font-size: Theme.font-size * 11 / 13; }
                     Verdict { kind: QueryUi.verdict; text: Messages.text(QueryUi.verdict-text); }
                 }
             }
-            if QueryUi.improvement.key != "": Text { text: Messages.text(QueryUi.improvement); color: Theme.ok-fg; }
+            if QueryUi.improvement.key != "": Text { text: Messages.text(QueryUi.improvement); color: Theme.ok-fg; font-weight: 600; }
             HorizontalLayout {
-                alignment: start;
-                Button { text: @tr("explain_pane_refresh" => "Refresh"); clicked => { QueryUi.refresh-explain(); } }
+                alignment: end;
+                BarButton { text: @tr("explain_pane_refresh" => "Refresh"); clicked => { QueryUi.refresh-explain(); } }
             }
-            Text { text: @tr("explain_pane_raw_json" => "Raw explain output"); color: Theme.muted; }
-            TextEdit {
+            // `<details>` Raw explain output, folded.
+            Rectangle {
+                height: raw-t.preferred-height + 0.25 * Theme.rem;
+                accessible-role: button;
+                accessible-label: @tr("explain_pane_raw_json" => "Raw explain output");
+                accessible-expanded: root.raw-open;
+                accessible-action-default => { root.raw-open = !root.raw-open; }
+                raw-t := Text { x: 0; text: (root.raw-open ? "▾ " : "▸ ") + @tr("explain_pane_raw_json" => "Raw explain output"); color: Theme.fg; vertical-alignment: center; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.raw-open = !root.raw-open; } }
+            }
+            if root.raw-open: TextInput {
                 text: QueryUi.raw-explain;
                 read-only: true;
-                height: 14 * Theme.rem;
-                font-size: Theme.font-size * 0.9;
+                single-line: false;
+                wrap: word-wrap;
+                color: Theme.fg;
+                font-family: Theme.mono;
+                selection-background-color: Theme.text-selection;
             }
         }
     }
@@ -546,58 +652,64 @@ component ExplainPane inherits ScrollView {
 
 // The result area of the shown tab: view switcher, grid / tree / JSON, value, console, explain, pager.
 component ResultPane inherits VerticalLayout {
-    property <GridPalette> palette: {
-        bg: Theme.bg, header-bg: Theme.panel, header-fg: Theme.th-fg, fg: Theme.fg, muted: Theme.muted,
-        border: Theme.cell-border, row-hover: Theme.row-hover, selected: Theme.selected, accent: Theme.accent,
-        pending-bg: Theme.warn-bg, pending-mark: Theme.warn-fg,
-        str-fg: Theme.fg, num-fg: Theme.fg, bool-fg: Theme.fg, date-fg: Theme.fg,
-        null-fg: Theme.placeholder, missing-fg: Theme.placeholder, oid-fg: Theme.muted, container-fg: Theme.muted,
-        font-size: Theme.font-size, mono-font: "",
-    };
+    property <GridPalette> palette: GridTheme.palette;
     property <bool> docs: QueryUi.display == "docs";
+    // The result (not the Command log tab) is shown.
+    property <bool> res: !QueryUi.bottom-log;
 
+    // `.bottom-tabs`: 1.625rem on `--bg`, a rule under; right tools 0.375rem apart.
     Rectangle {
-        height: 1.875 * Theme.rem;
+        height: 1.625 * Theme.rem;
         background: Theme.bg;
         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
         HorizontalLayout {
             padding-left: 0.375 * Theme.rem;
             padding-right: 0.375 * Theme.rem;
-            spacing: 0.25 * Theme.rem;
-            Text {
-                text: @tr("query_tab_result" => "Result");
-                font-weight: 600;
-                color: Theme.fg;
-                vertical-alignment: center;
-            }
-            if QueryUi.elapsed != "" && !QueryUi.running: Text {
-                text: QueryUi.elapsed;
+            spacing: 0.125 * Theme.rem;
+            BottomTab { y: (parent.height - self.height) / 2; text: @tr("query_tab_result" => "Result"); active: !QueryUi.bottom-log; clicked => { QueryUi.set-bottom("result"); } }
+            BottomTab { y: (parent.height - self.height) / 2; text: @tr("query_tab_command_log" => "Command log"); active: QueryUi.bottom-log; clicked => { QueryUi.set-bottom("log"); } }
+            if root.res && QueryUi.elapsed != "" && !QueryUi.running: Text {
+                text: "  " + QueryUi.elapsed;
                 color: Theme.muted;
+                font-size: Theme.font-size * 11 / 13;
                 vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; }
-            if root.docs && (QueryUi.view == "grid" || QueryUi.view == "tree" || QueryUi.view == "json"): LineEdit {
-                width: 9 * Theme.rem;
-                text <=> QueryUi.search;
-                // Mod+F / "/" in the result grid.
-                property <int> focus-seq: QueryUi.search-focus-seq;
-                changed focus-seq => {
-                    self.focus();
-                    self.select-all();
-                }
-                placeholder-text: @tr("result_table_search_placeholder" => "Search…");
-                accessible-label: self.placeholder-text;
-                edited(t) => { QueryUi.search-changed(t); }
+            // `.log-clear`: 1.25rem, 0.6875rem, `--gray-c4` border on `--bg`.
+            if QueryUi.bottom-log: Seg {
+                y: (parent.height - self.height) / 2;
+                enabled: CmdLogUi.rows.length > 0;
+                accessible-role: button;
+                text: @tr("command_log_clear" => "Clear");
+                clicked => { if CmdLogUi.rows.length > 0 { CmdLogUi.clear(); } }
             }
-            Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_grid" => "Grid"); active: QueryUi.view == "grid"; clicked => { QueryUi.set-view("grid"); } }
-            Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_tree" => "Tree"); active: QueryUi.view == "tree"; clicked => { QueryUi.set-view("tree"); } }
-            Seg { y: (parent.height - self.height) / 2; text: @tr("document_form_tab_json" => "JSON"); active: QueryUi.view == "json"; clicked => { QueryUi.set-view("json"); } }
-            Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_console" => "Console"); active: QueryUi.view == "console"; clicked => { QueryUi.set-view("console"); } }
-            Seg { y: (parent.height - self.height) / 2; text: @tr("toolbar_explain" => "Explain"); active: QueryUi.view == "explain"; clicked => { QueryUi.set-view("explain"); } }
+            if root.res && root.docs && (QueryUi.view == "grid" || QueryUi.view == "tree" || QueryUi.view == "json"): HorizontalLayout {
+                padding-right: 0.25 * Theme.rem;
+                MiniInput {
+                    y: (parent.height - self.height) / 2;
+                    width: 8 * Theme.rem;
+                    height: 1.25 * Theme.rem;
+                    mono: true;
+                    text <=> QueryUi.search;
+                    // Mod+F / "/" in the result grid.
+                    property <int> focus-seq: QueryUi.search-focus-seq;
+                    changed focus-seq => {
+                        self.focus-input();
+                        self.select-all();
+                    }
+                    placeholder: @tr("result_table_search_placeholder" => "Search…");
+                    edited(t) => { QueryUi.search-changed(t); }
+                }
+            }
+            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_grid" => "Grid"); active: QueryUi.view == "grid"; clicked => { QueryUi.set-view("grid"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_tree" => "Tree"); active: QueryUi.view == "tree"; clicked => { QueryUi.set-view("tree"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("document_form_tab_json" => "JSON"); active: QueryUi.view == "json"; clicked => { QueryUi.set-view("json"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_console" => "Console"); active: QueryUi.view == "console"; clicked => { QueryUi.set-view("console"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("toolbar_explain" => "Explain"); active: QueryUi.view == "explain"; clicked => { QueryUi.set-view("explain"); } }
         }
     }
 
-    if QueryUi.error.key != "" || QueryUi.error.arg != "": Rectangle {
+    if root.res && (QueryUi.error.key != "" || QueryUi.error.arg != ""): Rectangle {
         background: Theme.error-bg;
         height: err.preferred-height + 0.75 * Theme.rem;
         err := Text {
@@ -609,7 +721,7 @@ component ResultPane inherits VerticalLayout {
             accessible-role: text;
         }
     }
-    if QueryUi.capped: Rectangle {
+    if root.res && QueryUi.capped: Rectangle {
         background: Theme.warn-bg;
         height: 1.75 * Theme.rem;
         Text {
@@ -619,7 +731,7 @@ component ResultPane inherits VerticalLayout {
             vertical-alignment: center;
         }
     }
-    if QueryUi.stale: Rectangle {
+    if root.res && QueryUi.stale: Rectangle {
         background: Theme.warn-bg;
         height: 1.75 * Theme.rem;
         Text {
@@ -629,7 +741,7 @@ component ResultPane inherits VerticalLayout {
             vertical-alignment: center;
         }
     }
-    if QueryUi.preview-stage > 0: Rectangle {
+    if root.res && QueryUi.preview-stage > 0: Rectangle {
         background: Theme.selected;
         height: 1.75 * Theme.rem;
         HorizontalLayout {
@@ -644,17 +756,22 @@ component ResultPane inherits VerticalLayout {
     Rectangle {
         vertical-stretch: 1;
         background: Theme.panel;
-        if QueryUi.running: HorizontalLayout {
+        if QueryUi.bottom-log: CmdLogBody {
+            width: parent.width;
+            height: parent.height;
+            padding: 0.375 * Theme.rem;
+        }
+        if root.res && QueryUi.running: HorizontalLayout {
             alignment: center;
             spacing: 0.5 * Theme.rem;
             Text { text: @tr("query_tab_status_running" => "Running…"); color: Theme.muted; vertical-alignment: center; }
             LinkButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.cancel(); } }
         }
         table := DataTable {
-            visible: !QueryUi.running && root.docs && QueryUi.view == "grid";
+            visible: root.res && !QueryUi.running && root.docs && QueryUi.view == "grid";
             width: parent.width - (QueryUi.peek.open && QueryUi.peek.pinned && root.docs ? min(QueryUi.peek.width, parent.width) : 0);
             colors: root.palette;
-            header-h: 1.75 * Theme.rem;
+            header-h: 2 * Theme.rem;
             copy-label: @tr("cell_copy" => "Copy");
             show-follow: true;
             follow-label: @tr("ref_follow" => "Open the referenced document");
@@ -664,11 +781,16 @@ component ResultPane inherits VerticalLayout {
             rows: QueryUi.table-rows;
             selected: QueryUi.table-selected;
             state: QueryUi.table-state;
+            // The results' inline editor shares the collection tabs' error / blur dialog (grid_menu.rs).
+            edit: QueryUi.table-edit;
+            edit-error: Messages.text(CollUi.edit-error);
+            edit-label: @tr("grid_edit_value_title" => "Edit value");
+            error-color: Theme.error;
             event(e) => { return QueryUi.table-event(e); }
         }
         tree := DataTree {
             width: parent.width - (QueryUi.peek.open && QueryUi.peek.pinned && root.docs ? min(QueryUi.peek.width, parent.width) : 0);
-            visible: !QueryUi.running && root.docs && QueryUi.view == "tree";
+            visible: root.res && !QueryUi.running && root.docs && QueryUi.view == "tree";
             colors: root.palette;
             rows: QueryUi.tree-rows;
             selected: QueryUi.tree-selected;
@@ -676,7 +798,7 @@ component ResultPane inherits VerticalLayout {
             event(e) => { return QueryUi.tree-event(e); }
         }
         json := DataJson {
-            visible: !QueryUi.running && root.docs && QueryUi.view == "json";
+            visible: root.res && !QueryUi.running && root.docs && QueryUi.view == "json";
             width: parent.width - (QueryUi.peek.open && QueryUi.peek.pinned && root.docs ? min(QueryUi.peek.width, parent.width) : 0);
             colors: root.palette;
             rows: QueryUi.json-rows;
@@ -684,29 +806,29 @@ component ResultPane inherits VerticalLayout {
             state: QueryUi.json-state;
             event(e) => { return QueryUi.json-event(e); }
         }
-        if !QueryUi.running && (QueryUi.display == "value" || QueryUi.display == "ack") && (QueryUi.view == "grid" || QueryUi.view == "tree" || QueryUi.view == "json"): TextEdit {
+        if root.res && !QueryUi.running && (QueryUi.display == "value" || QueryUi.display == "ack") && (QueryUi.view == "grid" || QueryUi.view == "tree" || QueryUi.view == "json"): TextEdit {
             width: parent.width;
             height: parent.height;
             text: QueryUi.value-text;
             read-only: true;
             accessible-label: @tr("query_tab_result" => "Result");
         }
-        if !QueryUi.running && QueryUi.display == "none" && (QueryUi.view == "grid" || QueryUi.view == "tree" || QueryUi.view == "json"): Text {
+        if root.res && !QueryUi.running && QueryUi.display == "none" && (QueryUi.view == "grid" || QueryUi.view == "tree" || QueryUi.view == "json"): Text {
             text: @tr("query_tab_status_idle" => "Edit the statement and run it (toolbar ▶ or right-click → Run).");
             color: Theme.muted;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
-        if !QueryUi.running && QueryUi.view == "console": ConsolePane {
+        if root.res && !QueryUi.running && QueryUi.view == "console": ConsolePane {
             width: parent.width;
             height: parent.height;
         }
-        if !QueryUi.running && QueryUi.view == "explain": ExplainPane {
+        if root.res && !QueryUi.running && QueryUi.view == "explain": ExplainPane {
             width: parent.width;
             height: parent.height;
         }
         // DocPeek drawer of the results (pinned: the grids make room; unpinned: floats over them).
-        if QueryUi.peek.open && root.docs: DocPeekDrawer {
+        if root.res && QueryUi.peek.open && root.docs: DocPeekDrawer {
             width: min(QueryUi.peek.width, parent.width);
             height: parent.height;
             x: parent.width - self.width;
@@ -720,68 +842,113 @@ component ResultPane inherits VerticalLayout {
         }
     }
 
-    if QueryUi.paged && root.docs: Rectangle {
-        height: 2.125 * Theme.rem;
+    // 0.6.0 ResultPager (1.875rem, `.pg-btn`s): first / prev / page / next / last, the count on the right.
+    if root.res && QueryUi.paged && root.docs: Rectangle {
+        height: 1.875 * Theme.rem;
         background: Theme.panel;
         Rectangle { y: 0; height: 1px; background: Theme.border; }
         HorizontalLayout {
-            padding-left: 0.5 * Theme.rem;
-            padding-right: 0.5 * Theme.rem;
-            spacing: 0.375 * Theme.rem;
-            alignment: start;
-            Button { text: @tr("result_table_pager_first" => "First"); enabled: QueryUi.page > 1; clicked => { QueryUi.page-to(1); } }
-            Button { text: @tr("result_table_pager_prev" => "Prev"); enabled: QueryUi.page > 1; clicked => { QueryUi.page-to(QueryUi.page - 1); } }
-            Text { text: QueryUi.page + " / " + QueryUi.page-count; color: Theme.fg; vertical-alignment: center; }
-            Button { text: @tr("result_table_pager_next" => "Next"); enabled: QueryUi.page < QueryUi.page-count; clicked => { QueryUi.page-to(QueryUi.page + 1); } }
-            Button { text: @tr("result_table_pager_last" => "Last"); enabled: QueryUi.page < QueryUi.page-count; clicked => { QueryUi.page-to(QueryUi.page-count); } }
-            Text { text: @tr("result_table_pager_docs" => "{0} docs", QueryUi.total); color: Theme.muted; vertical-alignment: center; }
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            padding-top: 0.25 * Theme.rem + 1px;
+            padding-bottom: 0.25 * Theme.rem;
+            spacing: 0.5 * Theme.rem;
+            PgButton { text: "«"; label: @tr("result_table_pager_first" => "First"); enabled: QueryUi.page > 1; clicked => { QueryUi.page-to(1); } }
+            PgButton { text: "‹"; label: @tr("result_table_pager_prev" => "Prev"); enabled: QueryUi.page > 1; clicked => { QueryUi.page-to(QueryUi.page - 1); } }
+            Text { horizontal-stretch: 0; text: QueryUi.page + " / " + QueryUi.page-count; color: Theme.muted; vertical-alignment: center; }
+            PgButton { text: "›"; label: @tr("result_table_pager_next" => "Next"); enabled: QueryUi.page < QueryUi.page-count; clicked => { QueryUi.page-to(QueryUi.page + 1); } }
+            PgButton { text: "»"; label: @tr("result_table_pager_last" => "Last"); enabled: QueryUi.page < QueryUi.page-count; clicked => { QueryUi.page-to(QueryUi.page-count); } }
+            Rectangle { horizontal-stretch: 1; }
+            Text { horizontal-stretch: 0; text: @tr("result_table_pager_docs" => "{0} docs", QueryUi.total); color: Theme.muted; vertical-alignment: center; }
         }
     }
 }
 
 // Query history (QueryHistoryPanel.svelte): search, this tab / all, errors only, day groups.
+// 0.6.0 QueryHistoryPanel: 22rem on the panel, header with a rule, filters, day groups (uppercase
+// 0.625rem), entries with a mono line and a meta row (db chip, time, outcome), Clear at the bottom.
 component HistoryPanel inherits Rectangle {
-    width: 20 * Theme.rem;
-    background: Theme.app-bg;
+    width: 22 * Theme.rem;
+    background: Theme.panel;
     Rectangle { x: 0; width: 1px; background: Theme.border; }
     VerticalLayout {
-        padding: 0.5 * Theme.rem;
-        spacing: 0.375 * Theme.rem;
-        HorizontalLayout {
-            Text { horizontal-stretch: 1; text: @tr("history_title" => "History"); font-weight: 600; color: Theme.fg; vertical-alignment: center; }
-            LinkButton { text: "×"; accessible-label: @tr("peek_close" => "Close"); clicked => { QueryUi.history-close(); } }
-        }
-        LineEdit {
-            text <=> QueryUi.history-query;
-            placeholder-text: @tr("history_search" => "Search history");
-            accessible-label: self.placeholder-text;
-            edited => { QueryUi.history-changed(); }
-        }
-        HorizontalLayout {
-            spacing: 0.25 * Theme.rem;
-            Seg { text: @tr("history_this_tab" => "This tab"); active: QueryUi.history-this-tab; clicked => { QueryUi.history-this-tab = true; QueryUi.history-changed(); } }
-            Seg { text: @tr("history_all" => "All"); active: !QueryUi.history-this-tab; clicked => { QueryUi.history-this-tab = false; QueryUi.history-changed(); } }
-            Rectangle { horizontal-stretch: 1; }
-            CheckBox {
-                text: @tr("history_errors" => "Errors only");
-                checked <=> QueryUi.history-errors;
-                toggled => { QueryUi.history-changed(); }
+        Rectangle {
+            height: 2.25 * Theme.rem;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 0.625 * Theme.rem;
+                padding-right: 0.625 * Theme.rem;
+                Text { horizontal-stretch: 1; text: @tr("history_title" => "History"); font-weight: 600; color: Theme.fg; vertical-alignment: center; }
+                LinkButton { text: "×"; fg: Theme.muted; font-size: Theme.rem; accessible-label: @tr("peek_close" => "Close"); clicked => { QueryUi.history-close(); } }
             }
         }
-        if QueryUi.history.length == 0: Text { text: @tr("history_empty" => "Nothing run yet"); color: Theme.muted; }
+        VerticalLayout {
+            padding: 0.5 * Theme.rem;
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            spacing: 0.375 * Theme.rem;
+            MiniInput {
+                height: 1.75 * Theme.rem;
+                fill: Theme.bg;
+                text <=> QueryUi.history-query;
+                placeholder: @tr("history_search" => "Search history");
+                edited => { QueryUi.history-changed(); }
+            }
+            HorizontalLayout {
+                spacing: 0.375 * Theme.rem;
+                // `.seg`: a bordered pair, the active one `--menu-hover`.
+                Rectangle {
+                    horizontal-stretch: 0;
+                    border-width: 1px;
+                    border-color: Theme.surface1;
+                    border-radius: Theme.radius;
+                    HorizontalLayout {
+                        padding: 1px;
+                        for opt[k] in [@tr("history_this_tab" => "This tab"), @tr("history_all" => "All")]: Rectangle {
+                            property <bool> on: (k == 0) == QueryUi.history-this-tab;
+                            width: seg-t.preferred-width + 1 * Theme.rem;
+                            height: 1.375 * Theme.rem;
+                            border-radius: Theme.radius-sm;
+                            background: self.on ? Theme.menu-hover : transparent;
+                            accessible-role: tab;
+                            accessible-label: opt;
+                            accessible-item-selected: self.on;
+                            accessible-action-default => { QueryUi.history-this-tab = k == 0; QueryUi.history-changed(); }
+                            seg-t := Text { text: opt; color: parent.on ? Theme.fg : Theme.muted; font-size: Theme.font-size * 12 / 13; horizontal-alignment: center; vertical-alignment: center; }
+                            TouchArea { clicked => { QueryUi.history-this-tab = k == 0; QueryUi.history-changed(); } }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 0.25 * Theme.rem;
+                    TinyCheck {
+                        y: (parent.height - self.height) / 2;
+                        label: @tr("history_errors" => "Errors only");
+                        checked: QueryUi.history-errors;
+                        toggled(on) => { QueryUi.history-errors = on; QueryUi.history-changed(); }
+                    }
+                    Text { text: @tr("history_errors" => "Errors only"); color: Theme.muted; font-size: Theme.font-size * 12 / 13; vertical-alignment: center; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+        if QueryUi.history.length == 0: Text { text: @tr("history_empty" => "Nothing run yet"); color: Theme.muted; font-size: Theme.font-size * 12 / 13; horizontal-alignment: center; }
         ListView {
             vertical-stretch: 1;
             for row in QueryUi.history: VerticalLayout {
+                padding-left: 0.375 * Theme.rem;
+                padding-right: 0.375 * Theme.rem;
                 if row.header: Text {
                     height: 1.5 * Theme.rem;
-                    text: row.group == "history_today" ? @tr("history_today" => "Today") : row.group == "history_yesterday" ? @tr("history_yesterday" => "Yesterday")
-                        : row.group == "history_week" ? @tr("history_week" => "This week") : @tr("history_older" => "Older");
+                    text: (row.group == "history_today" ? @tr("history_today" => "Today") : row.group == "history_yesterday" ? @tr("history_yesterday" => "Yesterday")
+                        : row.group == "history_week" ? @tr("history_week" => "This week") : @tr("history_older" => "Older")).to-uppercase();
                     color: Theme.muted;
-                    font-weight: 600;
-                    vertical-alignment: center;
+                    font-size: Theme.font-size * 10 / 13;
+                    letter-spacing: 0.05 * Theme.font-size * 10 / 13;
+                    vertical-alignment: bottom;
                 }
                 if !row.header: Rectangle {
-                    border-radius: Theme.radius-sm;
+                    border-radius: Theme.radius;
                     background: line-ta.has-hover ? Theme.hover : transparent;
                     height: entry.preferred-height;
                     accessible-role: button;
@@ -789,107 +956,49 @@ component HistoryPanel inherits Rectangle {
                     accessible-action-default => { QueryUi.history-toggle(row.id); }
                     line-ta := TouchArea { clicked => { QueryUi.history-toggle(row.id); } }
                     entry := VerticalLayout {
-                        padding: 0.25 * Theme.rem;
-                        spacing: 2px;
-                        Text { text: row.first-line; color: row.error ? Theme.error : Theme.fg; overflow: elide; font-family: "monospace"; }
+                        padding: 0.375 * Theme.rem;
+                        spacing: 0.1875 * Theme.rem;
+                        Text { text: row.first-line; color: row.error ? Theme.error : Theme.fg; overflow: elide; font-family: Theme.mono; font-size: Theme.font-size * 12 / 13; }
                         HorizontalLayout {
                             spacing: 0.5 * Theme.rem;
-                            Text { text: row.db; color: Theme.muted; }
-                            if row.ms != "": Text { text: row.ms; color: Theme.muted; }
-                            Text { text: Messages.text(row.outcome); color: row.error ? Theme.error : Theme.muted; overflow: elide; horizontal-stretch: 1; }
-                            if row.runs != "": Text { text: @tr("history_runs" => "×{0}", row.runs); color: Theme.muted; }
+                            Rectangle {
+                                horizontal-stretch: 0;
+                                width: db-t.preferred-width + 0.5 * Theme.rem;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.menu-hover;
+                                db-t := Text { text: row.db; color: Theme.muted; font-size: Theme.font-size * 11 / 13; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            if row.ms != "": Text { text: row.ms; color: Theme.muted; font-size: Theme.font-size * 11 / 13; }
+                            Text { text: Messages.text(row.outcome); color: row.error ? Theme.error : Theme.muted; font-size: Theme.font-size * 11 / 13; overflow: elide; horizontal-stretch: 1; }
+                            if row.runs != "": Text { text: @tr("history_runs" => "×{0}", row.runs); color: Theme.muted; font-size: Theme.font-size * 11 / 13; }
                         }
-                        if row.expanded: Text { text: row.script; color: Theme.fg; wrap: word-wrap; font-family: "monospace"; }
+                        if row.expanded: Rectangle {
+                            background: Theme.bg;
+                            border-radius: Theme.radius;
+                            VerticalLayout {
+                                padding: 0.375 * Theme.rem;
+                                Text { text: row.script; color: Theme.fg; wrap: word-wrap; font-family: Theme.mono; font-size: Theme.font-size * 11 / 13; }
+                            }
+                        }
                         if row.expanded: HorizontalLayout {
-                            spacing: 0.5 * Theme.rem;
+                            spacing: 0.375 * Theme.rem;
                             alignment: start;
-                            Button { text: @tr("history_load" => "Load"); clicked => { QueryUi.history-load(row.id); } }
-                            Button { text: @tr("history_open" => "Open in new tab"); clicked => { QueryUi.history-open-tab(row.id); } }
+                            BarButton { height: 1.625 * Theme.rem; font-size: Theme.font-size * 12 / 13; text: @tr("history_load" => "Load"); clicked => { QueryUi.history-load(row.id); } }
+                            BarButton { height: 1.625 * Theme.rem; font-size: Theme.font-size * 12 / 13; text: @tr("history_open" => "Open in new tab"); clicked => { QueryUi.history-open-tab(row.id); } }
                         }
                     }
                 }
             }
         }
-        if QueryUi.history-any: Button {
-            text: @tr("history_clear" => "Clear history");
-            clicked => { QueryUi.history-clear(); }
-        }
-    }
-}
-
-// Saved queries (SavedQueriesPanel.svelte): the library tree, row actions.
-component SavedPanel inherits Rectangle {
-    // Drag-and-drop move: the row being dragged, the row under the pointer
-    // (-1 = below the rows = the root), and whether the press turned into a drag.
-    property <int> drag-id: -1;
-    property <int> drop-row: -1;
-    property <bool> dragging;
-    property <length> row-h: 1.75 * Theme.rem;
-    width: 18 * Theme.rem;
-    background: Theme.app-bg;
-    Rectangle { x: 0; width: 1px; background: Theme.border; }
-    VerticalLayout {
-        padding: 0.5 * Theme.rem;
-        spacing: 0.375 * Theme.rem;
-        HorizontalLayout {
-            spacing: 0.375 * Theme.rem;
-            Text { horizontal-stretch: 1; text: @tr("saved_queries_title" => "Saved Queries"); font-weight: 600; color: Theme.fg; vertical-alignment: center; }
-            LinkButton { text: @tr("saved_queries_menu_new_folder" => "New folder"); clicked => { QueryUi.saved-action(-1, "new-folder"); } }
-            LinkButton { text: "×"; accessible-label: @tr("peek_close" => "Close"); clicked => { QueryUi.saved-close(); } }
-        }
-        if QueryUi.saved-error.key != "" || QueryUi.saved-error.arg != "": Text { text: Messages.text(QueryUi.saved-error); color: Theme.error; wrap: word-wrap; }
-        if QueryUi.saved.length == 0: Text { text: @tr("saved_queries_empty" => "No saved queries"); color: Theme.muted; }
-        ListView {
-            vertical-stretch: 1;
-            for row[i] in QueryUi.saved: Rectangle {
-                height: root.row-h;
-                border-radius: Theme.radius-sm;
-                border-width: root.dragging && root.drop-row == i && row.folder ? 1px : 0px;
-                border-color: Theme.accent;
-                background: root.dragging && root.drop-row == i && row.folder ? Theme.selected : row-ta.has-hover && !root.dragging ? Theme.hover : transparent;
-                opacity: root.dragging && root.drag-id == row.id ? 0.5 : 1;
-                accessible-role: button;
-                accessible-label: row.name;
-                accessible-action-default => { QueryUi.saved-click(row.id); }
-                row-ta := TouchArea {
-                    // `clicked` comes before the release's pointer event: a drag is not a click.
-                    clicked => { if !root.dragging { QueryUi.saved-click(row.id); } }
-                    moved => {
-                        if self.pressed && (root.dragging || abs(self.mouse-y - self.pressed-y) > 4px || abs(self.mouse-x - self.pressed-x) > 4px) {
-                            root.dragging = true;
-                            root.drag-id = row.id;
-                            root.drop-row = Math.floor((parent.y + self.mouse-y) / root.row-h);
-                        }
-                    }
-                    pointer-event(e) => {
-                        if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
-                            if root.dragging && e.kind == PointerEventKind.up {
-                                QueryUi.saved-move(root.drag-id, root.drop-row);
-                            }
-                            root.dragging = false;
-                            root.drag-id = -1;
-                            root.drop-row = -1;
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    padding-left: 0.25 * Theme.rem + row.depth * Theme.rem;
-                    spacing: 0.375 * Theme.rem;
-                    Text {
-                        text: row.folder ? (row.expanded ? "▾ 📁" : "▸ 📁") : "📄";
-                        color: Theme.muted;
-                        vertical-alignment: center;
-                    }
-                    Text { horizontal-stretch: 1; text: row.name; color: Theme.fg; overflow: elide; vertical-alignment: center; }
-                }
-                ContextMenuArea {
-                    Menu {
-                        if !row.folder: MenuItem { title: @tr("saved_queries_menu_open" => "Open"); activated => { QueryUi.saved-action(row.id, "open"); } }
-                        if row.folder: MenuItem { title: @tr("saved_queries_menu_new_folder" => "New folder"); activated => { QueryUi.saved-action(row.id, "new-folder"); } }
-                        MenuItem { title: @tr("saved_queries_menu_rename" => "Rename"); activated => { QueryUi.saved-action(row.id, "rename"); } }
-                        MenuItem { title: @tr("saved_queries_menu_delete" => "Delete"); activated => { QueryUi.saved-action(row.id, "delete"); } }
-                    }
-                }
+        if QueryUi.history-any: HorizontalLayout {
+            padding: 0.625 * Theme.rem;
+            padding-top: 0.375 * Theme.rem;
+            BarButton {
+                horizontal-stretch: 1;
+                height: 1.625 * Theme.rem;
+                font-size: Theme.font-size * 12 / 13;
+                text: @tr("history_clear" => "Clear history");
+                clicked => { QueryUi.history-clear(); }
             }
         }
     }
@@ -904,6 +1013,8 @@ export component QueryView inherits Rectangle {
             horizontal-stretch: 1;
             TitleRow { }
             editor-host := Rectangle {
+                // Collapsed bottom pane: the editor takes the whole tab.
+                vertical-stretch: QueryUi.bottom-collapsed ? 1 : 0;
                 height: QueryUi.editor-height > 0 ? clamp(QueryUi.editor-height, 6 * Theme.rem, root.height - 10 * Theme.rem) : root.height * 0.34;
                 if QueryUi.mode == "script": QueryEditor {
                     width: parent.width;
@@ -915,7 +1026,7 @@ export component QueryView inherits Rectangle {
                 }
             }
             // Drag to resize the editor; double-click resets it (prefs `query-editor-height-px`).
-            Rectangle {
+            if !QueryUi.bottom-collapsed: Rectangle {
                 height: 5px;
                 background: split-ta.has-hover || split-ta.pressed ? Theme.tab-active-border : Theme.border;
                 split-ta := TouchArea {
@@ -936,17 +1047,16 @@ export component QueryView inherits Rectangle {
                     }
                 }
             }
-            ResultPane { vertical-stretch: 1; }
+            if !QueryUi.bottom-collapsed: ResultPane { vertical-stretch: 1; }
         }
         if QueryUi.history-open: HistoryPanel { }
-        if QueryUi.saved-open: SavedPanel { }
     }
     if QueryUi.settings-open: Rectangle {
         // Outside clicks close the popover.
         TouchArea { clicked => { QueryUi.settings-open = false; } }
         SettingsPopover {
             x: root.width - self.width - 0.625 * Theme.rem;
-            y: 2.25 * Theme.rem;
+            y: 1.875 * Theme.rem;
         }
     }
 }
@@ -962,12 +1072,10 @@ export component QueryOverlays inherits Rectangle {
         enter => { QueryUi.dialog-confirm(); }
         Text { text: @tr("destructive_confirm_body" => "This script may modify or delete data using: {0}", QueryUi.dialog-text); color: Theme.fg; wrap: word-wrap; }
         if QueryUi.dialog-prod: Text { text: @tr("destructive_on_prod" => "This runs on PROD."); color: Theme.error; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            if !QueryUi.dialog-prod: Button { text: @tr("destructive_confirm_dont_ask" => "Don't ask again"); clicked => { QueryUi.dialog-dont-ask(); } }
-            Button { text: @tr("destructive_confirm_run" => "Run anyway"); primary: true; clicked => { QueryUi.dialog-confirm(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            if !QueryUi.dialog-prod: DialogButton { text: @tr("destructive_confirm_dont_ask" => "Don't ask again"); clicked => { QueryUi.dialog-dont-ask(); } }
+            DialogButton { text: @tr("destructive_confirm_run" => "Run anyway"); danger: true; clicked => { QueryUi.dialog-confirm(); } }
         }
     }
     // Critical script: typed name (DropConfirmDialog.svelte).
@@ -983,16 +1091,31 @@ export component QueryOverlays inherits Rectangle {
             text <=> QueryUi.dialog-input;
             accessible-label: @tr("drop_dialog_confirm_aria" => "Name to confirm");
         }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            Button {
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton {
                 text: @tr("destructive_confirm_run" => "Run anyway");
-                primary: true;
+                danger: true;
                 enabled: QueryUi.dialog-input == QueryUi.dialog-text;
                 clicked => { QueryUi.dialog-confirm(); }
             }
+        }
+    }
+    // The tab points at another session than its last run (QueryTab.svelte pendingSessionSwitch).
+    if QueryUi.dialog == "switch-session": Modal {
+        width: root.width;
+        height: root.height;
+        title: @tr("query_tab_session_switch_title" => "Switch session before running?");
+        dismiss => { QueryUi.dialog-cancel(); }
+        enter => { QueryUi.dialog-confirm(); }
+        Text {
+            text: @tr("query_tab_session_switch_message" => "This tab now points at session “{0}”, but was last run against “{1}”. Continuing will run against “{0}”.", QueryUi.dialog-text2, QueryUi.dialog-text);
+            color: Theme.fg;
+            wrap: word-wrap;
+        }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton { text: @tr("query_tab_session_switch_confirm" => "Run against {0}", QueryUi.dialog-text2); primary: true; clicked => { QueryUi.dialog-confirm(); } }
         }
     }
     // Save query (SaveQueryDialog.svelte).
@@ -1015,11 +1138,9 @@ export component QueryOverlays inherits Rectangle {
             accessible-label: @tr("saved_queries_save_folder_label" => "Folder");
         }
         if QueryUi.save-blocked: Text { text: @tr("saved_queries_blocked_hint" => "Saving is disabled to protect the existing library file."); color: Theme.error; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            Button {
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton {
                 text: @tr("common_ok" => "OK");
                 primary: true;
                 enabled: QueryUi.dialog-input != "" && !QueryUi.save-blocked;
@@ -1039,11 +1160,9 @@ export component QueryOverlays inherits Rectangle {
             accessible-label: QueryUi.name-mode == "rename" ? @tr("saved_queries_rename_label" => "New name") : @tr("saved_queries_new_folder_label" => "Folder name");
             init => { self.focus(); }
         }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            Button { text: @tr("common_ok" => "OK"); primary: true; enabled: QueryUi.dialog-input != ""; clicked => { QueryUi.dialog-confirm(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton { text: @tr("common_ok" => "OK"); primary: true; enabled: QueryUi.dialog-input != ""; clicked => { QueryUi.dialog-confirm(); } }
         }
     }
     // Delete a saved query / folder.
@@ -1059,11 +1178,9 @@ export component QueryOverlays inherits Rectangle {
             color: Theme.fg;
             wrap: word-wrap;
         }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            Button { text: @tr("saved_queries_menu_delete" => "Delete"); primary: true; clicked => { QueryUi.dialog-confirm(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton { text: @tr("saved_queries_menu_delete" => "Delete"); danger: true; clicked => { QueryUi.dialog-confirm(); } }
         }
     }
     // History "Load" over a different script.
@@ -1074,11 +1191,9 @@ export component QueryOverlays inherits Rectangle {
         dismiss => { QueryUi.dialog-cancel(); }
         enter => { QueryUi.dialog-confirm(); }
         Text { text: @tr("history_replace_message" => "This tab has a different script. Replace it with the one from history?"); color: Theme.fg; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            Button { text: @tr("history_replace" => "Replace"); primary: true; clicked => { QueryUi.dialog-confirm(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton { text: @tr("history_replace" => "Replace"); primary: true; clicked => { QueryUi.dialog-confirm(); } }
         }
     }
     // Explain → create the suggested index.
@@ -1090,11 +1205,9 @@ export component QueryOverlays inherits Rectangle {
         enter => { QueryUi.dialog-confirm(); }
         Text { text: @tr("explain_confirm_create_index_message" => "Create index {0} on {1}?", QueryUi.dialog-text, QueryUi.dialog-text2); color: Theme.fg; wrap: word-wrap; }
         if QueryUi.dialog-prod: Text { text: @tr("explain_prod_note" => "This creates the index on PROD."); color: Theme.error; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
-            Button { text: @tr("explain_pane_create_index" => "Create index"); primary: true; clicked => { QueryUi.dialog-confirm(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { QueryUi.dialog-cancel(); } }
+            DialogButton { text: @tr("explain_pane_create_index" => "Create index"); primary: true; clicked => { QueryUi.dialog-confirm(); } }
         }
     }
     // Help → mongosh compatibility (MongoshCompatDialog.svelte).
@@ -1111,9 +1224,8 @@ export component QueryOverlays inherits Rectangle {
             read-only: true;
             font-size: Theme.font-size * 0.92;
         }
-        HorizontalLayout {
-            alignment: end;
-            Button { text: @tr("common_close" => "Close"); primary: true; clicked => { QueryUi.dialog-cancel(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_close" => "Close"); primary: true; clicked => { QueryUi.dialog-cancel(); } }
         }
     }
 }

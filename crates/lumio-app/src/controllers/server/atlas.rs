@@ -1,4 +1,4 @@
-//! Atlas browser tab (port of `atlasBrowser.svelte.ts` + `AtlasBrowser.svelte`): sign in with an
+//! Atlas browser, a folding section of the Welcome pane (port of `atlasBrowser.svelte.ts` + `AtlasBrowser.svelte`): sign in with an
 //! Atlas Service Account (secret stored by the core in the keychain or the vault, never in prefs),
 //! list projects and their clusters, and "Use" a cluster: the session manager opens a new
 //! connection with its connection string. The client id is kept under the 0.6.0 prefs key.
@@ -54,6 +54,11 @@ impl Atlas {
         let g = ui.global::<AtlasUi>();
         g.set_client_id(self.client_id().into());
         let me = self.clone();
+        g.on_shown(move || {
+            me.show();
+            me.b.with_ui(|ui| me.push(ui));
+        });
+        let me = self.clone();
         g.on_sign_in(move || me.sign_in());
         let me = self.clone();
         g.on_forget(move || {
@@ -78,7 +83,7 @@ impl Atlas {
         });
     }
 
-    /// First show: lists the projects when a secret is stored.
+    /// First time the section opens: lists the projects when a secret is stored.
     pub fn show(self: &Arc<Self>) {
         let first = !std::mem::replace(&mut lock(&self.st).loaded, true);
         if !first {

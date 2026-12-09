@@ -16,11 +16,19 @@ export struct TableRow {
     locked: bool,
 }
 
+// Table styles: `plain` (the other server screens), `grid` (0.6.0 CurrentOpsPanel / TopologyPanel: ruled
+// cells, mono values, small bordered Kill), `crud` (0.6.0 EntityCrudList: ruled cells, bold header on
+// the panel, borderless text actions).
+export enum TableLook { plain, grid, crud }
+
 export component ServerTable inherits VerticalLayout {
     in property <[string]> columns;
     in property <[TableRow]> rows;
     // Width of each column in rem (missing entries share the rest).
     in property <[float]> widths;
+    // Monospace columns (`crud`; `grid` draws every value mono).
+    in property <[bool]> mono;
+    in property <TableLook> look: TableLook.plain;
     // Labels of the per-row buttons (none = no button column); `danger-action` is drawn in red.
     in property <[string]> actions;
     in property <int> danger-action: -1;
@@ -37,36 +45,63 @@ export component ServerTable inherits VerticalLayout {
     in-out property <length> scroll-y <=> lv.content-y;
     out property <length> view-height: lv.visible-height;
 
+    property <bool> ruled: root.look != TableLook.plain;
+    property <length> pad: root.look == TableLook.grid ? 0.625 * Theme.rem : 0.5 * Theme.rem;
+    property <length> head-h: root.ruled ? 1.625 * Theme.rem : 1.75 * Theme.rem;
+    property <length> row-h: root.look == TableLook.grid ? 1.625 * Theme.rem : 1.75 * Theme.rem;
+    pure function col-min(i: int) -> length {
+        return i < root.widths.length && root.widths[i] > 0 ? root.widths[i] * Theme.rem : 2 * Theme.rem;
+    }
+    pure function col-max(i: int) -> length {
+        return i < root.widths.length && root.widths[i] > 0 ? root.widths[i] * Theme.rem : 1000 * Theme.rem;
+    }
+    pure function col-stretch(i: int) -> float {
+        return i < root.widths.length && root.widths[i] > 0 ? 0 : 1;
+    }
+    pure function is-mono(i: int) -> bool {
+        return root.look == TableLook.grid || (i < root.mono.length && root.mono[i]);
+    }
+
     accessible-role: table;
     accessible-label: root.accessible-name;
 
     Rectangle {
-        height: 1.75 * Theme.rem;
-        background: Theme.app-bg;
+        height: root.head-h;
+        background: root.look == TableLook.crud ? Theme.panel : root.ruled ? transparent : Theme.app-bg;
         HorizontalLayout {
-            padding-left: 0.5 * Theme.rem;
-            padding-right: 0.5 * Theme.rem;
-            spacing: 0.5 * Theme.rem;
-            for c[i] in root.columns: Text {
-                min-width: i < root.widths.length && root.widths[i] > 0 ? root.widths[i] * Theme.rem : 2 * Theme.rem;
-                max-width: i < root.widths.length && root.widths[i] > 0 ? root.widths[i] * Theme.rem : 1000 * Theme.rem;
-                horizontal-stretch: i < root.widths.length && root.widths[i] > 0 ? 0 : 1;
-                text: c;
-                color: Theme.th-fg;
-                font-weight: 500;
-                vertical-alignment: center;
-                overflow: elide;
+            padding-left: root.ruled ? 0 : 0.5 * Theme.rem;
+            padding-right: root.ruled ? 0 : 0.5 * Theme.rem;
+            spacing: root.ruled ? 0 : 0.5 * Theme.rem;
+            for c[i] in root.columns: Rectangle {
+                min-width: root.col-min(i);
+                max-width: root.col-max(i);
+                horizontal-stretch: root.col-stretch(i);
+                Text {
+                    x: root.ruled ? root.pad : 0;
+                    width: parent.width - (root.ruled ? 2 * root.pad : 0);
+                    text: c;
+                    color: root.look == TableLook.crud ? Theme.fg : Theme.th-fg;
+                    font-weight: root.look == TableLook.crud ? 600 : 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.ruled: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.cell-border; }
+                if root.ruled && i == 0: Rectangle { x: 0; width: 1px; background: Theme.cell-border; }
             }
-            if root.actions.length > 0: Rectangle { width: root.actions-width; }
+            if root.actions.length > 0: Rectangle {
+                width: root.actions-width;
+                if root.ruled: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.cell-border; }
+            }
         }
+        if root.ruled: Rectangle { y: 0; height: 1px; background: Theme.cell-border; }
         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.cell-border; }
     }
 
     lv := ListView {
         vertical-stretch: 1;
         for row[r] in root.rows: Rectangle {
-            height: 1.75 * Theme.rem;
-            background: r == root.selected ? Theme.selected : row.highlight ? Theme.ok-bg : area.has-hover ? Theme.row-hover : transparent;
+            height: root.row-h;
+            background: r == root.selected ? Theme.selected : row.highlight ? Theme.ok-bg : area.has-hover && !root.ruled ? Theme.row-hover : transparent;
             accessible-role: list-item;
             accessible-label: row.cells.length > 0 ? row.cells[0] : "";
             accessible-item-selected: r == root.selected;
@@ -81,65 +116,84 @@ export component ServerTable inherits VerticalLayout {
                 double-clicked => { root.activated(r); }
             }
             HorizontalLayout {
-                padding-left: 0.5 * Theme.rem;
-                padding-right: 0.5 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
-                for c[i] in row.cells: HorizontalLayout {
-                    min-width: i < root.widths.length && root.widths[i] > 0 ? root.widths[i] * Theme.rem : 2 * Theme.rem;
-                    max-width: i < root.widths.length && root.widths[i] > 0 ? root.widths[i] * Theme.rem : 1000 * Theme.rem;
-                    horizontal-stretch: i < root.widths.length && root.widths[i] > 0 ? 0 : 1;
-                    spacing: 0.375 * Theme.rem;
-                    Text {
-                        text: c;
-                        color: Theme.fg;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    if i == root.badge-column && row.badge: Rectangle {
-                        y: (parent.height - self.height) / 2;
-                        height: 1.1 * Theme.rem;
-                        width: badge-text.preferred-width + 0.75 * Theme.rem;
-                        border-radius: self.height / 2;
-                        background: Theme.ok-fg;
-                        badge-text := Text {
-                            text: root.badge-text;
-                            color: Theme.panel;
-                            font-size: Theme.font-size * 0.8;
-                            horizontal-alignment: center;
+                padding-left: root.ruled ? 0 : 0.5 * Theme.rem;
+                padding-right: root.ruled ? 0 : 0.5 * Theme.rem;
+                spacing: root.ruled ? 0 : 0.5 * Theme.rem;
+                for c[i] in row.cells: Rectangle {
+                    min-width: root.col-min(i);
+                    max-width: root.col-max(i);
+                    horizontal-stretch: root.col-stretch(i);
+                    HorizontalLayout {
+                        padding-left: root.ruled ? root.pad : 0;
+                        padding-right: root.ruled ? root.pad : 0;
+                        spacing: 0.375 * Theme.rem;
+                        // Up to its own width, so a badge follows the text.
+                        Text {
+                            max-width: self.preferred-width;
+                            text: c;
+                            color: root.ruled ? Theme.text-strong : Theme.fg;
+                            font-family: root.is-mono(i) ? Theme.mono : "";
                             vertical-alignment: center;
+                            overflow: elide;
                         }
+                        // 0.6.0 `.you`: 0.625rem pill on `--ok-strong`.
+                        if i == root.badge-column && row.badge: Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: root.ruled ? 0.875 * Theme.rem : 1.1 * Theme.rem;
+                            width: badge-text.preferred-width + 0.75 * Theme.rem;
+                            border-radius: self.height / 2;
+                            background: Theme.ok-fg;
+                            badge-text := Text {
+                                text: root.badge-text;
+                                color: Theme.panel;
+                                font-size: root.ruled ? 0.625 * Theme.rem : Theme.font-size * 0.8;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
                     }
+                    if root.ruled: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.cell-border; }
+                    if root.ruled && i == 0: Rectangle { x: 0; width: 1px; background: Theme.cell-border; }
                 }
-                if root.actions.length > 0: HorizontalLayout {
+                if root.actions.length > 0: Rectangle {
                     width: root.actions-width;
-                    spacing: 0.25 * Theme.rem;
-                    alignment: end;
-                    for a[k] in root.actions: Rectangle {
-                        property <bool> on: row.can-act && !(k == root.danger-action && row.locked);
-                        property <bool> danger: k == root.danger-action;
-                        width: act-text.preferred-width + 0.75 * Theme.rem;
-                        height: 1.35 * Theme.rem;
-                        y: (parent.height - self.height) / 2;
-                        border-radius: Theme.radius-sm;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        background: act.has-hover && self.on ? (self.danger ? Theme.error-bg : Theme.hover) : transparent;
-                        accessible-role: button;
-                        accessible-label: a;
-                        accessible-enabled: self.on;
-                        accessible-action-default => { if self.on { root.action(r, k); } }
-                        act-text := Text {
-                            text: a;
-                            color: !parent.on ? Theme.muted : parent.danger ? Theme.error : Theme.fg;
-                            font-size: Theme.font-size * 0.9;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        act := TouchArea {
-                            enabled: parent.on;
-                            clicked => { root.action(r, k); }
+                    HorizontalLayout {
+                        padding-left: root.ruled ? root.pad - (root.look == TableLook.crud ? 0.375 * Theme.rem : 0) : 0;
+                        spacing: root.look == TableLook.crud ? 0.5 * Theme.rem : 0.25 * Theme.rem;
+                        alignment: root.ruled ? start : end;
+                        for a[k] in root.actions: Rectangle {
+                            property <bool> on: row.can-act && !(k == root.danger-action && row.locked);
+                            property <bool> danger: k == root.danger-action;
+                            // 0.6.0: `crud` text buttons (`td.act button`), `grid` `.kill` (1.25rem, 0.6875rem).
+                            width: act-text.preferred-width + (root.look == TableLook.crud ? 0.75 : root.look == TableLook.grid ? 1 : 0.75) * Theme.rem;
+                            height: root.look == TableLook.grid ? 1.25 * Theme.rem : 1.35 * Theme.rem;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: root.look == TableLook.plain ? Theme.radius-sm : Theme.radius;
+                            border-width: root.look == TableLook.crud ? 0 : 1px;
+                            border-color: root.look == TableLook.grid ? Theme.surface1 : Theme.border;
+                            background: root.look == TableLook.crud ? transparent
+                                : act.has-hover && self.on ? (self.danger ? Theme.error-bg : Theme.hover)
+                                : root.look == TableLook.grid ? Theme.panel : transparent;
+                            accessible-role: button;
+                            accessible-label: a;
+                            accessible-enabled: self.on;
+                            accessible-action-default => { if self.on { root.action(r, k); } }
+                            act-text := Text {
+                                text: a;
+                                color: !parent.on ? (root.ruled ? Theme.surface1 : Theme.muted) : parent.danger ? Theme.error : Theme.fg;
+                                font-size: root.look == TableLook.grid ? 0.6875 * Theme.rem : root.look == TableLook.crud ? Theme.font-size : Theme.font-size * 0.9;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            act := TouchArea {
+                                enabled: parent.on;
+                                mouse-cursor: parent.on ? pointer : default;
+                                clicked => { root.action(r, k); }
+                            }
                         }
                     }
+                    if root.ruled: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.cell-border; }
                 }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.cell-border; }

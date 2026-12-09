@@ -89,6 +89,23 @@ export struct PeekData {
 export global CollUi {
     // 0 Table, 1 Tree, 2 JSON.
     in property <int> view;
+    // lumio-grid models of the shown view (controllers/grid_bridge.rs; same anonymous structs as the grid widgets).
+    in property <[{badge: string, col: int, pinned: bool, sort: int, sort-rank: int, title: string, w: length, x: length}]> table-header;
+    in property <[[{col: int, follow: bool, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}]]> table-rows;
+    in property <[bool]> table-selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> table-state;
+    in property <[{col: int, row: int, saving: bool, text: string}]> table-edit;
+    callback table-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+    in property <[{depth: int, expandable: bool, key: string, kind: int, meta: string, open: bool, text: string}]> tree-rows;
+    in property <[bool]> tree-selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> tree-state;
+    callback tree-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+    in property <[{index: int, lines: int, text: string}]> json-rows;
+    in property <[bool]> json-selected;
+    in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> json-state;
+    callback json-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
+    // Bumped to move the keyboard focus into the shown grid.
+    in-out property <int> focus-seq;
     // Grid depth: "1".."5" or "all" (prefs key grid-max-depth).
     in-out property <string> depth: "1";
     in property <bool> busy;
@@ -173,7 +190,11 @@ export global CollUi {
     callback run();
     callback remove-chip(int);
     callback open-history(length, length);
-    callback open-views(length, length);
+    // The Views dropdown: `views-open` fills `view-presets` (names), then apply / delete by index.
+    in property <[string]> view-presets;
+    callback views-open();
+    callback view-apply(int);
+    callback view-delete(int);
     callback save-view(string);
     // "More actions" (⋯): new document, update / delete many, import / export, indexes / schema /
     // info, columns, reset layout.
@@ -207,6 +228,11 @@ export global CollUi {
     in property <bool> edit-multiline;
     in property <Msg> edit-error;
     callback edit-commit(string);
+    // Inline editor left with a changed value (0.6.0 `cellEditBlur`): Save, or Cancel = discard.
+    // Shared with the query results (controllers/grid_menu.rs).
+    in-out property <bool> edit-blur-pending;
+    callback edit-blur-save();
+    callback edit-blur-discard();
     in property <int> pending-count;
     callback commit-pending();
     callback discard-pending();

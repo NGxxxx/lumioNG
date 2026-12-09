@@ -1,4 +1,5 @@
-//! Cell edits (staged, then committed with undo) and document deletes with confirmation.
+//! Cell edits (0.6.0 `commitEditFlow`: in the cell or a dialog, written at once with undo, or staged
+//! when View › Review cell edits before saving is on) and document deletes with confirmation.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,7 +10,8 @@ use lumio_domain::confirm_policy::{confirm_level, describe_destructive, Destruct
 use lumio_domain::doc::Doc;
 use lumio_domain::docid::id_json;
 use lumio_domain::environment::Environment;
-use lumio_domain::pending_edits::{stage_edit, PendingEdit};
+use lumio_domain::mongosh::update_one_cmd;
+use lumio_domain::pending_edits::PendingEdit;
 use lumio_domain::schema::get_by_path;
 use lumio_domain::undo::UndoKind;
 use slint::ComponentHandle;
@@ -17,6 +19,7 @@ use slint::ComponentHandle;
 use crate::bridge::lock;
 use crate::controllers::collection_edit::{cell_undo, commit_request, edit_seed, edit_value, ids_filter, EditKind};
 use crate::controllers::grid_bridge::{self as gb, View};
+use crate::controllers::settings::{stage_cell_edits, STAGE_EDITS_KEY};
 use crate::controllers::toasts;
 use crate::controllers::undo::{self, UNDO_DELETE_CAP};
 use crate::msg::msg;
@@ -25,9 +28,14 @@ use crate::{AppWindow, CollUi, Msg, ToastLevel};
 use super::*;
 
 impl CollectionTabs {
-    /// Opens the edit dialog for `path` of document `row` (a staged value is edited further).
+    /// Opens the editor for `path` of document `row` (0.6.0 `startEdit`): in the cell, or the dialog
+    /// for long strings and objects / arrays (a staged value is edited further).
     pub(crate) fn begin_edit(&self, id: u64, row: usize, path: &str) {
         crate::controllers::grid_menu::release_edit();
+        if lock(&self.st).edit.as_ref().is_some_and(|e| e.saving) {
+            return;
+        }
+        self.close_editor();
         let Some(doc) = gb::doc(id, row) else { return };
         let Some(id_json) = id_json(&doc) else {
             return self.status(msg("collection_view_no_id_update", &[]));
@@ -36,45 +44,199 @@ impl CollectionTabs {
         let Some((text, kind)) = edit_seed(path, current.as_ref()) else {
             return self.status(msg("err_inline_unsupported", &[]));
         };
-        let multiline = kind == EditKind::Modal;
-        lock(&self.st).edit = Some(EditCtx { tab: id, id_json, path: path.to_string(), original: current, kind });
+        let inline = kind != EditKind::Modal;
+        lock(&self.st).edit = Some(EditCtx { tab: id, row, id_json, path: path.to_string(), original: current, kind, inline, saving: false });
         self.b.with_ui(|ui| {
             let g = ui.global::<CollUi>();
-            g.set_edit_path(path.into());
-            g.set_edit_text(text.into());
-            g.set_edit_multiline(multiline);
             g.set_edit_error(Msg::default());
-            g.set_edit_open(true);
+            if inline {
+                gb::begin_inline_edit(id, row, path, &text);
+            } else {
+                g.set_edit_path(path.into());
+                g.set_edit_text(text.into());
+                g.set_edit_multiline(true);
+                g.set_edit_open(true);
+            }
         });
     }
 
-    /// Edit dialog Save: stages the value (pending edits bar), or shows why it is invalid.
-    pub(crate) fn edit_commit(&self, text: &str) {
-        let Some(ctx) = lock(&self.st).edit.clone() else { return };
-        match edit_value(ctx.original.as_ref(), &ctx.kind, text) {
-            Err(key) => self.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(msg(key, &[]))),
-            Ok(after) => {
-                let pending = {
-                    let mut st = lock(&self.st);
+    /// Closes the open editor (inline or dialog) without writing.
+    fn close_editor(&self) {
+        let Some(ctx) = lock(&self.st).edit.take() else { return };
+        self.b.with_ui(|ui| {
+            let g = ui.global::<CollUi>();
+            g.set_edit_error(Msg::default());
+            if ctx.inline {
+                gb::end_inline_edit(ctx.tab);
+            } else {
+                g.set_edit_open(false);
+            }
+        });
+    }
+
+    /// The open editor if it is the one at `row` / `path` of view `id`, not being written, and (inline)
+    /// still open in the grid (a new page or search closes it).
+    fn editor_at(&self, id: u64, row: usize, path: &str) -> Option<EditCtx> {
+        lock(&self.st)
+            .edit
+            .clone()
+            .filter(|e| e.tab == id && e.row == row && e.path == path && !e.saving)
+            .filter(|e| !e.inline || gb::inline_edit(id).is_some_and(|g| g.row == row && g.path == path))
+    }
+
+    /// The command log line of a cell write (0.6.0 `commandLog.pushTimed(updateOneCmd(…))`).
+    fn log_cell_write(&self, session: &str, coll: &str, edit: &PendingEdit, ms: u64) {
+        if let (Some((filter, update)), Some((docs, _))) = (commit_request(edit), self.links.get()) {
+            docs.log_write(session, update_one_cmd(coll, &filter, &update), ms);
+        }
+    }
+
+    /// Edit dialog Save.
+    pub(crate) fn edit_commit(self: &Arc<Self>, text: &str) {
+        let Some(ctx) = lock(&self.st).edit.clone().filter(|e| !e.inline && !e.saving) else { return };
+        self.commit_value(ctx, text, false);
+    }
+
+    /// Inline editor Enter (`advance`: bare Enter, then the next row's cell).
+    pub(super) fn inline_commit(self: &Arc<Self>, id: u64, row: usize, path: &str, text: &str, advance: bool) {
+        let Some(ctx) = self.editor_at(id, row, path).filter(|e| e.inline) else { return };
+        self.commit_value(ctx, text, advance);
+    }
+
+    /// The inline editor closed itself (Escape, or left unchanged).
+    pub(super) fn inline_cancelled(&self, id: u64) {
+        let mut st = lock(&self.st);
+        if st.edit.as_ref().is_some_and(|e| e.inline && e.tab == id) {
+            st.edit = None;
+            drop(st);
+            self.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(Msg::default()));
+        }
+    }
+
+    /// The inline editor lost focus with a changed value: Save or discard (0.6.0 `cellEditBlur`).
+    pub(super) fn inline_blurred(self: &Arc<Self>, id: u64, row: usize, path: String, text: String) {
+        if self.editor_at(id, row, &path).is_none() {
+            return;
+        }
+        let (save, discard) = (self.clone(), self.clone());
+        self.b.with_ui(|ui| {
+            crate::controllers::grid_menu::ask_blur(ui, move || save.inline_commit(id, row, &path, &text, false), move || discard.close_editor());
+        });
+    }
+
+    /// 0.6.0 `commitEdit`: the typed value is checked against the stored type, then staged (View ›
+    /// Review cell edits before saving) or written at once (`$set` of the one path, app-wide undo).
+    fn commit_value(self: &Arc<Self>, ctx: EditCtx, text: &str, advance: bool) {
+        let after = match edit_value(ctx.original.as_ref(), &ctx.kind, text) {
+            Ok(v) => v,
+            Err(key) => return self.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(msg(key, &[]))),
+        };
+        let Some(ns) = self.tab_target(ctx.tab) else { return };
+        // The staged "before" is the stored value, not an earlier staged one (stage_edit keeps it).
+        let edit = PendingEdit { id_json: ctx.id_json.clone(), path: ctx.path.clone(), before: ctx.original.clone(), after };
+        if stage_cell_edits(self.prefs.get(STAGE_EDITS_KEY).as_deref()) {
+            let pending = {
+                let mut st = lock(&self.st);
+                st.edits.stage(&ns.0, &ns.1, &ns.2, edit);
+                st.edits.list(&ns.0, &ns.1, &ns.2).to_vec()
+            };
+            self.close_editor();
+            gb::set_pending(ctx.tab, &pending);
+            self.b.with_ui(|ui| self.push(ui));
+            if advance {
+                self.advance_edit(ctx.tab, ctx.row, &ctx.path);
+            }
+            return;
+        }
+        let Some((filter, update)) = commit_request(&edit) else { return };
+        if let Some(e) = lock(&self.st).edit.as_mut() {
+            e.saving = true;
+        }
+        if ctx.inline {
+            gb::set_inline_edit_saving(ctx.tab, true);
+        }
+        let core = self.b.core.clone();
+        let me = self.clone();
+        let (s, d, c) = ns.clone();
+        self.b.run(
+            async move {
+                let started = std::time::Instant::now();
+                let res = mutation::update_one(s, d, c, Some(filter), update, false, None, core.state::<AppState>()).await;
+                res.map(|r| (r.matched, started.elapsed().as_millis() as u64)).map_err(|e| crate::msg::error_msg(&e))
+            },
+            move |_, res| me.edit_written(ctx.tab, ns, edit, ctx.row, advance, res),
+        );
+    }
+
+    /// The immediate write answered (`res`: documents matched and the time it took, or why it failed).
+    /// Every answered write is logged; undo records every written edit; the loaded document gets the
+    /// value; the editor closes (and moves to the next row for `advance`) only if it is still the one
+    /// that was written. A failure keeps it open with the reason (0.6.0 `commitEditFlow`); if it went
+    /// away meanwhile (new page, search) its context goes too and a failure is a toast.
+    pub(crate) fn edit_written(self: &Arc<Self>, id: u64, ns: (String, String, String), edit: PendingEdit, row: usize, advance: bool, res: Result<(u64, u64), Msg>) {
+        if let Ok((_, ms)) = res {
+            self.log_cell_write(&ns.0, &ns.2, &edit, ms);
+        }
+        let res = match res {
+            Ok((0, _)) => Err(msg("pending_missing_one", &[])),
+            Ok(_) => Ok(()),
+            Err(m) => Err(m),
+        };
+        if res.is_ok() {
+            undo::record(&ns.0, &ns.1, &ns.2, cell_undo(&edit));
+            gb::patch_doc(id, &edit);
+        }
+        let ctx = lock(&self.st).edit.clone().filter(|e| e.tab == id && e.row == row && e.path == edit.path && e.saving);
+        let Some(ctx) = ctx.filter(|e| !e.inline || gb::inline_edit(id).is_some_and(|g| g.row == row && g.path == edit.path)) else {
+            // 0.6.0 `finally { saving = false }`: a written context never stays stuck.
+            {
+                let mut st = lock(&self.st);
+                if st.edit.as_ref().is_some_and(|e| e.tab == id && e.row == row && e.path == edit.path && e.saving) {
                     st.edit = None;
-                    let Some(t) = st.tab(ctx.tab) else { return };
-                    // The staged "before" is the stored value, not an earlier staged one (stage_edit keeps it).
-                    let edit = PendingEdit { id_json: ctx.id_json, path: ctx.path, before: ctx.original, after };
-                    t.pending = stage_edit(&t.pending, edit);
-                    t.pending.clone()
-                };
-                gb::set_pending(ctx.tab, &pending);
+                }
+            }
+            return self.b.with_ui(|ui| {
+                if let Err(m) = res {
+                    toasts::push(ui, ToastLevel::Error, m);
+                }
+                self.push(ui);
+            });
+        };
+        match res {
+            Ok(()) => {
+                self.close_editor();
+                self.b.with_ui(|ui| self.push(ui));
+                if advance && ctx.inline {
+                    self.advance_edit(id, row, &edit.path);
+                }
+            }
+            Err(m) => {
+                if let Some(e) = lock(&self.st).edit.as_mut() {
+                    e.saving = false;
+                }
                 self.b.with_ui(|ui| {
-                    ui.global::<CollUi>().set_edit_open(false);
-                    self.push(ui);
+                    if ctx.inline {
+                        gb::set_inline_edit_saving(id, false);
+                    }
+                    ui.global::<CollUi>().set_edit_error(m);
                 });
             }
         }
     }
 
+    /// Bare Enter: the next row's cell of the same column, if there is one (0.6.0 `commitAndAdvance`).
+    fn advance_edit(&self, id: u64, row: usize, path: &str) {
+        if row + 1 < gb::doc_count(id) {
+            self.begin_edit(id, row + 1, path);
+        }
+    }
+
     pub(super) fn discard_pending(&self, id: u64) {
-        if let Some(t) = lock(&self.st).tab(id) {
-            t.pending.clear();
+        {
+            let mut st = lock(&self.st);
+            if let Some((s, d, c)) = st.tab(id).map(|t| (t.session.clone(), t.db.clone(), t.coll.clone())) {
+                st.edits.discard(&s, &d, &c);
+            }
         }
         gb::set_pending(id, &[]);
         self.b.with_ui(|ui| self.push(ui));
@@ -85,12 +247,15 @@ impl CollectionTabs {
     pub(super) fn commit_pending(self: &Arc<Self>, id: u64) {
         let job = {
             let mut st = lock(&self.st);
-            let Some(t) = st.tab(id) else { return };
-            if t.pending.is_empty() || t.loading {
+            let Some((s, d, c, loading)) = st.tab(id).map(|t| (t.session.clone(), t.db.clone(), t.coll.clone(), t.loading)) else { return };
+            let edits = st.edits.list(&s, &d, &c).to_vec();
+            if edits.is_empty() || loading {
                 return;
             }
-            t.loading = true;
-            (t.session.clone(), t.db.clone(), t.coll.clone(), t.pending.clone())
+            if let Some(t) = st.tab(id) {
+                t.loading = true;
+            }
+            (s, d, c, edits)
         };
         self.b.with_ui(|ui| self.push(ui));
         let (session, db, coll, edits) = job;
@@ -99,34 +264,46 @@ impl CollectionTabs {
         let (s, d, c) = (session.clone(), db.clone(), coll.clone());
         self.b.run(
             async move {
-                let (mut written, mut missing) = (Vec::new(), 0usize);
+                let (mut written, mut missing, mut logged) = (Vec::new(), 0usize, Vec::new());
                 for e in edits {
                     let Some((filter, update)) = commit_request(&e) else { continue };
+                    let started = std::time::Instant::now();
                     match mutation::update_one(s.clone(), d.clone(), c.clone(), Some(filter), update, false, None, core.state::<AppState>()).await {
-                        Ok(r) if r.matched == 0 => missing += 1,
-                        Ok(_) => written.push(e),
-                        Err(err) => return (written, missing, Some(crate::msg::error_msg(&err))),
+                        Ok(r) => {
+                            logged.push((e.clone(), started.elapsed().as_millis() as u64));
+                            if r.matched == 0 {
+                                missing += 1;
+                            } else {
+                                written.push(e);
+                            }
+                        }
+                        Err(err) => return (written, missing, logged, Some(crate::msg::error_msg(&err))),
                     }
                 }
-                (written, missing, None)
+                (written, missing, logged, None)
             },
-            move |ui, (written, missing, error)| {
+            move |ui, (written, missing, logged, error)| {
+                for (e, ms) in &logged {
+                    me.log_cell_write(&session, &coll, e, *ms);
+                }
                 if let Some(u) = undo::get() {
                     for e in &written {
                         u.record(&session, &db, &coll, cell_undo(e), false);
                     }
                 }
-                {
+                let pending = {
                     let mut st = lock(&me.st);
                     if let Some(t) = st.tab(id) {
                         t.loading = false;
-                        t.pending.retain(|p| !written.contains(p));
-                        if error.is_none() {
-                            t.pending.clear(); // the rest matched no document
-                        }
                     }
-                }
-                let pending = lock(&me.st).tab(id).map(|t| t.pending.clone()).unwrap_or_default();
+                    let rest: Vec<PendingEdit> = if error.is_none() {
+                        Vec::new() // the rest matched no document
+                    } else {
+                        st.edits.list(&session, &db, &coll).iter().filter(|p| !written.contains(p)).cloned().collect()
+                    };
+                    st.edits.replace(&session, &db, &coll, rest.clone());
+                    rest
+                };
                 gb::set_pending(id, &pending);
                 if !written.is_empty() {
                     let n = written.len().to_string();

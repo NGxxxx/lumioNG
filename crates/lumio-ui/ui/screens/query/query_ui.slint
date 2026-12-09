@@ -4,15 +4,6 @@ import { SuggestItem } from "../../components/suggest_input.slint";
 import { Msg } from "../../messages.slint";
 import { PeekData } from "../../coll_ui.slint";
 
-// One query tab in the strip ("Query #<seq>" is translated by the strip).
-export struct QueryTabItem {
-    seq: int,
-    // Session label (and the saved query's name, if any).
-    title: string,
-    color: color,
-    running: bool,
-}
-
 // One line of the console (ConsolePane).
 export struct ConsoleRow {
     text: string,
@@ -59,10 +50,17 @@ export struct SavedQueryRow {
     expanded: bool,
 }
 
+// One row of the grouped stage picker (0.6.0 StagePicker): `cat` set = a group heading.
+export struct StageOption {
+    cat: string,
+    name: string,
+    detail: string,
+}
+
 // One stage card of the pipeline builder.
 export struct StageRow {
     name: string,
-    // Index of `name` in QueryUi.stage-names (the card's operator picker), -1 = not listed.
+    // Index of `name` in QueryUi.stage-options (the card's grouped operator picker), -1 = not listed.
     pick: int,
     enabled: bool,
     summary: string,
@@ -109,14 +107,7 @@ export struct MatchChipRow {
 }
 
 export global QueryUi {
-    in property <[QueryTabItem]> tabs;
-    // Index of the shown query tab; -1 = none (collection / server / Welcome content shows).
-    in property <int> active: -1;
-    callback select(int);
-    callback close(int);
-    // Another tab kind was shown.
-    callback deactivate();
-    // Menu bar / palette: "new" | "history" | "save" | "compat".
+    // Menu bar / palette: "new" | "history" | "save" | "compat" | "toggle-log".
     callback command(string);
     // Sidebar "New aggregate…" on row i.
     callback sidebar-new(int);
@@ -127,9 +118,8 @@ export global QueryUi {
     in property <color> session-color;
     in property <bool> read-only;
     in property <bool> session-live: true;
-    in property <[string]> dbs;
-    in property <string> db;
-    callback set-db(string);
+    // The database runs go to: the sidebar's selected one for the tab's session (0.6.0 `currentDb`).
+    in property <string> db-label;
     in property <bool> running;
     in property <bool> has-selection;
     callback run();
@@ -149,6 +139,12 @@ export global QueryUi {
     // Editor height (0 = 34 % of the tab); dragged on the divider, saved as `query-editor-height-px`.
     in-out property <length> editor-height: 0px;
     callback editor-height-changed(length);
+
+    // ---- bottom pane: Result / Command log tabs, collapsed by View > toggle log ----
+    in property <bool> bottom-log;
+    in property <bool> bottom-collapsed;
+    // "result" | "log".
+    callback set-bottom(string);
 
     // ---- result area ----
     // "grid" | "tree" | "json" | "console" | "explain".
@@ -191,6 +187,7 @@ export global QueryUi {
     in property <[[{col: int, follow: bool, kind: int, pending: bool, pinned: bool, right: bool, text: string, w: length, x: length}]]> table-rows;
     in property <[bool]> table-selected;
     in property <[{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}]> table-state;
+    in property <[{col: int, row: int, saving: bool, text: string}]> table-edit;
     callback table-event({col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
     in property <[{depth: int, expandable: bool, key: string, kind: int, meta: string, open: bool, text: string}]> tree-rows;
     in property <[bool]> tree-selected;
@@ -242,8 +239,9 @@ export global QueryUi {
     callback settings-changed();
 
     // ---- dialogs ----
-    // "" | "destructive" | "critical" | "save" | "compat" | "replace" | "create-index" | "name" | "delete-saved".
+    // "" | "destructive" | "critical" | "switch-session" | "save" | "compat" | "replace" | "create-index" | "name" | "delete-saved".
     in property <string> dialog;
+    // switch-session: text = the session last run against, text2 = the one the tab now points at.
     in property <string> dialog-text;
     in property <string> dialog-text2;
     in property <bool> dialog-prod;
@@ -274,7 +272,6 @@ export global QueryUi {
     callback history-close();
 
     // ---- saved queries panel ----
-    in property <bool> saved-open;
     in property <[SavedQueryRow]> saved;
     // Drag-and-drop: saved node id dropped on row index (a folder = into it; anything else = root).
     callback saved-move(int, int);
@@ -282,14 +279,13 @@ export global QueryUi {
     callback saved-click(int);
     // Row menu: "open" | "rename" | "delete" | "new-folder"; id -1 = the library root.
     callback saved-action(int, string);
-    callback saved-close();
 
     // ---- pipeline builder ----
     in property <[StageRow]> stages;
     in property <bool> builder-parse-error;
     in property <int> builder-discarded;
     in property <int> selected-stage: -1;
-    in property <[string]> stage-names;
+    in property <[StageOption]> stage-options;
     callback stage-select(int);
     callback stage-add(string);
     callback stage-action(int, string);

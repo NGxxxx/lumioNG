@@ -1,11 +1,13 @@
-//! Collection tabs: strip index 0 is Welcome, then one tab per opened collection (of any open
-//! session). A reconnect keeps a session's tabs (same session id); closing the session closes only
-//! its own tabs. Each tab pages through its documents in Table / Tree / JSON views (through
-//! [`super::grid_bridge`]) with a remembered layout (prefs `lumio.gridLayout.v1`).
+//! The collection Data view (0.6.0 `collectionViews` + `ResultTable`): at most one cached view per
+//! session, keyed by session, namespace and version; `Nav::apply` says which one is on screen
+//! ([`CollectionTabs::show`]). Switching collection in a session evicts that session's previous view;
+//! staged cell edits live per namespace (`views::PendingEdits`) and outlive it. Each view pages through
+//! its documents in Table / Tree / JSON (through [`super::grid_bridge`]) with a remembered layout
+//! (prefs `lumio.gridLayout.v1`).
 //!
-//! Plain `Send` state lives here behind a mutex; the views are UI-thread objects in `grid_bridge`.
+//! Plain `Send` state lives here behind a mutex; the grid views are UI-thread objects in `grid_bridge`.
 //! Submodules: `paging`, `toolbar` (Run, history, view presets), `chips`, `columns`, `editing`,
-//! `menus`, `drawer` (DocPeek + references), `screens` (document screens, Watch).
+//! `menus`, `drawer` (DocPeek + references), `screens` (document screens, Watch), `views` (pure state).
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -18,7 +20,7 @@ use lumio_domain::paging::page_count;
 use lumio_domain::pending_edits::PendingEdit;
 use lumio_domain::search::compile_search;
 use lumio_grid::{GridAction, TableLayout};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::ComponentHandle;
 
 use super::collection_chips::ChipEditor;
 use super::collection_edit::EditKind;
@@ -35,7 +37,7 @@ use crate::bridge::{lock, Bridge};
 use crate::controllers::now_ms;
 use crate::msg::msg;
 use crate::prefs::Prefs;
-use crate::{AppWindow, CollUi, Msg, TabItem, Theme};
+use crate::{AppWindow, CollUi, Msg, Theme};
 
 mod chips;
 mod columns;
@@ -45,6 +47,7 @@ mod menus;
 mod paging;
 mod screens;
 mod toolbar;
+mod views;
 pub use drawer::RefDeliver;
 
 use chips::EditorEvent;
@@ -61,10 +64,10 @@ struct Drafts {
     search: String,
 }
 
-struct Tab {
+/// One cached Data view.
+struct CollView {
     id: u64,
     session: String,
-    color: Option<slint::Color>,
     db: String,
     coll: String,
     view: View,
@@ -75,8 +78,6 @@ struct Tab {
     drafts: Drafts,
     /// Message key of the toolbar's validation error ("" = none).
     toolbar_error: &'static str,
-    /// Staged cell edits (pending edits bar). Undo is app-wide (`controllers/undo.rs`).
-    pending: Vec<PendingEdit>,
     /// Filter shown as conditions (0) or JSON (1); quick-syntax input text / error; the open
     /// condition editor.
     filter_mode: u8,
@@ -104,7 +105,7 @@ struct Tab {
     loading: bool,
 }
 
-impl Tab {
+impl CollView {
     fn ns(&self) -> String {
         layout_ns(&self.session, &self.db, &self.coll)
     }
@@ -124,13 +125,17 @@ struct MenuCtx {
 
 #[derive(Default)]
 struct State {
-    tabs: Vec<Tab>,
-    /// Index in the tab strip: 0 = Welcome, `i + 1` = `tabs[i]`.
-    current: usize,
-    next_id: u64,
+    views: Vec<CollView>,
+    /// The view on screen (`views` id).
+    shown: Option<u64>,
+    cache: views::ViewCache,
+    pending_filters: views::PendingFilters,
+    seeded: views::SeededFilters,
+    /// Staged cell edits per namespace (pending edits bar). Undo is app-wide (`controllers/undo.rs`).
+    edits: views::PendingEdits,
     depth: Option<usize>,
     menu: Option<MenuCtx>,
-    /// The open edit dialog.
+    /// The open cell editor (inline or dialog).
     edit: Option<EditCtx>,
     /// The open delete confirmation.
     delete: Option<DeleteJob>,
@@ -157,34 +162,39 @@ struct DeleteJob {
 #[derive(Debug, Clone)]
 struct EditCtx {
     tab: u64,
+    row: usize,
     id_json: String,
     path: String,
     original: Option<serde_json::Value>,
     kind: EditKind,
+    /// In the cell (else the dialog).
+    inline: bool,
+    /// Written at once, waiting for the server.
+    saving: bool,
 }
 
 /// `(environment, colour, collections of the db)` of a session (see `Sessions::session_info`).
 type SessionLookup = Box<dyn Fn(&str, &str) -> Option<(String, String, Vec<String>)> + Send + Sync>;
 
 impl State {
-    fn tab(&mut self, id: u64) -> Option<&mut Tab> {
-        self.tabs.iter_mut().find(|t| t.id == id)
+    fn tab(&mut self, id: u64) -> Option<&mut CollView> {
+        self.views.iter_mut().find(|t| t.id == id)
     }
-    fn current_tab(&self) -> Option<&Tab> {
-        self.current.checked_sub(1).and_then(|i| self.tabs.get(i))
+    fn current_tab(&self) -> Option<&CollView> {
+        self.shown.and_then(|id| self.views.iter().find(|t| t.id == id))
+    }
+    fn pending_of(&self, t: &CollView) -> &[PendingEdit] {
+        self.edits.list(&t.session, &t.db, &t.coll)
     }
 }
 
-/// The tab to show after closing strip index `closed` (≥ 1) while `current` was shown; `remaining` is
-/// the number of collection tabs left. Closing the current tab shows its right neighbour, else the left
-/// one (Welcome when none is left).
-pub fn index_after_close(current: usize, closed: usize, remaining: usize) -> usize {
-    use std::cmp::Ordering::*;
-    match closed.cmp(&current) {
-        Less => current - 1,
-        Equal => closed.min(remaining),
-        Greater => current,
-    }
+/// What the Data view shows: a namespace of a session at a version (a bump gives a fresh view).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataTarget {
+    pub session: String,
+    pub db: String,
+    pub coll: String,
+    pub version: u64,
 }
 
 /// 0.6.0 `readGridDepth`: "all" → unlimited, a positive number → that depth, anything else → 1.
@@ -200,9 +210,14 @@ pub fn depth_value(d: Option<usize>) -> String {
     d.map_or_else(|| "all".to_string(), |n| n.to_string())
 }
 
-/// Grid row height for the UI size (24 px at the default 13 px body text).
+/// Grid row height for the UI size (0.6.0 `DENSITY_ROW_H` comfortable: 28 px at the default 13 px body text).
 pub fn row_height(font_size: f32) -> f32 {
-    (font_size * 1.85 * super::settings::density_factor()).round()
+    (font_size * 28.0 / 13.0 * super::settings::density_factor()).round()
+}
+
+/// Tree view row height for a grid row height (0.6.0 ResultTree: 24 px rows beside the grid's 28).
+pub fn tree_row_height(grid_row_h: f32) -> f32 {
+    (grid_row_h * 24.0 / 28.0).round()
 }
 
 pub struct CollectionTabs {
@@ -214,6 +229,7 @@ pub struct CollectionTabs {
     sessions: OnceLock<Weak<super::sessions::Sessions>>,
     /// Document screens and the server tabs (Watch this document), linked once after both exist.
     links: OnceLock<(Arc<Docs>, Arc<ServerTabs>)>,
+    nav: OnceLock<Weak<super::nav_ctl::Nav>>,
 }
 
 /// The rows a command applies to: the selection, else the clicked `row`.
@@ -236,9 +252,6 @@ pub fn export_column_visible(path: &str, hidden: &[String]) -> bool {
     !hidden.iter().any(|h| h == path || path.strip_prefix(h.as_str()).is_some_and(|rest| rest.starts_with('.')))
 }
 
-/// `(session, db, coll, typed filter)` of an open tab (workspace snapshot).
-pub type OpenTab = (String, String, String, String);
-
 impl CollectionTabs {
     pub fn new(b: Bridge, prefs: Arc<Prefs>) -> Arc<CollectionTabs> {
         let depth = parse_depth(prefs.get(DEPTH_KEY).as_deref());
@@ -254,6 +267,7 @@ impl CollectionTabs {
             lookup: OnceLock::new(),
             sessions: OnceLock::new(),
             links: OnceLock::new(),
+            nav: OnceLock::new(),
         });
         let me = Arc::downgrade(&tabs);
         u.on_changed(move |_, session, db, coll, id| {
@@ -288,12 +302,21 @@ impl CollectionTabs {
             }
         });
         docs.set_jobs(server.jobs.clone());
+        docs.set_csfle(server.csfle.clone());
         let _ = self.links.set((docs, server));
     }
 
-    /// Reloads (with a recount) every open tab of `db.coll` on `session`; an empty `coll` = every tab of `db`.
+    pub fn set_nav(&self, nav: Weak<super::nav_ctl::Nav>) {
+        let _ = self.nav.set(nav);
+    }
+
+    pub(super) fn nav(&self) -> Option<Arc<super::nav_ctl::Nav>> {
+        self.nav.get().and_then(Weak::upgrade)
+    }
+
+    /// Reloads (with a recount) every cached view of `db.coll` on `session`; an empty `coll` = every view of `db`.
     pub fn reload_ns(self: &Arc<Self>, session: &str, db: &str, coll: &str) {
-        let ids: Vec<u64> = lock(&self.st).tabs.iter().filter(|t| t.session == session && t.db == db && (coll.is_empty() || t.coll == coll)).map(|t| t.id).collect();
+        let ids: Vec<u64> = lock(&self.st).views.iter().filter(|t| t.session == session && t.db == db && (coll.is_empty() || t.coll == coll)).map(|t| t.id).collect();
         for id in ids {
             self.load(id, true);
         }
@@ -309,65 +332,49 @@ impl CollectionTabs {
         self.sessions.get()?.upgrade()?.session_info(session)?.conn_id.map(i64::from)
     }
 
-    /// `(session, db, coll, typed filter)` of every open tab in strip order, and the shown one's
-    /// index (workspace snapshot).
-    pub fn open_tabs(&self) -> (Vec<OpenTab>, Option<usize>) {
-        let st = lock(&self.st);
-        let tabs = st.tabs.iter().map(|t| (t.session.clone(), t.db.clone(), t.coll.clone(), t.drafts.filter.clone())).collect();
-        (tabs, st.current.checked_sub(1))
-    }
-
-    /// Opens a tab with `filter` typed in its filter box but not applied (0.6.0 workspace restore:
-    /// "Nothing is run automatically" — the first page loads unfiltered).
-    pub fn open_with_draft(self: &Arc<Self>, session: String, color: Option<slint::Color>, db: String, coll: String, filter: String) {
-        self.open(session.clone(), color, db.clone(), coll.clone());
-        if !filter.is_empty() {
-            if let Some(t) = lock(&self.st).tabs.iter_mut().find(|t| t.session == session && t.db == db && t.coll == coll) {
-                t.drafts.filter = filter;
-            }
-            self.b.with_ui(|ui| self.push(ui));
-        }
-    }
-
-    /// Shows the tab of `db.coll` on `session` if it is open (workspace restore's active tab).
-    pub fn show_tab(&self, session: &str, db: &str, coll: &str) {
-        let i = lock(&self.st).tabs.iter().position(|t| t.session == session && t.db == db && t.coll == coll);
-        if let Some(i) = i {
-            self.select(i + 1);
-        }
-    }
-
-    /// Types `filter` into the open tab of `db.coll` on `session` and runs it (0.6.0 `pendingFilter`:
-    /// the diagram's "Open filter"). Does nothing when that tab is not open.
-    pub fn run_filter(self: &Arc<Self>, session: &str, db: &str, coll: &str, filter: String) {
-        let id = {
-            let mut st = lock(&self.st);
-            let Some(t) = st.tabs.iter_mut().find(|t| t.session == session && t.db == db && t.coll == coll) else { return };
-            t.drafts.filter = filter;
-            t.id
-        };
-        self.run(id);
-    }
-
-    // ── app-wide commands (controllers/commands.rs: menus, global shortcuts, palette) ──────────
-
-    /// `(session, db, coll)` of the strip's current tab (Welcome: `None`).
-    pub fn current_target(&self) -> Option<(String, String, String)> {
+    /// `(session, db, coll)` of the view on screen (headless tests).
+    #[cfg(test)]
+    pub(crate) fn shown_target(&self) -> Option<(String, String, String)> {
         lock(&self.st).current_tab().map(|t| (t.session.clone(), t.db.clone(), t.coll.clone()))
     }
 
-    /// Staged cell edits not committed yet, over every tab (quit confirmation).
+    /// The id of the view on screen (headless tests, the debug dev hook).
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn shown_id(&self) -> Option<u64> {
+        lock(&self.st).shown
+    }
+
+    /// 0.6.0 `setPendingFilter`: applied once, when the Data view of the namespace next shows.
+    pub fn set_pending_filter(&self, s: &str, db: &str, coll: &str, f: String) {
+        lock(&self.st).pending_filters.set(s, db, coll, &f);
+    }
+
+    /// Workspace restore: typed into the namespace's filter box when its view is created, never applied.
+    pub fn seed_filter_text(&self, s: &str, db: &str, coll: &str, t: String) {
+        lock(&self.st).seeded.set(s, db, coll, &t);
+    }
+
+    /// The typed filter of the namespace's cached view, else its seed ("" when none).
+    pub fn peek_filter_text(&self, s: &str, db: &str, coll: &str) -> String {
+        let st = lock(&self.st);
+        match st.views.iter().find(|t| t.session == s && t.db == db && t.coll == coll) {
+            Some(t) => t.drafts.filter.clone(),
+            None => st.seeded.get(s, db, coll).unwrap_or_default().to_string(),
+        }
+    }
+
+    /// Staged cell edits not committed yet, over every namespace (quit confirmation).
     pub fn pending_count(&self) -> usize {
-        lock(&self.st).tabs.iter().map(|t| t.pending.len()).sum()
+        lock(&self.st).edits.count()
     }
 
-    /// Staged cell edits in the tabs of `session` (disconnect confirmation).
+    /// Staged cell edits of `session` (disconnect confirmation).
     pub fn pending_count_of(&self, session: &str) -> usize {
-        lock(&self.st).tabs.iter().filter(|t| t.session == session).map(|t| t.pending.len()).sum()
+        lock(&self.st).edits.count_of(session)
     }
 
-    /// Runs a File / View / Go to command on the current tab: "refresh" | "new_doc" | "import" |
-    /// "export" | "undo" | "reset_layout" | "indexes" | "schema" | "info".
+    /// Runs a File / View command on the shown view: "refresh" | "new_doc" | "import" | "export" |
+    /// "undo" | "reset_layout".
     /// "undo" is the app-wide stack's newest entry (ruling 131), not tied to the current tab.
     pub fn command(self: &Arc<Self>, action: &str) {
         if action == "undo" {
@@ -382,7 +389,6 @@ impl CollectionTabs {
             "import" => me.import(id),
             "export" => me.export(id, None),
             "reset_layout" => me.reset_layout(id),
-            "indexes" | "schema" | "info" => me.admin(id, action),
             _ => {}
         });
     }
@@ -392,21 +398,17 @@ impl CollectionTabs {
     }
 
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
+        let g = ui.global::<CollUi>();
+        // Ctrl+Z undoes the newest write (the grids leave it unhandled).
         let me = self.clone();
-        ui.on_select_tab(move |i| me.select(i.max(0) as usize));
+        g.on_table_event(move |e| gb::route(View::Table, e.clone()) || me.undo_key(&e) || me.escape_key(&e));
         let me = self.clone();
-        ui.on_close_tab(move |i| me.close(i.max(0) as usize));
-        // Ctrl+Z undoes the tab's newest write (the grids leave it unhandled).
+        g.on_tree_event(move |e| gb::route(View::Tree, e.clone()) || me.undo_key(&e) || me.escape_key(&e));
         let me = self.clone();
-        ui.on_table_event(move |e| gb::route(View::Table, e.clone()) || me.undo_key(&e) || me.escape_key(&e));
-        let me = self.clone();
-        ui.on_tree_event(move |e| gb::route(View::Tree, e.clone()) || me.undo_key(&e) || me.escape_key(&e));
-        let me = self.clone();
-        ui.on_json_event(move |e| gb::route(View::Json, e.clone()) || me.undo_key(&e) || me.escape_key(&e));
+        g.on_json_event(move |e| gb::route(View::Json, e.clone()) || me.undo_key(&e) || me.escape_key(&e));
         if let Some(u) = undo::get() {
             u.wire(ui);
         }
-        let g = ui.global::<CollUi>();
         // `on!(setter, |me, args| body)`: a callback holding a clone of `self`.
         macro_rules! on {
             ($setter:ident, |$me:ident $(, $arg:ident)*| $body:expr) => {{
@@ -437,13 +439,17 @@ impl CollectionTabs {
         on_tab!(on_run, |me, id| me.run(id));
         on_tab!(on_remove_chip, |me, id, i| me.remove_chip(id, i.max(0) as usize));
         on_tab!(on_open_history, |me, id, x, y| me.open_history(id, x, y));
-        on_tab!(on_open_views, |me, id, x, y| me.open_views(id, x, y));
+        on_tab!(on_views_open, |me, id| me.push_views(id));
+        on_tab!(on_view_apply, |me, id, i| me.apply_view(id, i.max(0) as usize));
+        on_tab!(on_view_delete, |me, id, i| me.delete_view(id, i.max(0) as usize));
         // The query results reuse the edit dialog with their own handler (ruling 220).
         on!(on_edit_commit, |me, t| {
             if !super::grid_menu::dispatch_edit(t.as_str()) {
                 me.edit_commit(t.as_str());
             }
         });
+        g.on_edit_blur_save(|| super::grid_menu::answer_blur(true));
+        g.on_edit_blur_discard(|| super::grid_menu::answer_blur(false));
         on_tab!(on_commit_pending, |me, id| me.commit_pending(id));
         on_tab!(on_discard_pending, |me, id| me.discard_pending(id));
         g.on_undo(|| {
@@ -476,7 +482,7 @@ impl CollectionTabs {
         on_tab!(on_ce_apply, |me, id| me.editor_event(id, EditorEvent::Apply));
         on_tab!(on_ce_cancel, |me, id| me.editor_event(id, EditorEvent::Cancel));
         on!(on_menu_pin, |me, a| me.menu_pin(a.as_str()));
-        start_loading_timer(self);
+        LOADING_OWNER.with(|o| *o.borrow_mut() = Arc::downgrade(self));
         on_tab!(on_save_view, |me, id, name| me.save_view(id, name.as_str()));
         self.wire_columns(ui);
         g.set_depth(depth_value(lock(&self.st).depth).into());
@@ -490,74 +496,141 @@ impl CollectionTabs {
         }
     }
 
-    /// Shows the tab of `db.coll` on `session`, opening it (and loading its first page) if needed.
-    pub fn open(self: &Arc<Self>, session: String, color: Option<slint::Color>, db: String, coll: String) {
-        let created = {
-            let mut st = lock(&self.st);
-            match st.tabs.iter().position(|t| t.session == session && t.db == db && t.coll == coll) {
-                Some(i) => {
-                    st.current = i + 1;
-                    None
-                }
-                None => {
-                    st.next_id += 1;
-                    let id = st.next_id;
-                    let ns = layout_ns(&session, &db, &coll);
-                    let saved = load_layout(self.prefs.get(LAYOUT_KEY).as_deref(), &ns).unwrap_or_default();
-                    st.tabs.push(Tab {
-                        id,
-                        session,
-                        color,
-                        db,
-                        coll,
-                        view: View::from_mode(&saved.mode),
-                        sort: saved.sort.clone(),
-                        drafts: Drafts {
-                            sort: tb::sort_text(&saved.sort),
-                            projection: tb::projection_text(&saved.hidden),
-                            ..Drafts::default()
-                        },
-                        saved,
-                        toolbar_error: "",
-                        pending: Vec::new(),
-                        filter_mode: 0,
-                        quick: String::new(),
-                        quick_error: false,
-                        editor: None,
-                        indexed: HashSet::new(),
-                        peek: PeekState::default(),
-                        loaded_once: false,
-                        load_started: None,
-                        filter: String::new(),
-                        page: 1,
-                        page_size: DEFAULT_PAGE_SIZE,
-                        total: 0,
-                        all_shown: false,
-                        loaded: None,
-                        last_ms: None,
-                        last_skip: 0,
-                        generation: 0,
-                        loading: false,
-                    });
-                    st.current = st.tabs.len();
-                    let t = st.tabs.last().expect("just pushed");
-                    Some((id, t.saved.clone(), t.sort.clone()))
-                }
+    /// Shows the Data view of `t` (`None`: the Data view is not on screen; cached views stay). A new
+    /// view loads its first page; switching collection in a session evicts its previous view.
+    pub fn show(self: &Arc<Self>, t: Option<DataTarget>) {
+        let Some(t) = t else {
+            let changed = lock(&self.st).shown.take().is_some();
+            if changed {
+                self.b.with_ui(|ui| self.push(ui));
             }
+            return;
         };
-        if let Some((id, saved, sort)) = &created {
-            self.create_views(*id, saved, sort.clone());
+        let (id, created, evicted, pending_filter, focus, edit_gone) = {
+            let mut st = lock(&self.st);
+            let (id, created, evicted) = st.cache.get_or_create(&t.session, &t.db, &t.coll, t.version);
+            st.views.retain(|v| !evicted.contains(&v.id));
+            if st.menu.as_ref().is_some_and(|m| evicted.contains(&m.tab)) {
+                st.menu = None;
+            }
+            // An open cell editor of the evicted view is cancelled, nothing is written.
+            let edit_gone = st.edit.as_ref().is_some_and(|e| evicted.contains(&e.tab));
+            if edit_gone {
+                st.edit = None;
+            }
+            // The grid takes focus only when it is new on screen (not on every navigation event).
+            let focus = created || st.shown != Some(id);
+            if created {
+                let ns = layout_ns(&t.session, &t.db, &t.coll);
+                let saved = load_layout(self.prefs.get(LAYOUT_KEY).as_deref(), &ns).unwrap_or_default();
+                let seeded = st.seeded.take(&t.session, &t.db, &t.coll).unwrap_or_default();
+                st.views.push(CollView {
+                    id,
+                    session: t.session.clone(),
+                    db: t.db.clone(),
+                    coll: t.coll.clone(),
+                    view: View::from_mode(&saved.mode),
+                    sort: saved.sort.clone(),
+                    drafts: Drafts {
+                        filter: seeded,
+                        sort: tb::sort_text(&saved.sort),
+                        projection: tb::projection_text(&saved.hidden),
+                        ..Drafts::default()
+                    },
+                    saved,
+                    toolbar_error: "",
+                    filter_mode: 0,
+                    quick: String::new(),
+                    quick_error: false,
+                    editor: None,
+                    indexed: HashSet::new(),
+                    peek: PeekState::default(),
+                    loaded_once: false,
+                    load_started: None,
+                    filter: String::new(),
+                    page: 1,
+                    page_size: DEFAULT_PAGE_SIZE,
+                    total: 0,
+                    all_shown: false,
+                    loaded: None,
+                    last_ms: None,
+                    last_skip: 0,
+                    generation: 0,
+                    loading: false,
+                });
+            }
+            st.shown = Some(id);
+            let pending_filter = st.pending_filters.take(&t.session, &t.db, &t.coll);
+            (id, created, evicted, pending_filter, focus, edit_gone)
+        };
+        if edit_gone {
+            self.b.with_ui(close_edit_dialogs);
+        }
+        for old in evicted {
+            gb::end_inline_edit(old);
+            gb::remove(old);
+        }
+        if created {
+            let (saved, sort, pending) = {
+                let mut st = lock(&self.st);
+                let pending = st.edits.list(&t.session, &t.db, &t.coll).to_vec();
+                st.tab(id).map(|v| (v.saved.clone(), v.sort.clone(), pending)).unwrap_or_default()
+            };
+            self.create_views(id, &saved, sort);
+            gb::set_pending(id, &pending);
         }
         self.b.with_ui(|ui| {
-            ui.global::<crate::ServerUi>().invoke_deactivate(); // a server tab must not cover it
-            ui.global::<crate::QueryUi>().invoke_deactivate(); // nor a query tab
             self.push(ui);
-            ui.invoke_focus_view();
+            if focus {
+                ui.invoke_focus_view();
+            }
         });
-        if let Some((id, _, _)) = created {
-            self.load(id, true);
-            self.load_indexed(id);
+        // The Views dropdown and its count follow the namespace on screen (presets are in memory).
+        if focus {
+            self.push_views(id);
         }
+        match pending_filter {
+            // A pending filter is typed and applied (a new view starts filtered).
+            Some(f) => {
+                if let Some(v) = lock(&self.st).tab(id) {
+                    v.drafts.filter = f;
+                }
+                self.run(id);
+                if created {
+                    self.load_indexed(id);
+                }
+            }
+            None if created => {
+                self.load(id, true);
+                self.load_indexed(id);
+            }
+            None => {}
+        }
+    }
+
+    /// The session closed: its cached view and staged edits go.
+    pub fn evict_session(&self, s: &str) {
+        let (removed, edit_gone) = {
+            let mut st = lock(&self.st);
+            let removed = st.cache.dispose_session(s);
+            st.views.retain(|v| !removed.contains(&v.id));
+            st.edits.drop_session(s);
+            if st.shown.is_some_and(|id| removed.contains(&id)) {
+                st.shown = None;
+            }
+            let edit_gone = st.edit.as_ref().is_some_and(|e| removed.contains(&e.tab));
+            if edit_gone {
+                st.edit = None;
+            }
+            (removed, edit_gone)
+        };
+        if edit_gone {
+            self.b.with_ui(close_edit_dialogs);
+        }
+        for id in removed {
+            gb::remove(id);
+        }
+        self.b.with_ui(|ui| self.push(ui));
     }
 
     /// Reads which fields an index leads with (chip "may be slow" hints; failures leave no hints).
@@ -599,50 +672,6 @@ impl CollectionTabs {
         });
     }
 
-    /// Closes the tabs of a closed session; the others stay (the current one too, when it survives).
-    pub fn close_session(&self, session: &str) {
-        let removed: Vec<u64> = {
-            let mut st = lock(&self.st);
-            let current_id = st.current_tab().map(|t| t.id);
-            let removed = st.tabs.iter().filter(|t| t.session == session).map(|t| t.id).collect();
-            st.tabs.retain(|t| t.session != session);
-            st.current = current_id.and_then(|id| st.tabs.iter().position(|t| t.id == id)).map_or(0, |i| i + 1);
-            removed
-        };
-        for id in removed {
-            gb::remove(id);
-        }
-        self.b.with_ui(|ui| self.push(ui));
-    }
-
-    fn select(&self, index: usize) {
-        {
-            let mut st = lock(&self.st);
-            if index > st.tabs.len() || index == st.current {
-                return;
-            }
-            st.current = index; // each tab keeps its own drawer
-        }
-        self.b.with_ui(|ui| {
-            self.push(ui);
-            ui.invoke_focus_view();
-        });
-    }
-
-    fn close(&self, index: usize) {
-        let id = {
-            let mut st = lock(&self.st);
-            if index == 0 || index > st.tabs.len() {
-                return; // Welcome cannot be closed
-            }
-            let t = st.tabs.remove(index - 1);
-            st.current = index_after_close(st.current, index, st.tabs.len());
-            t.id
-        };
-        gb::remove(id);
-        self.b.with_ui(|ui| self.push(ui));
-    }
-
     // ── view / layout ──────────────────────────────────────────────────────────────────────────
 
     fn set_view(self: &Arc<Self>, id: u64, view: View) {
@@ -668,7 +697,7 @@ impl CollectionTabs {
                 return;
             }
             st.depth = depth;
-            st.tabs.iter().map(|t| t.id).collect()
+            st.views.iter().map(|t| t.id).collect()
         };
         self.prefs.set(DEPTH_KEY, &depth_value(depth));
         for id in ids {
@@ -735,6 +764,9 @@ impl CollectionTabs {
             GridAction::ContextMenu { row, path, x, y } => self.open_row_menu(id, view, row, path, x, y),
             GridAction::HeaderMenu { path, x, y } => self.open_header_menu(id, path, x, y),
             GridAction::EditCell { row, path } => self.begin_edit(id, row, &path),
+            GridAction::CommitEdit { row, path, text, advance } => self.inline_commit(id, row, &path, &text, advance),
+            GridAction::CancelEdit => self.inline_cancelled(id),
+            GridAction::EditBlurred { row, path, text } => self.inline_blurred(id, row, path, text),
             GridAction::OpenDocument { row } => self.open_peek(id, row, false),
             GridAction::Peek { row, edit } => self.open_peek(id, row, edit),
             GridAction::SelectionChanged => self.peek_follow_selection(id, view),
@@ -784,24 +816,15 @@ impl CollectionTabs {
         lock(&self.st).tab(id).map(|t| (t.session.clone(), t.db.clone(), t.coll.clone()))
     }
 
-    /// Pushes the tab strip and the current tab's state to the window. UI thread only.
+    /// Pushes the shown view's state to the window. UI thread only.
     fn push(&self, ui: &AppWindow) {
         gb::set_row_height(row_height(ui.global::<Theme>().get_font_size()));
         let st = lock(&self.st);
-        let mut items = vec![TabItem { title: SharedString::new(), closable: false, ..Default::default() } /* Welcome, titled in tab_bar.slint */];
-        items.extend(st.tabs.iter().map(|t| TabItem {
-            title: format!("{}.{}", t.db, t.coll).into(),
-            closable: true,
-            color: t.color.unwrap_or_default(),
-            has_color: t.color.is_some(),
-        }));
-        ui.set_tabs(ModelRc::new(VecModel::from(items)));
-        ui.set_current_tab(st.current as i32);
-
         let g = ui.global::<CollUi>();
         let Some(t) = st.current_tab() else {
             g.set_busy(false);
             drop(st);
+            sync_loading_timer(false);
             gb::show(ui, None, View::Table);
             return;
         };
@@ -821,10 +844,11 @@ impl CollectionTabs {
         g.set_search_text(t.drafts.search.as_str().into());
         g.set_search_invalid(!t.drafts.search.is_empty() && compile_search(&t.drafts.search).is_none());
         g.set_toolbar_error(if t.toolbar_error.is_empty() { Msg::default() } else { msg(t.toolbar_error, &[]) });
-        g.set_pending_count(clamp(t.pending.len()));
+        g.set_pending_count(clamp(st.pending_of(t).len()));
         g.set_undo_available(undo::get().is_some_and(|u| !u.is_empty()));
         g.set_first_loading(t.loading && !t.loaded_once);
         g.set_loading_seconds(t.load_started.map_or(0, |s| s.elapsed().as_secs().min(i32::MAX as u64) as i32));
+        sync_loading_timer(loading_timer_needed(true, t.loading, t.loaded_once));
         let (id, view, session) = (t.id, t.view, t.session.clone());
         let (pinned, width) = (st.peek_pinned, st.peek_width);
         drop(st);
@@ -844,47 +868,57 @@ impl CollectionTabs {
     }
 }
 
+/// The edit dialog / blur question of a cancelled editor go away (0.6.0 cleared `editing` on navigation).
+fn close_edit_dialogs(ui: &AppWindow) {
+    let g = ui.global::<CollUi>();
+    g.set_edit_open(false);
+    g.set_edit_blur_pending(false);
+    g.set_edit_error(Msg::default());
+    super::grid_menu::forget_blur();
+}
+
+/// Whether the 1 s "still loading" timer has work: the shown view waits for its first page.
+fn loading_timer_needed(shown: bool, loading: bool, loaded_once: bool) -> bool {
+    shown && loading && !loaded_once
+}
+
+thread_local! {
+    static LOADING_TIMER: slint::Timer = slint::Timer::default();
+    static LOADING_OWNER: std::cell::RefCell<std::sync::Weak<CollectionTabs>> = const { std::cell::RefCell::new(std::sync::Weak::new()) };
+}
+
 /// Once a second, while the shown tab waits for its first page, the placeholder's "still loading
-/// after Ns" (0.6.0 LoadingState: after 3 s). UI thread (the timer lives in a thread-local).
-fn start_loading_timer(tabs: &Arc<CollectionTabs>) {
-    thread_local! {
-        static TIMER: slint::Timer = slint::Timer::default();
-    }
-    let me = Arc::downgrade(tabs);
-    TIMER.with(|t| {
-        t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), move || {
-            let Some(me) = me.upgrade() else { return };
-            let secs = {
-                let st = lock(&me.st);
-                st.current_tab().filter(|t| t.loading && !t.loaded_once).and_then(|t| t.load_started).map(|s| s.elapsed().as_secs())
-            };
-            if let (Some(s), Some(ui)) = (secs, me.b.ui.upgrade()) {
-                ui.global::<CollUi>().set_loading_seconds(s.min(i32::MAX as u64) as i32);
-            }
-        });
+/// after Ns" (0.6.0 LoadingState: after 3 s). Started / stopped by `push`. UI thread.
+fn sync_loading_timer(needed: bool) {
+    LOADING_TIMER.with(|t| {
+        if !needed {
+            t.stop();
+        } else if !t.running() {
+            t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), || {
+                let Some(me) = LOADING_OWNER.with(|o| o.borrow().upgrade()) else { return };
+                let secs = {
+                    let st = lock(&me.st);
+                    st.current_tab().filter(|t| t.loading && !t.loaded_once).and_then(|t| t.load_started).map(|s| s.elapsed().as_secs())
+                };
+                if let (Some(s), Some(ui)) = (secs, me.b.ui.upgrade()) {
+                    ui.global::<CollUi>().set_loading_seconds(s.min(i32::MAX as u64) as i32);
+                }
+            });
+        }
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slint::SharedString;
 
     #[test]
-    fn closing_a_tab_left_of_the_current_shifts_the_current_index() {
-        assert_eq!(index_after_close(3, 1, 2), 2);
-    }
-
-    #[test]
-    fn closing_a_tab_right_of_the_current_keeps_it() {
-        assert_eq!(index_after_close(1, 2, 1), 1);
-        assert_eq!(index_after_close(0, 1, 0), 0);
-    }
-
-    #[test]
-    fn closing_the_current_tab_shows_the_right_then_left_neighbour_then_welcome() {
-        assert_eq!(index_after_close(2, 2, 3), 2); // right neighbour moved into its place
-        assert_eq!(index_after_close(3, 3, 2), 2); // was last: left neighbour
-        assert_eq!(index_after_close(1, 1, 0), 0); // none left: Welcome
+    fn loading_timer_runs_only_while_the_first_page_loads() {
+        assert!(loading_timer_needed(true, true, false));
+        assert!(!loading_timer_needed(true, true, true), "later pages show no placeholder");
+        assert!(!loading_timer_needed(true, false, false), "load failed or not started");
+        assert!(!loading_timer_needed(false, true, false), "hidden view");
     }
 
     #[test]
@@ -921,7 +955,8 @@ mod tests {
 
     #[test]
     fn row_height_follows_the_body_text_size() {
-        assert_eq!(row_height(13.0), 24.0);
+        assert_eq!(row_height(13.0), 28.0);
+        assert_eq!(tree_row_height(row_height(13.0)), 24.0);
         assert!(row_height(16.0) > row_height(13.0));
     }
 }

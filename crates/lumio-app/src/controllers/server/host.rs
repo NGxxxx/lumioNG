@@ -1,7 +1,7 @@
 //! Host tab of a session (port of `HostTab.svelte`, `OverviewDashboard.svelte`, `hostStatus`,
 //! `currentOps`, `topology` stores): the Overview dashboard polled while shown, Current Operations
 //! with Kill, Topology; plus the status-bar host text of the focused session.
-//! One Host tab per session; the window shows the state of the tab on screen (`shown`).
+//! One state per session; the window shows the host page on screen (`shown`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -179,8 +179,7 @@ impl Host {
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
         self.users.wire(ui);
         let g = ui.global::<HostUi>();
-        let me = self.clone();
-        g.on_set_section(move |s| me.set_section(s.as_str()));
+        // HostUi.set-section goes through Nav (controllers/nav_ctl.rs), which calls `show_section`.
         let me = self.clone();
         g.on_set_interval(move |ms| me.set_interval(ms));
         let me = self.clone();
@@ -250,11 +249,25 @@ impl Host {
         }
     }
 
-    /// The Host tab on screen (`None`: another tab). Starts / stops the polling.
-    pub fn show(self: &Arc<Self>, session: Option<String>) {
-        lock(&self.st).shown = session;
-        self.sync_users();
-        self.tick(Instant::now());
+    /// The Overview section is on screen (its poller needs the tick).
+    pub fn overview_shown(&self) -> bool {
+        let st = lock(&self.st);
+        st.shown.as_ref().and_then(|id| st.tabs.get(id)).is_some_and(|t| t.section == "overview")
+    }
+
+    /// The host page on screen with its section (`None`: not shown). Starts / stops the polling.
+    pub fn show_section(self: &Arc<Self>, shown: Option<(String, &str)>) {
+        match shown {
+            Some((session, section)) => {
+                lock(&self.st).shown = Some(session);
+                self.set_section(section);
+            }
+            None => {
+                lock(&self.st).shown = None;
+                self.sync_users();
+                self.tick(Instant::now());
+            }
+        }
     }
 
     fn set_section(self: &Arc<Self>, section: &str) {

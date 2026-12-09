@@ -8,21 +8,12 @@ use lumio_domain::query_tree::folder_options;
 use slint::ComponentHandle;
 
 use crate::bridge::lock;
-use crate::controllers::shell::SAVED_QUERIES_OPEN_PREF_KEY as SAVED_OPEN_KEY;
 use crate::msg::{msg, raw, raw_error_text};
 use crate::QueryUi;
 
 use super::*;
 
 impl QueryTabs {
-    /// Shows / hides the saved-queries panel and remembers it (0.6.0 `toggleSavedQueries`:
-    /// `saved-queries-open` = "true" / "false").
-    pub(super) fn set_saved_open(&self, open: bool) {
-        lock(&self.st).saved_open = open;
-        self.prefs.set(SAVED_OPEN_KEY, if open { "true" } else { "false" });
-    }
-
-
     /// Save: overwrite the associated saved query, else ask for a name (Save as).
     pub fn save(self: &Arc<Self>) {
         let Some(id) = self.active_id() else { return };
@@ -70,6 +61,9 @@ impl QueryTabs {
         if let Some(sid) = saved {
             self.with_tab(id, |t| t.saved_id = Some(sid));
             self.persist_library(Some("toast_query_saved"));
+            if let Some(nav) = self.nav() {
+                nav.associate_query(id, sid);
+            }
         }
         self.refresh();
     }
@@ -94,6 +88,9 @@ impl QueryTabs {
                 }
             }
             me.refresh();
+            if let Some(nav) = me.nav() {
+                nav.refresh_strip();
+            }
         });
     }
 
@@ -111,36 +108,35 @@ impl QueryTabs {
                 _ => {}
             }
             me.refresh();
+            if let Some(nav) = me.nav() {
+                nav.refresh_strip();
+            }
         });
     }
 
     pub(super) fn saved_click(self: &Arc<Self>, id: u32) {
+        // A folder folds on a click; a query opens on a double-click (0.6.0), not here.
         let node = lock(&self.lib).nodes.iter().find(|n| library::node_id(n) == id).cloned();
-        match node {
-            Some(QueryNode::Folder { .. }) => {
-                {
-                    let mut lib = lock(&self.lib);
-                    if !lib.expanded.remove(&id) {
-                        lib.expanded.insert(id);
-                    }
+        if let Some(QueryNode::Folder { .. }) = node {
+            {
+                let mut lib = lock(&self.lib);
+                if !lib.expanded.remove(&id) {
+                    lib.expanded.insert(id);
                 }
-                self.refresh();
             }
-            Some(QueryNode::Query { .. }) => self.saved_action(Some(id), "open"),
-            None => {}
+            self.refresh();
         }
     }
 
-    /// Saved-query row menu: open (new tab on the shown tab's session), rename, delete, new folder.
+    /// Saved-query row menu: open (new tab on the focused session), rename, delete, new folder.
     pub(super) fn saved_action(self: &Arc<Self>, id: Option<u32>, action: &str) {
         let node = id.and_then(|id| lock(&self.lib).nodes.iter().find(|n| library::node_id(n) == id).cloned());
         match action {
             "open" => {
                 let Some(QueryNode::Query { id, statement, db, .. }) = node else { return };
-                let session = self.active_id().and_then(|a| self.with_tab(a, |t| t.session.clone())).or_else(|| self.sessions.active_session().map(|s| s.id));
-                let Some(session) = session else { return };
-                let db = db.filter(|d| self.sessions.databases(&session).contains(d)).unwrap_or_else(|| self.default_db(&session));
-                self.open(&session, &db, &statement, Some(id));
+                let Some(nav) = self.nav() else { return };
+                let db = db.filter(|d| nav.active_session_id().is_some_and(|s| self.sessions.databases(&s).contains(d)));
+                nav.open_query(None, db.as_deref(), &statement, Some(id));
             }
             "rename" => {
                 let Some(n) = node else { return };
@@ -297,7 +293,7 @@ impl QueryTabs {
         match s.filter(|s| s.live) {
             Some(s) => {
                 let db = if self.sessions.databases(&s.id).contains(&e.db) { e.db.clone() } else { self.default_db(&s.id) };
-                self.open(&s.id, &db, &e.script, None);
+                self.open_through_nav(&s.id, &db, &e.script, None);
             }
             None => self.b.with_ui(|ui| crate::controllers::toasts::push(ui, crate::ToastLevel::Error, msg("history_connect_first", &[&e.session_label]))),
         }

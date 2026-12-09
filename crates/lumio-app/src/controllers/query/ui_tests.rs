@@ -10,8 +10,10 @@ use lumio_core::script::outcome::{ConsoleEntry, ExplainHint, Provenance, ResultD
 use slint::{ComponentHandle, Model};
 
 use super::{editor, QueryTabs, RunDone};
+use crate::controllers::nav_ctl::Nav;
 use crate::prefs::Prefs;
-use crate::{AppWindow, QueryUi};
+use crate::controllers::server::ServerTabs;
+use crate::{AppWindow, CmdLogUi, NavUi, QueryUi, ShellUi};
 
 fn find(ui: &AppWindow, label: &str, role: AccessibleRole) -> ElementHandle {
     ElementQuery::from_root(ui)
@@ -57,13 +59,16 @@ fn rows(n: usize) -> Vec<String> {
 
 const COLLSCAN: &str = r#"{"queryPlanner":{"winningPlan":{"stage":"COLLSCAN"}},"executionStats":{"executionTimeMillis":9,"totalDocsExamined":5000,"nReturned":3,"executionStages":{"stage":"COLLSCAN","nReturned":3,"docsExamined":5000,"executionTimeMillisEstimate":9}}}"#;
 
-pub fn query_tab_flow(ui: &AppWindow, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
+pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
     let g = ui.global::<QueryUi>();
-    assert_eq!(g.get_tabs().row_count(), 0);
+    let n = ui.global::<NavUi>();
+    assert_eq!(n.get_work_tabs().row_count(), 0);
+    let id_at = |i: usize| n.get_work_tabs().row_data(i).expect("work tab").id as u64;
 
-    // ---- open: the tab covers the content, its editor holds the statement ------------------
-    let id = q.open("s1", "shop", "db.orders.find({})", None);
-    assert_eq!((g.get_active(), g.get_seq(), g.get_db().as_str()), (0, 1, "shop"));
+    // ---- open: a work tab that covers the destination; its editor holds the statement --------
+    let id = nav.open_query(Some("s1"), Some("shop"), "db.orders.find({})", None).expect("query tab");
+    assert_eq!((n.get_active_work(), n.get_work_kind().as_str()), (0, "query"));
+    assert_eq!((g.get_seq(), g.get_db_label().as_str()), (1, "shop"));
     assert_eq!(editor::text(id), "db.orders.find({})");
     assert!(!g.get_can_builder(), "find() has no builder");
     find(ui, "Query #1", AccessibleRole::Tab);
@@ -78,30 +83,40 @@ pub fn query_tab_flow(ui: &AppWindow, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
     assert_eq!(editor::text(id), "db.orders.find({\n  a: 1\n})");
     editor::set_text(id, &src);
 
-    // ---- run on a session that is not connected: an error, nothing runs --------------------
+    // ---- bottom pane (QueryTab.test.ts): Result / Command log tabs, collapsed by View > toggle log ----
+    assert!(!g.get_bottom_log() && !g.get_bottom_collapsed());
+    find(ui, "Command log", AccessibleRole::Tab).invoke_accessible_default_action();
+    assert!(g.get_bottom_log() && ui.get_log_visible());
+    // toggle_log_collapses_the_bottom_pane: the command goes to the tab, not to the dock.
+    let sh = ui.global::<ShellUi>();
+    assert!(sh.invoke_run("view.toggleLog".into()));
+    assert!(g.get_bottom_collapsed() && !sh.get_log_open() && !ui.get_log_visible());
+    assert!(ElementQuery::from_root(ui).match_descendants().match_accessible_label("Command log").match_accessible_role(AccessibleRole::Tab).find_first().is_none(), "no bottom pane while collapsed");
+    q.command("toggle-log");
+    assert!(!g.get_bottom_collapsed());
+    // running_switches_back_to_result
+    assert!(g.get_bottom_log());
     press(ui, "Run query");
+    assert!(!g.get_bottom_log() && !g.get_bottom_collapsed());
+
+    // ---- run on a session that is not connected: an error, nothing runs --------------------
     assert_eq!(g.get_error().key, "app_query_session_closed");
     assert!(!g.get_running());
 
     // ---- confirm gates ---------------------------------------------------------------------
     editor::set_text(id, "db.orders.deleteMany({ status: 'old' })");
-    q.run(super::RunKind::All);
+    q.run(super::RunKind::All, None);
     assert_eq!(g.get_dialog(), "destructive");
     assert!(g.get_dialog_text().contains("deleteMany"), "{}", g.get_dialog_text());
     press(ui, "Cancel");
     assert_eq!(g.get_dialog(), "");
     editor::set_text(id, "db.orders.drop()");
-    q.run(super::RunKind::All);
+    q.run(super::RunKind::All, None);
     assert_eq!(g.get_dialog(), "critical");
     g.set_dialog_input("nope".into());
     g.invoke_dialog_confirm();
     assert_eq!(g.get_dialog(), "critical", "the typed name must match");
     g.invoke_dialog_cancel();
-    // No database: asks for one first.
-    g.invoke_set_db("".into());
-    q.run(super::RunKind::All);
-    assert_eq!(g.get_error().key, "query_tab_select_db_first");
-    g.invoke_set_db("shop".into());
 
     // ---- a run's documents: grid, timing, console, capped notice, history -----------------
     editor::set_text(id, "db.orders.find({ status: 'x' })");
@@ -153,14 +168,16 @@ pub fn query_tab_flow(ui: &AppWindow, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
     assert!(g.get_peek().open, "Quick look opens the results' drawer");
     g.invoke_peek_action("close".into());
     assert!(!g.get_peek().open);
-    // Edit cell (ruling 220): the shared edit dialog, written at once on Save.
+    // Edit cell (0.6.0 scriptResultGrid): in the cell, written at once on Enter.
     q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 1, path: Some("status".into()), x: 0.0, y: 0.0 });
     assert!(c.get_menu().iter().any(|r| r.id == "edit" && r.enabled));
     c.invoke_menu_action("edit".into());
-    assert!(c.get_edit_open());
-    assert_eq!((c.get_edit_path().as_str(), c.get_edit_text().as_str()), ("status", "s1"));
-    c.invoke_edit_commit("done".into());
-    assert!(!c.get_edit_open(), "a valid value closes the dialog (the write runs in the background)");
+    assert!(!c.get_edit_open(), "a short value is edited in its cell");
+    assert_eq!(super::grid::inline_edit(id).map(|e| (e.row, e.path, e.text)), Some((1, "status".into(), "s1".into())));
+    assert_eq!(g.get_table_edit().row_data(0).map(|e| e.1), Some(1));
+    q.grid_action(id, 0, lumio_grid::GridAction::CommitEdit { row: 1, path: "status".into(), text: "done".into(), advance: true });
+    assert!(super::grid::inline_edit(id).is_some_and(|e| e.saving), "the write runs in the background");
+    super::grid::end_inline_edit(id);
     q.grid_action(id, 0, lumio_grid::GridAction::EditCell { row: 1, path: "_id".into() });
     assert!(!c.get_edit_open(), "_id is not editable");
     // Tree view: "Expand full depth" (0.6.0 scriptResultGrid).
@@ -271,34 +288,49 @@ pub fn query_tab_flow(ui: &AppWindow, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
     q.command("history");
     assert!(!g.get_history_open());
 
+    // ---- saved queries panel (SavedQueriesPanel.test.ts), in the sidebar --------------------
+    assert!(sh.get_saved_queries_open() && sh.get_saved_queries_height() == 180.0, "defaults_open_with_height_180");
+    find(ui, "No saved queries", AccessibleRole::Text); // empty_state
+
     // ---- save: Ctrl+S = Save as asks for a name, then the tab is associated ---------------
     ctrl_s(ui);
     assert_eq!(g.get_dialog(), "save", "Ctrl+S on a shown query tab saves it");
     g.set_dialog_input("Recent orders".into());
     g.invoke_dialog_confirm();
     assert_eq!(g.get_dialog(), "");
-    assert!(g.get_tabs().row_data(0).unwrap().title.contains("Recent orders"));
-    // The saved-queries panel: open by default, toggled and remembered (0.6.0 `saved-queries-open`).
-    assert!(g.get_saved_open(), "open while `saved-queries-open` is not \"false\"");
-    q.command("saved");
-    assert!(!g.get_saved_open());
+    let title = n.get_work_tabs().row_data(0).unwrap().title;
+    assert_eq!((title.key.as_str(), title.arg.as_str()), ("", "Recent orders"), "titled by the saved query's name");
+    // header_click_collapses / toggle_flips_and_persists (`saved-queries-open`).
+    assert_eq!(g.get_saved().row_count(), 1);
+    find(ui, "Saved Queries", AccessibleRole::Button).invoke_accessible_default_action();
+    assert!(!sh.get_saved_queries_open());
     assert_eq!(prefs.get("saved-queries-open").as_deref(), Some("false"));
-    q.command("saved");
-    assert!(g.get_saved_open());
+    assert!(ElementQuery::from_root(ui).match_descendants().match_accessible_label("Recent orders").match_accessible_role(AccessibleRole::Button).find_first().is_none(), "no rows while collapsed");
+    assert!(sh.invoke_run("view.toggleSavedQueries".into()));
+    assert!(sh.get_saved_queries_open());
     assert_eq!(prefs.get("saved-queries-open").as_deref(), Some("true"));
+    // height_clamps_80_500_and_persists (`saved-queries-height-px`).
+    assert_eq!((sh.invoke_clamp_saved_queries_height(20.0), sh.invoke_clamp_saved_queries_height(900.0)), (80.0, 500.0));
+    sh.invoke_saved_queries_resized(900.0);
+    assert_eq!(prefs.get("saved-queries-height-px").as_deref(), Some("500"));
+    sh.invoke_saved_queries_resized(180.0);
     assert_eq!(g.get_saved().row_count(), 1);
     // Saving again overwrites without asking.
     press(ui, "Save");
     assert_eq!(g.get_dialog(), "");
-    // Open from the panel: a new tab bound to the saved query.
+    // double_click_opens_a_query: a single click does not; activating the row opens a new tab bound to it.
     let saved_id = g.get_saved().row_data(0).unwrap().id;
     g.invoke_saved_click(saved_id);
-    assert_eq!(g.get_tabs().row_count(), 2);
+    assert_eq!(n.get_work_tabs().row_count(), 1);
+    // (The testing backend does not deliver a double-click gesture: the row's activation is driven.)
+    find(ui, "Recent orders", AccessibleRole::Button).invoke_accessible_default_action();
+    assert_eq!(n.get_work_tabs().row_count(), 2);
     assert_eq!(g.get_seq(), 2);
-    g.invoke_close(1);
-    assert_eq!(g.get_active(), 0);
+    n.invoke_close_work(id_at(1) as i32);
+    assert_eq!(n.get_active_work(), 0);
     // Drag-and-drop move: onto a folder row = into it; elsewhere = back to the root.
-    g.invoke_saved_action(-1, "new-folder".into());
+    press(ui, "New folder"); // plus_creates_a_root_folder
+    assert_eq!(g.get_dialog(), "name");
     g.set_dialog_input("Reports".into());
     g.invoke_dialog_confirm();
     let saved_rows: Vec<_> = g.get_saved().iter().collect();
@@ -308,7 +340,6 @@ pub fn query_tab_flow(ui: &AppWindow, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
     assert_eq!(moved.depth, 1, "inside the folder (which opened)");
     g.invoke_saved_move(saved_id, -1);
     assert_eq!(g.get_saved().iter().find(|r| r.id == saved_id).unwrap().depth, 0, "back at the root");
-    q.command("saved");
 
     // ---- builder: aggregate() as cards, edits rewrite the script ---------------------------
     editor::set_text(id, "db.getCollection(\"orders\").aggregate([\n  { \"$match\": { \"status\": \"x\" } }\n])");
@@ -392,22 +423,164 @@ pub fn query_tab_flow(ui: &AppWindow, q: &Arc<QueryTabs>, prefs: &Arc<Prefs>) {
     let (open, shown) = q.open_tabs();
     assert_eq!(open, vec![("s1".to_string(), "shop".to_string(), editor::text(id))]);
     assert_eq!(shown, Some(0));
-    let restored = q.restore("s1", Some("shop"), "db.items.find()");
-    assert_eq!((g.get_tabs().row_count(), g.get_active()), (2, 1));
+    let restored = nav.open_query(Some("s1"), Some("shop"), "db.items.find()", None).expect("restored tab");
+    assert_eq!((n.get_work_tabs().row_count(), n.get_active_work()), (2, 1));
     assert_eq!(editor::text(restored), "db.items.find()");
     assert!(!g.get_running(), "nothing is run automatically");
-    g.invoke_select(0);
-    q.show_restored("s1", "db.items.find()");
-    assert_eq!(g.get_active(), 1, "the restored focus goes to the tab holding the script");
-    g.invoke_close(1);
+    n.invoke_activate_work(id as i32);
+    nav.activate_work(q.find_by_script("s1", "db.items.find()").expect("the restored tab"));
+    assert_eq!(n.get_active_work(), 1, "the restored focus goes to the tab holding the script");
+    n.invoke_close_work(restored as i32);
 
-    // ---- strip: another kind of tab hides the query tab, selecting it shows it again --------
-    g.invoke_deactivate();
-    assert_eq!(g.get_active(), -1);
+    // ---- strip: the destination hides the query tab, its tab shows it again --------------------
+    n.invoke_show_destination();
+    assert_eq!((n.get_active_work(), n.get_work_kind().as_str()), (-1, ""));
     ctrl_s(ui);
     assert_eq!(g.get_dialog(), "", "Ctrl+S does nothing without a shown query tab");
-    g.invoke_select(0);
-    assert_eq!(g.get_active(), 0);
-    g.invoke_close(0);
-    assert_eq!((g.get_tabs().row_count(), g.get_active()), (0, -1));
+    n.invoke_activate_work(id as i32);
+    assert_eq!(n.get_active_work(), 0);
+
+    // ---- editor_menu_paste_reads_the_clipboard (the paste callback fires): the editor menu's Paste
+    // (0.6.0 CodeEditor.paste()) asks the view to paste; `changed paste-seq` then calls the editor's
+    // `paste-text()` = its hidden TextInput's `paste()`, the platform clipboard read. Run through the
+    // testing backend's clipboard this proved order-dependent here, so only the hop is asserted (last
+    // step on this tab: the closing below drops the view before the handler would run).
+    let e = ui.global::<crate::QueryEditorUi>();
+    let seq = e.get_paste_seq();
+    e.invoke_command("menu-paste".into(), 0);
+    assert_eq!(e.get_paste_seq(), seq.wrapping_add(1), "menu-paste reaches the view's paste-text");
+    n.invoke_close_work(id as i32);
+    assert_eq!((n.get_work_tabs().row_count(), n.get_active_work()), (0, -1));
+    assert_eq!(editor::text(id), "", "closing releases the editor");
+}
+
+/// The query tab's Command log tab shows the shared log (QueryTab.test.ts
+/// `command_log_tab_clear_empties_the_shared_log`).
+pub fn log_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, server: &Arc<ServerTabs>) {
+    let (g, l, n) = (ui.global::<QueryUi>(), ui.global::<CmdLogUi>(), ui.global::<NavUi>());
+    let id = nav.open_query(Some("s1"), Some("shop"), "db.orders.find({})", None).expect("query tab");
+    let before = l.get_unseen();
+    server.cmdlog.record("s1", "db.orders.find()".into(), 4);
+    server.cmdlog.after_record(ui);
+    assert_eq!(l.get_unseen(), before + 1, "the Result tab is up: the log is off screen");
+    find(ui, "Command log", AccessibleRole::Tab).invoke_accessible_default_action();
+    assert!(g.get_bottom_log());
+    find(ui, "Clear", AccessibleRole::Button); // builds the pane: the log body pushes the entries
+    assert_eq!(l.get_unseen(), 0);
+    assert!(l.get_rows().row_count() >= 1);
+    press(ui, "Clear");
+    assert_eq!(l.get_rows().row_count(), 0, "Clear empties the shared log");
+    n.invoke_close_work(id as i32);
+}
+
+/// Query tab session binding (stores/queryScript.test.ts "session switch gate", QueryTab.test.ts).
+pub fn session_switch_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>) {
+    let (g, n) = (ui.global::<QueryUi>(), ui.global::<NavUi>());
+    let tab_session = |id: u64| q.with_tab(id, |t| t.session.clone()).unwrap();
+    let pending = || super::lock(&q.st).pending_switch.clone().map(|p| p.to);
+
+    // No database anywhere: asks for one first.
+    nav.session_opened("s3", false);
+    nav.session_connected("s3");
+    nav.open_query(Some("s3"), Some(""), "db.a.find()", None).expect("query tab");
+    q.run(super::RunKind::All, None);
+    assert_eq!(g.get_error().key, "query_tab_select_db_first");
+    assert_eq!(g.get_db_label(), "");
+    nav.session_closed("s3");
+    assert_eq!(n.get_work_tabs().row_count(), 0, "closing the session closed its tab");
+
+    nav.focus_session("s1");
+    let id = nav.open_query(Some("s1"), Some("shop"), "db.orders.find({})", None).expect("query tab");
+    let editor_text = editor::text(id);
+
+    // own_session_runs_immediately: the intended session is the tab's own.
+    q.run(super::RunKind::All, Some("s1".into()));
+    assert_eq!((g.get_dialog().as_str(), g.get_error().key.as_str()), ("", "app_query_session_closed"), "got as far as the run");
+    assert_eq!(pending(), None::<String>);
+
+    // Focusing another session re-binds the strip's tab, not the store (Review Focus 4).
+    nav.focus_session("s2");
+    assert_eq!(q.intended_session(id).as_deref(), Some("s2"));
+    assert_eq!(tab_session(id), "s1");
+
+    // run_on_a_rebound_tab_asks_before_switching_session: nothing runs, from / to recorded.
+    q.with_tab(id, |t| t.error = None);
+    press(ui, "Run query");
+    assert_eq!(g.get_dialog(), "switch-session");
+    assert_eq!((g.get_dialog_text().as_str(), g.get_dialog_text2().as_str()), ("s1", "s2"), "labels fall back to the ids");
+    assert_eq!(pending().as_deref(), Some("s2"));
+    assert_eq!((g.get_error().key.as_str(), g.get_running()), ("", false), "no run was started");
+    assert_eq!(tab_session(id), "s1", "not rebound yet");
+    find(ui, "Switch session before running?", AccessibleRole::Text);
+
+    // cancel_switch_neither_runs_nor_rebinds
+    press(ui, "Cancel");
+    assert_eq!((g.get_dialog().as_str(), pending()), ("", None::<String>));
+    assert_eq!((tab_session(id).as_str(), g.get_error().key.as_str()), ("s1", ""));
+
+    // run_selection_gates_the_same_way / explain_gates_before_running (no plan yet: it must run first)
+    q.run(super::RunKind::Selection, q.intended_session(id));
+    assert_eq!(g.get_dialog(), "switch-session");
+    g.invoke_dialog_cancel();
+    press(ui, "Explain");
+    assert_eq!((g.get_dialog().as_str(), pending()), ("switch-session", Some("s2".to_string())));
+    g.invoke_dialog_cancel();
+    assert_eq!(q.with_tab(id, |t| t.explain.after_run), Some(false), "a cancelled switch does not explain later");
+    // explain_gates_even_with_a_plan_at_hand (0.6.0 explainAfterRun guards first): no plan request, nothing shown.
+    q.with_tab(id, |t| {
+        t.explain.hint = Some(ExplainHint { cursor_kind: "find".into(), db: "shop".into(), coll: "orders".into(), query: "{}".into(), sort: None, projection: None, skip: 0, limit: None });
+        t.view = super::View::Grid;
+    });
+    press(ui, "Explain");
+    assert_eq!((g.get_dialog().as_str(), pending()), ("switch-session", Some("s2".to_string())));
+    assert_eq!(q.with_tab(id, |t| (t.view, t.explain.loading)), Some((super::View::Grid, false)));
+    g.invoke_dialog_cancel();
+    q.with_tab(id, |t| t.explain.hint = None);
+
+    // confirm_switch_rebinds_and_runs_on_the_new_session, title_row_run_uses_the_current_db_and_session:
+    // the run goes to the session the strip shows with the database selected there.
+    nav.select_database("s2", "analytics");
+    n.invoke_activate_work(id as i32);
+    assert_eq!(g.get_db_label(), "analytics", "currentDb follows the focused session's selection");
+    press(ui, "Run query");
+    assert_eq!(g.get_dialog(), "switch-session");
+    g.invoke_dialog_confirm();
+    assert_eq!((g.get_dialog().as_str(), pending()), ("", None::<String>));
+    assert_eq!(tab_session(id), "s2");
+    assert_eq!(q.with_tab(id, |t| t.db.clone()).as_deref(), Some("analytics"));
+    assert_eq!(g.get_error().key, "app_query_session_closed", "the run went ahead on the new session");
+
+    // rebind_session_updates_the_tab
+    q.rebind_session(id, "s1");
+    assert_eq!(tab_session(id), "s1");
+
+    // confirm_run_aborts_when_the_session_changed_meanwhile
+    nav.focus_session("s1");
+    editor::set_text(id, "db.orders.deleteMany({ status: 'old' })");
+    q.run(super::RunKind::All, Some("s1".into()));
+    assert_eq!(g.get_dialog(), "destructive");
+    q.rebind_session(id, "s2");
+    q.with_tab(id, |t| t.error = None);
+    g.invoke_dialog_confirm();
+    assert_eq!(g.get_error().key, "script_confirm_session_changed");
+    assert!(!g.get_running());
+
+    // A rebound tab on a session with no database selected: "select a database first", nothing executes
+    // (never the tab's old database, which may name another server's, r425).
+    editor::set_text(id, &editor_text);
+    nav.session_opened("s4", false);
+    nav.session_connected("s4");
+    nav.activate_work(id);
+    nav.focus_session("s4");
+    assert_eq!(q.intended_session(id).as_deref(), Some("s4"));
+    assert_eq!(g.get_db_label(), "", "no database selected on s4");
+    q.with_tab(id, |t| t.error = None);
+    press(ui, "Run query");
+    assert_eq!(g.get_dialog(), "switch-session");
+    g.invoke_dialog_confirm();
+    assert_eq!(tab_session(id), "s4");
+    assert_eq!((g.get_error().key.as_str(), g.get_running()), ("query_tab_select_db_first", false));
+    nav.session_closed("s4");
+    nav.focus_session("s1");
+    assert_eq!(n.get_work_tabs().row_count(), 0);
 }

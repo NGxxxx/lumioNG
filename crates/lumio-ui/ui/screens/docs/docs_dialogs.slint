@@ -3,7 +3,7 @@
 import { Button, LineEdit, TextEdit } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
 import { ErrorText, Notice } from "../../widgets.slint";
-import { Modal } from "../../components/modal.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { GateUi, BulkUi } from "docs_ui.slint";
 import { DocsMessages } from "docs_messages.slint";
 
@@ -59,16 +59,14 @@ export component DestructiveDialog inherits Modal {
         accessible-label: @tr("destructive_type_prompt" => "Type {0} to confirm", GateUi.expected-name);
         accepted => { if root.ready { GateUi.confirm(); } }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { GateUi.cancel(); }
         }
-        Button {
+        DialogButton {
             text: DocsMessages.text(GateUi.action);
-            primary: true;
+            danger: true;
             enabled: root.ready;
             clicked => { GateUi.confirm(); }
         }
@@ -78,7 +76,7 @@ export component DestructiveDialog inherits Modal {
 export component BulkDialog inherits Modal {
     // A filter run needs a count first (or a failed count, then typing is required).
     property <bool> can-run: !BulkUi.running && (BulkUi.scope == "selection" || BulkUi.count != "" || BulkUi.count-failed);
-    card-width: 32 * Theme.rem;
+    card-width: 30 * Theme.rem;
     title: BulkUi.scope == "selection"
         ? (BulkUi.mode == "update" ? @tr("bulk_dialog_title_update_selection" => "Update selected") : @tr("bulk_dialog_title_delete_selection" => "Delete selected"))
         : (BulkUi.mode == "update" ? @tr("bulk_dialog_title_update_filter" => "Update many") : @tr("bulk_dialog_title_delete_filter" => "Delete many"));
@@ -126,16 +124,14 @@ export component BulkDialog inherits Modal {
     }
     if BulkUi.result.key != "" || BulkUi.result.arg != "": Text { text: DocsMessages.text(BulkUi.result); color: Theme.ok-fg; wrap: word-wrap; }
     if BulkUi.error.key != "" || BulkUi.error.arg != "": ErrorText { text: DocsMessages.text(BulkUi.error); }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_close" => "Close");
             clicked => { BulkUi.close(); }
         }
-        Button {
+        DialogButton {
             text: BulkUi.running ? @tr("common_running" => "Running…") : BulkUi.mode == "update" ? @tr("common_update" => "Update") : @tr("common_delete" => "Delete");
-            primary: true;
+            danger: true;
             enabled: root.can-run;
             clicked => { BulkUi.run(); }
         }

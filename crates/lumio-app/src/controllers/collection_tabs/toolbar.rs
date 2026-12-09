@@ -10,7 +10,8 @@ use lumio_domain::view_presets::{upsert_preset, ViewMode, ViewPreset};
 use crate::bridge::lock;
 use crate::controllers::collection_toolbar::{self as tb, HISTORY_KEY, PRESETS_KEY};
 use crate::controllers::grid_bridge::{self as gb, View};
-use crate::msg::{msg, raw};
+
+use slint::{ModelRc, SharedString, VecModel};
 
 use super::*;
 
@@ -74,18 +75,11 @@ impl CollectionTabs {
         self.load(id, true);
     }
 
-    pub(super) fn open_views(&self, id: u64, x: f32, y: f32) {
+    /// Fills the Views dropdown with the saved views of the tab's namespace.
+    pub(super) fn push_views(&self, id: u64) {
         let Some(ns) = lock(&self.st).tab(id).map(|t| t.ns()) else { return };
-        let presets = tb::load_presets(self.prefs.get(PRESETS_KEY).as_deref(), &ns);
-        let mut rows = vec![menu_heading(msg("views_title", &[]))];
-        if presets.is_empty() {
-            rows.push(menu_row(msg("views_empty", &[]), "", false));
-        } else {
-            rows.extend(presets.iter().enumerate().map(|(i, p)| menu_row(raw(p.name.clone()), &format!("view:{i}"), true)));
-            rows.push(menu_heading(msg("views_delete", &[])));
-            rows.extend(presets.iter().enumerate().map(|(i, p)| menu_row(raw(p.name.clone()), &format!("view_del:{i}"), true)));
-        }
-        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None }, rows, x, y);
+        let names: Vec<SharedString> = tb::load_presets(self.prefs.get(PRESETS_KEY).as_deref(), &ns).into_iter().map(|p| p.name.into()).collect();
+        self.b.with_ui(|ui| ui.global::<CollUi>().set_view_presets(ModelRc::new(VecModel::from(names))));
     }
 
     /// Saves the current filter, sort, columns and view under `name` (replaces a same-named view).
@@ -111,6 +105,7 @@ impl CollectionTabs {
         let stored = self.prefs.get(PRESETS_KEY);
         let next = upsert_preset(&tb::load_presets(stored.as_deref(), &ns), preset);
         self.prefs.set(PRESETS_KEY, &tb::save_presets(stored.as_deref(), &ns, &next));
+        self.push_views(id);
     }
 
     pub(super) fn apply_view(self: &Arc<Self>, id: u64, index: usize) {
@@ -136,6 +131,7 @@ impl CollectionTabs {
             list.remove(index);
             self.prefs.set(PRESETS_KEY, &tb::save_presets(stored.as_deref(), &ns, &list));
         }
+        self.push_views(id);
     }
 
     pub(super) fn apply_history(self: &Arc<Self>, id: u64, index: usize) {

@@ -3,7 +3,7 @@ import { Button, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi, VaultUi } from "../conn_ui.slint";
-import { Modal } from "modal.slint";
+import { Modal, ModalFooter, DialogButton } from "modal.slint";
 import { LinkButton, ErrorText } from "../widgets.slint";
 
 // Yes / no question (port of ConfirmDialog.svelte). Enter confirms, Escape cancels.
@@ -20,16 +20,14 @@ export component ConfirmDialog inherits Modal {
         color: Theme.fg;
         wrap: word-wrap;
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { root.dismiss(); }
         }
-        Button {
+        DialogButton {
             text: root.confirm-label;
-            primary: true;
+            danger: root.danger;
             clicked => { root.confirm(); }
         }
     }
@@ -84,15 +82,13 @@ export component TestConnectionDialog inherits Modal {
             wrap: word-wrap;
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        if ConnUi.can-diagnose: Button {
+    ModalFooter {
+        if ConnUi.can-diagnose: DialogButton {
             text: @tr("diag_button" => "Diagnose");
             enabled: !ConnUi.diag-running;
             clicked => { ConnUi.diagnose(); }
         }
-        Button {
+        DialogButton {
             text: @tr("common_ok" => "OK");
             primary: true;
             clicked => { ConnUi.test-open = false; }
@@ -163,15 +159,13 @@ export component VaultDialog inherits Modal {
             clicked => { VaultUi.ask-reset(); }
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("vault_not_now" => "Not now");
             enabled: !VaultUi.busy;
             clicked => { root.dismiss(); }
         }
-        Button {
+        DialogButton {
             text: root.unlock ? @tr("vault_unlock_button" => "Unlock") : @tr("vault_setup_button" => "Encrypt passwords");
             primary: true;
             enabled: !VaultUi.busy;

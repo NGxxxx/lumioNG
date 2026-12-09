@@ -19,6 +19,10 @@ pub type HeaderData = (SharedString, i32, bool, i32, i32, SharedString, f32, f32
 /// `scroll-x/y` are a scroll *request*, applied by the component whenever `scroll-seq` changes.
 pub type StateData = (f32, i32, i32, f32, f32, i32, f32, i32, f32, f32);
 
+/// `{col, row, saving, text}` — the table cell open in the inline editor (`row` -1: none; `col`
+/// display index, -1 when hidden; `text` the draft to start from).
+pub type EditData = (i32, i32, bool, SharedString);
+
 /// `{depth, expandable, key, kind, meta, open, text}` — one Tree view row.
 pub type TreeRowData = (i32, bool, SharedString, i32, SharedString, bool, SharedString);
 
@@ -56,6 +60,14 @@ pub enum EventKind {
     /// The "→" follow button of a reference cell (0.6.0 `ref-go`): row, col, x/y = window position
     /// of the button's bottom-left corner (where the reference menu opens).
     CellFollow,
+    /// Inline editor Enter: text = the typed value, mods (Ctrl / Cmd = commit and stay).
+    EditCommit,
+    /// Inline editor Escape.
+    EditCancel,
+    /// Inline editor lost focus: text = the typed value.
+    EditBlur,
+    /// Inline editor text changed: text.
+    EditChanged,
     /// Tree: expand/collapse row.
     Toggle,
     /// Tree/JSON: left button down on a row: row, mods.
@@ -80,6 +92,10 @@ impl EventKind {
             10 => Self::ResizeEnd,
             11 => Self::CellCopy,
             12 => Self::CellFollow,
+            13 => Self::EditCommit,
+            14 => Self::EditCancel,
+            15 => Self::EditBlur,
+            16 => Self::EditChanged,
             20 => Self::Toggle,
             21 => Self::RowPress,
             22 => Self::RowContext,
@@ -138,6 +154,27 @@ pub mod kind {
     pub const MISSING: i32 = 6;
     pub const OBJECT_ID: i32 = 7;
     pub const CONTAINER: i32 = 8;
+    /// A `status` string drawn as a pill (0.6.0 `statusPill`): neutral, then per hue.
+    pub const PILL: i32 = 9;
+    pub const PILL_GREEN: i32 = 10;
+    pub const PILL_YELLOW: i32 = 11;
+    pub const PILL_BLUE: i32 = 12;
+    pub const PILL_RED: i32 = 13;
+}
+
+/// 0.6.0 ResultGrid: a string in the top-level `status` column is a pill coloured by `theme::status_pill`.
+pub fn status_kind(path: &str, kind: i32, text: &str) -> i32 {
+    use lumio_domain::theme::{status_pill, ColorRef, Hue};
+    if path != "status" || kind != kind::STRING {
+        return kind;
+    }
+    match status_pill(text).color {
+        ColorRef::Hue(Hue::Green) => kind::PILL_GREEN,
+        ColorRef::Hue(Hue::Yellow) => kind::PILL_YELLOW,
+        ColorRef::Hue(Hue::Blue) => kind::PILL_BLUE,
+        ColorRef::Hue(Hue::Red) => kind::PILL_RED,
+        _ => kind::PILL,
+    }
 }
 
 /// Colour class of a value type; `None` = missing field.
@@ -164,6 +201,18 @@ pub fn preview_style(p: &CellPreview) -> (i32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_strings_are_pills_like_0_6_0() {
+        assert_eq!(status_kind("status", kind::STRING, "paid"), kind::PILL_GREEN);
+        assert_eq!(status_kind("status", kind::STRING, "pending"), kind::PILL_YELLOW);
+        assert_eq!(status_kind("status", kind::STRING, "shipped"), kind::PILL_BLUE);
+        assert_eq!(status_kind("status", kind::STRING, "cancelled"), kind::PILL_RED);
+        assert_eq!(status_kind("status", kind::STRING, "refunded"), kind::PILL);
+        assert_eq!(status_kind("status", kind::NUMBER, "1"), kind::NUMBER);
+        assert_eq!(status_kind("state", kind::STRING, "paid"), kind::STRING);
+        assert_eq!(status_kind("a.status", kind::STRING, "paid"), kind::STRING);
+    }
 
     #[test]
     fn event_tuple_decodes_in_sorted_field_order() {

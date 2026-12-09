@@ -22,6 +22,14 @@ pub enum GridAction {
     SelectionChanged,
     /// Double click / Enter / F2 on a cell: open the editor for `path` of document `row`.
     EditCell { row: usize, path: String },
+    /// Enter in the inline editor: write `text` to `path` of `row`; `advance` (bare Enter) = then edit
+    /// the next row's cell, Ctrl / Cmd+Enter stays. The editor stays open until the host ends it.
+    CommitEdit { row: usize, path: String, text: String, advance: bool },
+    /// The inline editor closed without a change (Escape, or focus lost with the text unchanged).
+    CancelEdit,
+    /// The inline editor lost focus with a changed `text` (0.6.0 `cellEditBlur`: the host asks
+    /// whether to save). The editor stays open.
+    EditBlurred { row: usize, path: String, text: String },
     /// Double click / Enter on a whole document (tree doc row, JSON block).
     OpenDocument { row: usize },
     /// Space / `e`: quick-look drawer.

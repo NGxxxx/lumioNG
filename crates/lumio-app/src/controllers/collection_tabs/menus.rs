@@ -119,12 +119,6 @@ impl CollectionTabs {
         if let Some(i) = indexed("hist:") {
             return self.apply_history(id, i);
         }
-        if let Some(i) = indexed("view:") {
-            return self.apply_view(id, i);
-        }
-        if let Some(i) = indexed("view_del:") {
-            return self.delete_view(id, i);
-        }
         if action.starts_with("ref") && self.ref_menu_action(action) {
             return;
         }
@@ -188,7 +182,7 @@ impl CollectionTabs {
             "update_filter" => self.bulk(id, BulkMode::Update, None),
             "delete_filter" => self.bulk(id, BulkMode::Delete, None),
             "import" => self.import(id),
-            "indexes" | "schema" | "info" => self.admin(id, action),
+            "indexes" | "schema" | "info" => self.admin(action),
             "columns" => {
                 let (x, y) = crate::controllers::grid_menu::anchor(&self.b.ui);
                 self.open_columns(id, x, y);

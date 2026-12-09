@@ -1,9 +1,10 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! LumioNG (Slint): menu bar, sidebar with every open session and its namespace tree, tabs (Welcome +
-//! one per collection), status bar, toasts, About; session manager (saved connections + form), test /
-//! diagnosis and vault dialogs; theme / UI size / language from prefs.json.
+//! LumioNG (Slint): menu bar, sidebar with every open session and its namespace tree, one tab strip
+//! (destination tab + work tabs, `controllers::nav_ctl`), status bar, toasts, About; session manager
+//! (saved connections + form), test / diagnosis and vault dialogs; theme / UI size / language from
+//! prefs.json.
 //!
 //! Threading: Slint owns the main thread, async work runs on the tokio runtime (see `bridge`).
 
@@ -25,6 +26,7 @@ use lumio_core::{Core, Paths, Sink};
 use slint::ComponentHandle;
 
 use bridge::Bridge;
+use controllers::nav_ctl::{Nav, NavLinks};
 use controllers::{appearance, collection_tabs::CollectionTabs, connections::Connections, palette::Palette, sessions::Sessions, shell, toasts, vault::Vault};
 
 // The generated UI lives in lumio-ui (a separate rustc crate: build memory); its items stay `crate::X`.
@@ -54,12 +56,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sessions = Sessions::new(b.clone(), tabs.clone());
     sessions.wire(&ui);
     tabs.set_session_lookup(&sessions);
-    let palette = Palette::new(b.clone(), sessions.clone());
+    let nav = Nav::new(b.clone(), sessions.clone());
+    let palette = Palette::new(b.clone(), sessions.clone(), nav.clone());
     palette.wire(&ui);
     // View / Tools settings, the command registry (menus, global shortcuts, palette, quit confirm).
     let settings = controllers::settings::Settings::new(b.clone(), prefs.clone(), sessions.clone());
     settings.wire(&ui);
-    let commands = controllers::commands::Commands::new(b.clone(), sessions.clone(), tabs.clone(), settings);
+    let commands = controllers::commands::Commands::new(b.clone(), sessions.clone(), tabs.clone(), settings, nav.clone());
     commands.wire(&ui);
     commands.start_status();
     palette.set_links(commands.clone(), prefs.clone());
@@ -84,10 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Watch: "Open document" opens the document form; "Open in Query tab" is wired below.
     let watch = server.watch.clone();
     let watch_docs = docs.clone();
-    watch.set_on_open_document(move |s, d, c, doc| watch_docs.open_edit(s, d, c, doc));
-    // Collection tabs ↔ document screens / Watch / background tasks.
-    tabs.set_links(docs.clone(), server);
-    let workspace = controllers::workspace::Workspace::new(b.clone(), prefs.clone(), tabs.clone(), sessions.clone(), vault.clone());
+    watch.set_on_open_document(move |s, d, c, doc| watch_docs.request_document(s, d, c, controllers::nav::DocMode::Edit, Some(doc)));
+    // Data view ↔ document screens / Watch / background tasks.
+    tabs.set_links(docs.clone(), server.clone());
+    let workspace = controllers::workspace::Workspace::new(b.clone(), prefs.clone(), tabs.clone(), sessions.clone(), vault.clone(), nav.clone());
     workspace.wire(&ui);
     // Encryption tab of the connection form (per-connection CSFLE settings).
     controllers::csfle_settings::CsfleSettings::new(b.clone()).wire(&ui);
@@ -95,22 +98,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let query = controllers::query::QueryTabs::new(b.clone(), sessions.clone(), prefs.clone());
     query.wire(&ui);
     query.set_links(docs.clone(), tabs.clone());
-    // Validator "Open violators" opens a Query tab; the diagram's "Open filter" filters the opened tab.
-    let violators_query = query.clone();
+    // Validator "Open violators" opens a Query tab; the diagram's "Open filter" shows the collection filtered.
+    let violators_nav = nav.clone();
     docs.set_on_open_query(move |s, d, stmt| {
-        violators_query.open(s, d, stmt, None);
+        violators_nav.open_query(Some(s), Some(d), stmt, None);
     });
-    let filter_tabs = tabs.clone();
-    docs.set_on_open_filter(move |s, d, c, f| filter_tabs.run_filter(s, d, c, f));
+    let filter_nav = nav.clone();
+    docs.set_on_open_filter(move |s, d, c, f| filter_nav.open_filter(s, d, c, f));
     // Query runs go to the command log; query tabs are part of the workspace snapshot.
     query.set_log(move |s, cmd, ms| cmdlog.record(s, cmd, ms));
     commands.set_query(query.clone());
     palette.set_query(query.clone());
-    let watch_query = query.clone();
+    let watch_nav = nav.clone();
     watch.set_on_open_query(move |s, d, stmt| {
-        watch_query.open(s, d, stmt, None);
+        watch_nav.open_query(Some(s), Some(d), stmt, None);
     });
-    workspace.set_query(query);
+    workspace.set_query(query.clone());
+    // One strip: the destination tab and the work tabs; drops / renames follow.
+    nav.set_links(NavLinks { tabs: tabs.clone(), query, server: server.clone(), docs: docs.clone() });
+    nav.wire(&ui);
+    let ddl_nav = nav.clone();
+    docs.set_on_ddl(move |e| ddl_nav.ddl(e));
+    #[cfg(debug_assertions)]
+    controllers::dev_open::install(&nav, &sessions);
     Connections::new(b, sessions, vault.clone()).wire(&ui);
     // A locked master-password vault: ask for it before any saved connection is opened.
     vault.init();

@@ -54,8 +54,8 @@ export global Messages {
         if m.key == "app_sort_invalid" {
             return @tr("app_sort_invalid" => "Sort must be a document of fields set to 1 or -1, e.g. {{\"age\": -1}}.");
         }
-        if m.key == "atlas_browser_toggle" {
-            return @tr("atlas_browser_toggle" => "Browse Atlas clusters…");
+        if m.key == "app_tab_watch_deployment" {
+            return @tr("app_tab_watch_deployment" => "Watch: Whole deployment");
         }
         if m.key == "atlas_stored_keychain" {
             return @tr("atlas_stored_keychain" => "Secret stored in the system keychain.");
@@ -414,6 +414,9 @@ export global Messages {
         if m.key == "compare_no_field_changes" {
             return @tr("compare_no_field_changes" => "No field changes left (the document may have changed since the comparison).");
         }
+        if m.key == "compare_tab_title" {
+            return @tr("compare_tab_title" => "Compare {0}", m.arg);
+        }
         if m.key == "conn_aws_needs_key_id" {
             return @tr("conn_aws_needs_key_id" => "An AWS secret or session token needs an access key ID. Fill the access key ID, or clear all three fields to use the environment credentials.");
         }
@@ -602,9 +605,6 @@ export global Messages {
         }
         if m.key == "csfle_saved_vault" {
             return @tr("csfle_saved_vault" => "Saved. Credentials are sealed by the master password.");
-        }
-        if m.key == "csfle_tab" {
-            return @tr("csfle_tab" => "Encryption");
         }
         if m.key == "csv_import_no_columns" {
             return @tr("csv_import_no_columns" => "No columns found in this file.");
@@ -861,12 +861,6 @@ export global Messages {
         if m.key == "gridfs_download_error" {
             return @tr("gridfs_download_error" => "Download failed: {0}", m.arg);
         }
-        if m.key == "gridfs_none_found" {
-            return @tr("gridfs_none_found" => "No GridFS bucket in this connection's databases.");
-        }
-        if m.key == "gridfs_tab" {
-            return @tr("gridfs_tab" => "GridFS");
-        }
         if m.key == "health_conn_high" {
             return @tr("health_conn_high" => "Connections at {0}% of the limit", m.arg);
         }
@@ -1013,6 +1007,9 @@ export global Messages {
         }
         if m.key == "menu_session_manager" {
             return @tr("menu_session_manager" => "Session manager");
+        }
+        if m.key == "menu_stage_edits" {
+            return @tr("menu_stage_edits" => "Review cell edits before saving");
         }
         if m.key == "menu_stop" {
             return @tr("menu_stop" => "Stop");
@@ -1227,8 +1224,17 @@ export global Messages {
         if m.key == "status_bar_loading" {
             return @tr("status_bar_loading" => "Loading…");
         }
+        if m.key == "tab_bar_doc_new" {
+            return @tr("tab_bar_doc_new" => "{0} / new", m.arg);
+        }
         if m.key == "tab_bar_new_query" {
             return @tr("tab_bar_new_query" => "New aggregate query");
+        }
+        if m.key == "tab_bar_query_title" {
+            return @tr("tab_bar_query_title" => "Query #{0}", m.arg);
+        }
+        if m.key == "tab_bar_watch_title" {
+            return @tr("tab_bar_watch_title" => "Watch: {0}", m.arg);
         }
         if m.key == "toast_query_saved" {
             return @tr("toast_query_saved" => "Query saved");
@@ -1370,15 +1376,6 @@ export global Messages {
         }
         if m.key == "view_schema" {
             return @tr("view_schema" => "Schema");
-        }
-        if m.key == "views_delete" {
-            return @tr("views_delete" => "Delete view");
-        }
-        if m.key == "views_empty" {
-            return @tr("views_empty" => "No saved views yet");
-        }
-        if m.key == "views_title" {
-            return @tr("views_title" => "Views");
         }
         if m.key == "watch_before_from_preimage" {
             return @tr("watch_before_from_preimage" => "Previous values come from the server's pre-image.");

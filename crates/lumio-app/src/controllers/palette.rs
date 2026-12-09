@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::commands::Commands;
+use super::nav_ctl::Nav;
 use super::query::QueryTabs;
 use super::sessions::Sessions;
 use crate::bridge::{lock, Bridge};
@@ -69,19 +70,17 @@ const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("server.ops", "host_tab_current_ops", GROUP_ACTIONS, "operations kill slow"),
     ("server.users", "users_roles_toggle_users", GROUP_ACTIONS, "users admin accounts"),
     ("server.roles", "users_roles_toggle_roles", GROUP_ACTIONS, "roles privileges admin"),
-    ("server.gridfs", "gridfs_tab", GROUP_ACTIONS, "files bucket gridfs"),
     ("server.compare", "menu_compare", GROUP_ACTIONS, "compare sync diff"),
-    ("server.csfle", "csfle_tab", GROUP_ACTIONS, "encryption csfle keys encrypt"),
-    ("server.atlas", "atlas_browser_toggle", GROUP_ACTIONS, "atlas cloud clusters"),
 ];
 
-/// 0.6.0 `VIEW_TOGGLES`: `(id, label key, command it runs)`. "Review cell edits" is left out: edits are
-/// always staged (ruling 49). Density rows are built separately (label "Density: <value>").
+/// 0.6.0 `VIEW_TOGGLES`: `(id, label key, command it runs)`. Density rows are built separately (label
+/// "Density: <value>").
 const TOGGLES: &[(&str, &str, &str)] = &[
     ("toggle:theme", "palette_toggle_theme", "view.toggleTheme"),
     ("toggle:wrap", "palette_toggle_wrap", "view.toggleWrap"),
     ("toggle:log", "palette_toggle_log", "view.toggleLog"),
     ("toggle:saved", "palette_toggle_saved", "view.toggleSavedQueries"),
+    ("toggle:stageEdits", "menu_stage_edits", "view.toggleStageEdits"),
     ("toggle:mcp", "palette_toggle_mcp", "tools.toggleMcp"),
     ("view:indexes", "view_indexes", "goto.indexes"),
     ("view:info", "view_info", "goto.info"),
@@ -99,6 +98,7 @@ struct State {
 pub struct Palette {
     b: Bridge,
     sessions: Arc<Sessions>,
+    nav: Arc<Nav>,
     st: Mutex<State>,
     commands: OnceLock<Arc<Commands>>,
     query: OnceLock<Arc<QueryTabs>>,
@@ -177,8 +177,8 @@ pub fn parse_database_id(id: &str) -> Option<(String, String)> {
 }
 
 impl Palette {
-    pub fn new(b: Bridge, sessions: Arc<Sessions>) -> Arc<Palette> {
-        Arc::new(Palette { b, sessions, st: Mutex::new(State::default()), commands: OnceLock::new(), query: OnceLock::new(), prefs: OnceLock::new() })
+    pub fn new(b: Bridge, sessions: Arc<Sessions>, nav: Arc<Nav>) -> Arc<Palette> {
+        Arc::new(Palette { b, sessions, nav, st: Mutex::new(State::default()), commands: OnceLock::new(), query: OnceLock::new(), prefs: OnceLock::new() })
     }
 
     /// Command dispatch (menus / shortcuts share it), recent collections (prefs) and query tabs
@@ -300,18 +300,20 @@ impl Palette {
     }
 
     fn run(&self, index: i32) {
-        let id = usize::try_from(index).ok().and_then(|i| lock(&self.st).flat.get(i).cloned());
-        let Some(id) = id else { return };
+        if let Some(id) = usize::try_from(index).ok().and_then(|i| lock(&self.st).flat.get(i).cloned()) {
+            self.run_id(&id);
+        }
+    }
+
+    /// Runs the row `id`.
+    pub(crate) fn run_id(&self, id: &str) {
         let Some(ui) = self.b.ui.upgrade() else { return };
         ui.global::<ShellUi>().set_modal("".into());
-        if let Some((sid, db, coll)) = parse_collection_id(&id) {
+        if let Some((sid, db, coll)) = parse_collection_id(id) {
             self.sessions.open_collection(&sid, db, coll);
-        } else if let Some((sid, db)) = parse_database_id(&id) {
-            self.sessions.set_active(&sid);
-            if let Some(c) = self.commands.get() {
-                c.open_database(&sid, &db);
-            }
-        } else if let Some((db, coll)) = parse_recent_collection_id(&id) {
+        } else if let Some((sid, db)) = parse_database_id(id) {
+            self.nav.select_database(&sid, &db);
+        } else if let Some((db, coll)) = parse_recent_collection_id(id) {
             let conn: Option<i64> = id.strip_prefix("recent:c:").and_then(|r| r.split('/').next()).and_then(|c| c.parse().ok());
             let target = self.sessions.palette_namespaces().into_iter().find(|(s, _, d, c)| *d == db && *c == coll && self.sessions.session_info(s).map(|i| i.conn_id.map(i64::from)) == Some(conn));
             if let Some((sid, _, d, c)) = target {
@@ -325,7 +327,7 @@ impl Palette {
             if let Some(q) = self.query.get() {
                 q.open_saved(n);
             }
-        } else if let (Some(cmd), Some(c)) = (command_of(&id), self.commands.get()) {
+        } else if let (Some(cmd), Some(c)) = (command_of(id), self.commands.get()) {
             c.run(&cmd);
         }
     }

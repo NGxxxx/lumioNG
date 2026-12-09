@@ -13,6 +13,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::confirm::{Ask, Confirm};
 use super::host::row;
+use super::users_json;
 use crate::bridge::{lock, Bridge};
 use crate::controllers::sessions::Sessions;
 use crate::msg::{error_msg, msg, raw};
@@ -180,8 +181,12 @@ impl Users {
         let me = self.clone();
         g.on_cancel_form(move || {
             lock(&me.st).form = None;
-            me.b.with_ui(|ui| ui.global::<UsersUi>().set_form_mode("".into()));
+            me.b.with_ui(|ui| {
+                ui.global::<UsersUi>().set_form_mode("".into());
+                users_json::close(ui);
+            });
         });
+        users_json::wire(ui);
     }
 
     fn with_shown(&self, f: impl FnOnce(String)) {
@@ -391,13 +396,19 @@ impl Users {
         });
     }
 
-    fn open_form(&self, form: Form, f: Fields) {
+    pub(crate) fn open_form(&self, form: Form, f: Fields) {
         let target = match &form {
             Form::EditRoles { user, .. } | Form::Password { user, .. } => user.clone(),
             Form::EditRole { role, .. } => role.clone(),
             _ => String::new(),
         };
         let mode = form.mode();
+        // The JSON fields the form shows: roles (users), privileges + inherited roles (roles).
+        let fields = match &form {
+            Form::Password { .. } => [None, None],
+            Form::CreateUser | Form::EditRoles { .. } => [Some(f.json1.as_str()), None],
+            Form::CreateRole | Form::EditRole { .. } => [Some(f.json1.as_str()), Some(f.json2.as_str())],
+        };
         {
             let mut st = lock(&self.st);
             let Some(id) = st.shown.clone() else { return };
@@ -410,8 +421,7 @@ impl Users {
             g.set_form_db(f.db.into());
             g.set_form_name(f.name.into());
             g.set_form_password(f.password.into());
-            g.set_form_json1(f.json1.into());
-            g.set_form_json2(f.json2.into());
+            users_json::open(ui, fields);
             g.set_form_error(Msg::default());
             g.set_form_busy(false);
             g.set_form_mode(mode.into());
@@ -426,8 +436,8 @@ impl Users {
             db: g.get_form_db().to_string(),
             name: g.get_form_name().to_string(),
             password: g.get_form_password().to_string(),
-            json1: g.get_form_json1().to_string(),
-            json2: g.get_form_json2().to_string(),
+            json1: users_json::text(0),
+            json2: users_json::text(1),
         };
         let call = match validate(&form, &fields) {
             Ok(c) => c,
@@ -464,6 +474,7 @@ impl Users {
                         me.log(&id, cmd, t0);
                         lock(&me.st).form = None;
                         g.set_form_mode("".into());
+                        users_json::close(ui);
                         match reload {
                             Some(None) => me.load_users(id),
                             Some(Some(db)) => me.load_roles(id, db),

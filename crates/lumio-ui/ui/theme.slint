@@ -6,7 +6,12 @@
 export global Theme {
     in property <bool> dark: true;
 
-    // UI size: `rem` is the root font-size of the preset (14/16/18/20px), `font-size` the body text.
+    // Bundled fonts (fonts/, imported in app.slint): `--font` is the window default, `--mono` this.
+    out property <string> mono: "Geist Mono";
+    // `--fw`: regular text weight (Geist at 400 is too thin); 500 / 600 stay for emphasis.
+    out property <int> fw: 450;
+
+    // UI size: `rem` is the root font-size of the preset (14/16/18/20px), `font-size` the body text (`--fs`).
     in property <length> rem: 16px;
     in property <length> font-size: 13px;
     out property <length> radius-sm: root.rem * 0.25;
@@ -41,4 +46,24 @@ export global Theme {
     in property <color> focus-ring: #8b8ff8;
     in property <color> placeholder: #64686f;
     in property <color> backdrop: #0506089e;
+    in property <color> tab-active-fg: #edeef0;
+    in property <color> row-selected: #20212f;
+    in property <color> text-selection: #3f426b;
+    in property <color> row-divider: #1c1d21;
+    in property <color> text-strong: #edeef0;
+    in property <color> danger: #eb6a6a;
+    in property <color> warn: #e2b341;
+    in property <color> run: #8b8ff8;
+    in property <color> run-hover: #979af7;
+    // Palette primitives the components use directly (`--c-subtext1`, `--c-overlay0`…).
+    in property <color> subtext1: #c9ccd1;
+    in property <color> overlay2: #8d929a;
+    in property <color> overlay1: #7c818a;
+    in property <color> overlay0: #64686f;
+    in property <color> surface1: #2a2c32;
+    // Value hues (grids, type badges); green / blue / yellow / red are ok-fg / accent / warn / danger.
+    in property <color> pink: #f09ac8;
+    in property <color> mauve: #c3b5ff;
+    in property <color> teal: #6fd3e0;
+    in property <color> peach: #f2b36f;
 }

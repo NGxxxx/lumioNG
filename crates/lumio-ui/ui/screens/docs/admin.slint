@@ -1,10 +1,10 @@
-// Collection admin screen: Indexes (IndexPanel + IndexCreateForm), Search indexes
+// The collection page's Schema / Indexes / Info panes: Indexes (IndexPanel + IndexCreateForm), Search indexes
 // (SearchIndexPanel), Schema (SchemaPanel), Info (CollectionInfoPanel + ValidatorEditor: field tree + JSON).
 import { Button, LineEdit, CheckBox, ComboBox, ListView, TextEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
-import { ErrorText, Notice } from "../../widgets.slint";
+import { BarButton, ErrorText, LinkButton, MiniInput, Notice, TinyCheck } from "../../widgets.slint";
 import { ConfirmDialog } from "../../components/dialogs.slint";
-import { Modal } from "../../components/modal.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { AdminUi, InfoRow } from "admin_ui.slint";
 import { DocsMessages } from "docs_messages.slint";
 
@@ -35,34 +35,99 @@ component Cell inherits Text {
     overflow: elide;
 }
 
+// 0.6.0 CollectionInfoPanel `table.kv`: th 500 `--th-fg` (0.1875rem 1rem 0.1875rem 0), td mono. The
+// auto-sized key column is a fixed width per table here.
 component InfoTable inherits VerticalLayout {
     in property <[InfoRow]> rows;
-    spacing: 0.125 * Theme.rem;
+    in property <length> key-width: 6.875 * Theme.rem;
     for r in root.rows: HorizontalLayout {
-        spacing: 0.75 * Theme.rem;
-        Text { width: 12 * Theme.rem; text: DocsMessages.text(r.label); color: Theme.muted; }
-        Text { horizontal-stretch: 1; text: r.value; color: Theme.fg; wrap: word-wrap; }
+        padding-top: 0.1875 * Theme.rem;
+        padding-bottom: 0.1875 * Theme.rem;
+        Text { width: root.key-width; text: DocsMessages.text(r.label); color: Theme.th-fg; font-weight: 500; overflow: elide; }
+        Text { horizontal-stretch: 1; text: r.value; color: Theme.fg; font-family: Theme.mono; wrap: word-wrap; }
     }
 }
 
-component IndexesTab inherits VerticalLayout {
-    spacing: 0.5 * Theme.rem;
-    HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        Button { text: @tr("index_panel_create" => "＋ Create index"); clicked => { AdminUi.create-open = !AdminUi.create-open; } }
-        Button { text: @tr("menu_refresh" => "Refresh"); enabled: !AdminUi.loading; clicked => { AdminUi.refresh(); } }
-        Text {
-            vertical-alignment: center;
-            color: AdminUi.unused-count > 0 ? Theme.warn-fg : Theme.muted;
-            text: AdminUi.unused-count > 0
-                ? (AdminUi.unused-count == 1 ? @tr("index_summary_one" => "1 unused index using {0}", AdminUi.unused-size) : @tr("index_summary" => "{0} unused indexes using {1}", AdminUi.unused-count, AdminUi.unused-size))
-                : AdminUi.usage-denied ? "" : @tr("index_summary_none" => "No unused indexes");
-        }
-        if AdminUi.since != "": Text { vertical-alignment: center; color: Theme.muted; text: "· " + @tr("index_summary_since" => "counted since {0} (last server start)", AdminUi.since); }
+// `h3`: 0.8125rem bold in `--gray-44`.
+component H3 inherits Text {
+    color: Theme.subtext1;
+    font-weight: 700;
+}
+
+// 0.6.0 SchemaPanel `.badge` coloured by `theme.ts` `bsonTypeBadge`.
+component TypeBadge inherits Rectangle {
+    in property <string> type;
+    property <string> t: root.type;
+    property <color> hue: t == "objectId" || t == "object" ? Theme.mauve
+        : t == "string" ? Theme.ok-fg
+        : t == "double" || t == "int" || t == "long" || t == "decimal" ? Theme.accent
+        : t == "array" || t == "binary" ? Theme.peach
+        : t == "bool" ? Theme.pink
+        : t == "date" ? Theme.teal
+        : Theme.muted;
+    property <bool> neutral: hue == Theme.muted;
+    width: label.preferred-width + 0.875 * Theme.rem;
+    height: label.preferred-height + 2px;
+    border-radius: 9px;
+    background: root.neutral ? Theme.border : root.hue.with-alpha(0.12);
+    label := Text {
+        text: root.type;
+        color: root.hue;
+        font-size: Theme.font-size * 11 / 13;
+        font-family: Theme.mono;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
-    if AdminUi.low-days >= 0: Text { color: Theme.warn-fg; wrap: word-wrap; text: AdminUi.low-days == 1 ? @tr("index_low_confidence_one" => "Only 1 day of usage data — not enough to conclude.") : @tr("index_low_confidence" => "Only {0} days of usage data — not enough to conclude.", AdminUi.low-days); }
-    if AdminUi.replica-host != "": Text { color: Theme.muted; wrap: word-wrap; text: @tr("index_replica_note" => "Uses are counted on {0} only — reads served by secondaries are not visible.", AdminUi.replica-host); }
-    if AdminUi.sharded: Text { color: Theme.muted; text: @tr("index_sharded_note" => "Uses are summed across all shards."); }
+}
+
+// IndexPanel table cell: 1px `--border` grid (right and bottom rules; the table draws left and top).
+component IxCell inherits Rectangle {
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.border; }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    @children
+}
+
+// 0.6.0 IndexPanel: `.toolbar` (0.375rem 0.5rem, rule under), `.note` lines, then the bordered table.
+component Note inherits Rectangle {
+    in property <string> text;
+    in property <bool> amber;
+    background: root.amber ? Theme.warn.with-alpha(0.10) : transparent;
+    VerticalLayout {
+        padding-left: 0.625 * Theme.rem;
+        padding-right: 0.625 * Theme.rem;
+        padding-top: 0.3125 * Theme.rem;
+        padding-bottom: 0.3125 * Theme.rem;
+        Text { text: root.text; color: root.amber ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 12 / 13; wrap: word-wrap; }
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.bg; }
+}
+
+component IndexesTab inherits VerticalLayout {
+    Rectangle {
+        HorizontalLayout {
+            padding-left: 0.5 * Theme.rem;
+            padding-right: 0.5 * Theme.rem;
+            padding-top: 0.375 * Theme.rem;
+            padding-bottom: 0.375 * Theme.rem;
+            spacing: 0.75 * Theme.rem;
+            BarButton { text: @tr("index_panel_create" => "＋ Create index"); clicked => { AdminUi.create-open = !AdminUi.create-open; } }
+            Text {
+                vertical-alignment: center;
+                font-size: Theme.font-size * 12 / 13;
+                color: AdminUi.unused-count > 0 ? Theme.warn-fg : Theme.muted;
+                overflow: elide;
+                horizontal-stretch: 1;
+                text: (AdminUi.unused-count > 0
+                    ? (AdminUi.unused-count == 1 ? @tr("index_summary_one" => "1 unused index using {0}", AdminUi.unused-size) : @tr("index_summary" => "{0} unused indexes using {1}", AdminUi.unused-count, AdminUi.unused-size))
+                    : AdminUi.usage-denied ? "" : @tr("index_summary_none" => "No unused indexes"))
+                    + (AdminUi.since != "" ? " · " + @tr("index_summary_since" => "counted since {0} (last server start)", AdminUi.since) : "");
+            }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.bg; }
+    }
+    if AdminUi.low-days >= 0: Note { amber: true; text: AdminUi.low-days == 1 ? @tr("index_low_confidence_one" => "Only 1 day of usage data — not enough to conclude.") : @tr("index_low_confidence" => "Only {0} days of usage data — not enough to conclude.", AdminUi.low-days); }
+    if AdminUi.replica-host != "": Note { text: @tr("index_replica_note" => "Uses are counted on {0} only — reads served by secondaries are not visible.", AdminUi.replica-host); }
+    if AdminUi.sharded: Note { text: @tr("index_sharded_note" => "Uses are summed across all shards."); }
 
     if AdminUi.create-open: Rectangle {
         background: Theme.bg;
@@ -71,6 +136,7 @@ component IndexesTab inherits VerticalLayout {
         border-color: Theme.border;
         VerticalLayout {
             padding: 0.5 * Theme.rem;
+            padding-left: 0.75 * Theme.rem;
             spacing: 0.375 * Theme.rem;
             for f[i] in AdminUi.create-fields: HorizontalLayout {
                 spacing: 0.375 * Theme.rem;
@@ -133,36 +199,63 @@ component IndexesTab inherits VerticalLayout {
         }
     }
 
+    // Columns: the ref 13 shares of the auto-sized 0.6.0 table.
+    property <length> w: self.width;
+    property <[float]> cols: [0.2247, 0.3311, 0.0684, 0.0828, 0.0608, 0.1157];
+    Rectangle { height: 1px; background: Theme.border; }
     HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        Head { width: 18%; text: @tr("index_panel_col_name" => "Name"); }
-        Head { width: 20%; text: @tr("index_panel_col_keys" => "Keys"); }
-        Head { width: 12%; text: @tr("index_panel_col_flags" => "Flags"); }
-        Head { width: 10%; text: @tr("index_col_size" => "Size"); }
-        Head { width: 8%; text: @tr("index_col_uses" => "Uses"); }
-        Head { horizontal-stretch: 1; text: @tr("index_col_status" => "Status"); }
+        height: 1.5625 * Theme.rem;
+        IxCell { width: root.w * root.cols[0]; Head { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; text: @tr("index_panel_col_name" => "Name"); } }
+        IxCell { width: root.w * root.cols[1]; Head { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; text: @tr("index_panel_col_keys" => "Keys"); } }
+        IxCell { width: root.w * root.cols[2]; Head { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; text: @tr("index_panel_col_flags" => "Flags"); } }
+        IxCell { width: root.w * root.cols[3]; Head { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; horizontal-alignment: right; text: @tr("index_col_size" => "Size"); } }
+        IxCell { width: root.w * root.cols[4]; Head { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; horizontal-alignment: right; text: @tr("index_col_uses" => "Uses"); } }
+        IxCell { width: root.w * root.cols[5]; Head { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; text: @tr("index_col_status" => "Status"); } }
+        IxCell { horizontal-stretch: 1; }
     }
     ListView {
         vertical-stretch: 1;
-        for r[i] in AdminUi.index-rows: Rectangle {
-            background: r.highlight ? Theme.warn-bg : transparent;
-            HorizontalLayout {
-                spacing: 0.5 * Theme.rem;
-                min-height: 2 * Theme.rem;
-                Cell { width: 18%; text: r.name; color: r.hidden ? Theme.muted : Theme.fg; }
-                Cell { width: 20%; text: r.keys; }
-                Cell { width: 12%; text: r.flags; color: Theme.muted; }
-                VerticalLayout {
-                    width: 10%;
-                    alignment: center;
-                    Cell { text: r.size; }
-                    if r.size-ratio > 0: HorizontalLayout { alignment: start; Rectangle { height: 3px; width: 5 * Theme.rem * max(0.02, r.size-ratio); background: Theme.accent; } }
+        for r[i] in AdminUi.index-rows: HorizontalLayout {
+            height: r.redundant != "" ? 2.875 * Theme.rem : 2 * Theme.rem;
+            property <color> fg: r.hidden ? Theme.muted : Theme.fg;
+            property <color> tint: r.highlight ? Theme.warn.with-alpha(0.06) : transparent;
+            IxCell { width: root.w * root.cols[0]; background: tint; Cell { x: 0.5 * Theme.rem; y: 0.25 * Theme.rem; height: Theme.font-size * 1.3; width: parent.width - 1 * Theme.rem; text: r.name; color: fg; } }
+            IxCell { width: root.w * root.cols[1]; background: tint; Cell { x: 0.5 * Theme.rem; y: 0.25 * Theme.rem; height: Theme.font-size * 1.3; width: parent.width - 1 * Theme.rem; text: r.keys; color: fg; font-family: Theme.mono; } }
+            IxCell { width: root.w * root.cols[2]; background: tint; Cell { x: 0.5 * Theme.rem; y: 0.25 * Theme.rem; height: Theme.font-size * 1.3; width: parent.width - 1 * Theme.rem; text: r.flags; color: fg; } }
+            IxCell {
+                width: root.w * root.cols[3];
+                background: tint;
+                Cell { x: 0.5 * Theme.rem; y: 0.25 * Theme.rem; height: Theme.font-size * 1.3; width: parent.width - 1 * Theme.rem; text: r.size; color: fg; horizontal-alignment: right; }
+                // `.bar`: 0.1875rem under the size, accent 15 % track, the share filled from the right.
+                if r.size-ratio > 0: Rectangle {
+                    x: 0.5 * Theme.rem;
+                    y: 0.25 * Theme.rem + Theme.font-size * 1.3 + 3px;
+                    width: parent.width - 1 * Theme.rem;
+                    height: 3px;
+                    border-radius: 2px;
+                    background: Theme.accent.with-alpha(0.15);
+                    Rectangle {
+                        x: parent.width - self.width;
+                        width: parent.width * max(0.02, r.size-ratio);
+                        border-radius: 2px;
+                        background: Theme.accent;
+                    }
                 }
-                Cell { width: 8%; text: r.uses; }
+            }
+            IxCell { width: root.w * root.cols[4]; background: tint; Cell { x: 0.5 * Theme.rem; y: 0.25 * Theme.rem; height: Theme.font-size * 1.3; width: parent.width - 1 * Theme.rem; text: r.uses; color: fg; horizontal-alignment: right; } }
+            IxCell {
+                width: root.w * root.cols[5];
+                background: tint;
                 VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
+                    padding-left: 0.5 * Theme.rem;
+                    padding-right: 0.5 * Theme.rem;
+                    padding-top: 0.25 * Theme.rem;
+                    padding-bottom: 0.25 * Theme.rem;
+                    alignment: start;
                     Cell {
+                        font-size: Theme.font-size * 12 / 13;
+                        font-weight: r.status == "unused" || r.status == "rare" ? 600 : Theme.fw;
+                        color: r.status == "unused" || r.status == "rare" ? Theme.warn-fg : r.status == "hidden" ? Theme.accent : r.status == "inUse" ? Theme.fg : Theme.muted;
                         text: r.status == "inUse" ? @tr("index_status_inUse" => "In use")
                             : r.status == "rare" ? @tr("index_status_rare" => "Rarely used")
                             : r.status == "unused" ? @tr("index_status_unused" => "Unused")
@@ -172,17 +265,33 @@ component IndexesTab inherits VerticalLayout {
                             : r.status == "protectedTtl" ? @tr("index_status_protectedTtl" => "Deletes expired documents (TTL)")
                             : @tr("index_status_protectedShardKey" => "Shard key");
                     }
-                    if r.redundant != "": Text { text: @tr("index_redundant" => "May be redundant: covered by {0}", r.redundant); color: Theme.warn-fg; font-size: Theme.font-size * 0.85; }
+                    if r.redundant != "": Text { text: @tr("index_redundant" => "May be redundant: covered by {0}", r.redundant); color: Theme.muted; font-size: Theme.font-size * 11 / 13; wrap: word-wrap; }
                 }
-                if r.can-hide: Button {
-                    text: r.hidden ? @tr("index_unhide" => "Unhide") : @tr("index_hide" => "Hide");
-                    clicked => { AdminUi.hide(i); }
-                }
-                Button {
-                    text: @tr("index_panel_drop" => "Drop");
-                    enabled: r.can-drop;
-                    accessible-label: @tr("index_panel_drop" => "Drop") + " " + r.name;
-                    clicked => { AdminUi.drop(i); }
+            }
+            // `td.act`: plain text buttons, Drop in `--error`.
+            IxCell {
+                horizontal-stretch: 1;
+                background: tint;
+                HorizontalLayout {
+                    padding-left: 0.5 * Theme.rem;
+                    padding-top: 0.25 * Theme.rem;
+                    alignment: start;
+                    spacing: 0.5 * Theme.rem;
+                    if r.can-hide: LinkButton {
+                        height: Theme.font-size * 1.3;
+                        text: r.hidden ? @tr("index_unhide" => "Unhide") : @tr("index_hide" => "Hide");
+                        fg: Theme.fg;
+                        clicked => { AdminUi.hide(i); }
+                    }
+                    LinkButton {
+                        height: Theme.font-size * 1.3;
+                        text: @tr("index_panel_drop" => "Drop");
+                        enabled: r.can-drop;
+                        fg: Theme.error;
+                        disabled-fg: Theme.surface1;
+                        accessible-label: @tr("index_panel_drop" => "Drop") + " " + r.name;
+                        clicked => { AdminUi.drop(i); }
+                    }
                 }
             }
         }
@@ -260,32 +369,48 @@ component SearchTab inherits VerticalLayout {
     }
 }
 
+// 0.6.0 SchemaPanel: `.bar` (0.75rem gap, 0.625rem under), `table.schema` (th 500 `--th-fg`, td mono,
+// 0.25rem 0.75rem 0.25rem 0, row rules); column shares of ref 13.
 component SchemaTab inherits VerticalLayout {
-    spacing: 0.5 * Theme.rem;
+    property <length> w: self.width;
     HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
+        spacing: 0.75 * Theme.rem;
         alignment: start;
-        Text { text: @tr("schema_panel_sample_size_label" => "Sample size"); color: Theme.muted; vertical-alignment: center; }
-        LineEdit { width: 6 * Theme.rem; text <=> AdminUi.sample-size; input-type: number; accessible-label: @tr("schema_panel_sample_size_label" => "Sample size"); accepted => { AdminUi.resample(); } }
-        Button { text: @tr("schema_panel_resample" => "Re-sample"); enabled: !AdminUi.loading; clicked => { AdminUi.resample(); } }
+        padding-bottom: 0.625 * Theme.rem;
+        Text { text: @tr("schema_panel_sample_size_label" => "Sample size"); color: Theme.fg; vertical-alignment: center; }
+        MiniInput {
+            width: 4.375 * Theme.rem;
+            text <=> AdminUi.sample-size;
+            input-type: number;
+            placeholder: @tr("schema_panel_sample_size_label" => "Sample size");
+            accepted => { AdminUi.resample(); }
+        }
+        BarButton { text: @tr("schema_panel_resample" => "Re-sample"); enabled: !AdminUi.loading; clicked => { AdminUi.resample(); } }
         if AdminUi.sampled >= 0: Text { text: @tr("schema_panel_sampled_docs" => "sampled {0} docs", AdminUi.sampled); color: Theme.muted; vertical-alignment: center; }
     }
     HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        Head { width: 45%; text: @tr("schema_panel_col_field" => "Field"); }
-        Head { width: 20%; text: @tr("schema_panel_col_type" => "Type"); }
-        Head { width: 15%; text: @tr("schema_panel_col_presence" => "Presence"); }
-        Head { horizontal-stretch: 1; text: @tr("schema_panel_col_mixed" => "Mixed"); }
+        height: 1.5625 * Theme.rem;
+        Head { width: root.w * 0.382; text: @tr("schema_panel_col_field" => "Field"); color: Theme.th-fg; font-weight: 500; vertical-alignment: center; }
+        Head { width: root.w * 0.247; text: @tr("schema_panel_col_type" => "Type"); color: Theme.th-fg; font-weight: 500; vertical-alignment: center; }
+        Head { width: root.w * 0.214; text: @tr("schema_panel_col_presence" => "Presence"); color: Theme.th-fg; font-weight: 500; vertical-alignment: center; }
+        Head { horizontal-stretch: 1; text: @tr("schema_panel_col_mixed" => "Mixed"); color: Theme.th-fg; font-weight: 500; vertical-alignment: center; }
     }
+    Rectangle { height: 1px; background: Theme.cell-border; }
     ListView {
         vertical-stretch: 1;
-        for r in AdminUi.schema-rows: HorizontalLayout {
-            spacing: 0.5 * Theme.rem;
-            height: 1.75 * Theme.rem;
-            Cell { width: 45%; text: r.path; }
-            Cell { width: 20%; text: r.type; color: Theme.accent; }
-            Cell { width: 15%; text: r.presence; }
-            Cell { horizontal-stretch: 1; text: r.mixed ? @tr("common_yes" => "yes") : ""; }
+        for r in AdminUi.schema-rows: Rectangle {
+            height: 1.625 * Theme.rem;
+            HorizontalLayout {
+                Cell { width: root.w * 0.382; text: r.path; color: Theme.text-strong; font-family: Theme.mono; }
+                HorizontalLayout {
+                    width: root.w * 0.247;
+                    alignment: start;
+                    TypeBadge { y: (parent.height - self.height) / 2; type: r.type; }
+                }
+                Cell { width: root.w * 0.214; text: r.presence; font-family: Theme.mono; }
+                Cell { horizontal-stretch: 1; text: r.mixed ? @tr("common_yes" => "yes") : ""; font-family: Theme.mono; }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row-divider; }
         }
     }
 }
@@ -303,8 +428,8 @@ component Flag inherits Rectangle {
     accessible-checked: root.checked;
     accessible-action-default => { root.toggled(!root.checked); }
     row := HorizontalLayout {
-        spacing: 0.25 * Theme.rem;
-        Text { text: root.checked ? "☑" : "☐"; color: Theme.fg; vertical-alignment: center; }
+        spacing: 0.375 * Theme.rem;
+        TinyCheck { y: (parent.height - self.height) / 2; accessible-role: none; checked: root.checked; label: root.text; toggled(on) => { root.toggled(on); } }
         Text { text: root.text; color: Theme.fg; vertical-alignment: center; }
     }
     TouchArea { clicked => { root.toggled(!root.checked); } }
@@ -347,7 +472,7 @@ component SchemaTreeItem inherits Rectangle {
         padding-right: 0.5 * Theme.rem;
         spacing: 0.5 * Theme.rem;
         Text { text: root.name; color: Theme.fg; font-weight: root.selected ? 600 : 400; vertical-alignment: center; overflow: elide; }
-        Text { text: root.types; color: Theme.muted; font-family: "monospace"; vertical-alignment: center; overflow: elide; }
+        Text { text: root.types; color: Theme.muted; font-family: Theme.mono; vertical-alignment: center; overflow: elide; }
         if root.required: Text { text: "*"; color: Theme.error; vertical-alignment: center; }
         Rectangle { horizontal-stretch: 1; }
     }
@@ -356,20 +481,39 @@ component SchemaTreeItem inherits Rectangle {
 component InfoTab inherits ScrollView {
     // lumio_domain::json_schema_model::BSON_TYPES, in order (the type flags of the validator tree).
     property <[string]> bson-types: ["objectId", "string", "int", "long", "double", "decimal", "bool", "date", "object", "array", "binData", "null", "timestamp", "regex"];
+    // 0.6.0 CollectionInfoPanel: `h3` 1rem above (none on the first), 0.375rem below.
     VerticalLayout {
-        spacing: 0.5 * Theme.rem;
+        alignment: start;
         padding-right: 0.75 * Theme.rem;
-        Head { text: @tr("collection_info_storage_heading" => "Storage"); }
+        H3 { text: @tr("collection_info_storage_heading" => "Storage"); }
+        Rectangle { height: 0.375 * Theme.rem; }
         InfoTable { rows: AdminUi.storage; }
-        if AdminUi.index-sizes.length > 0: Head { text: @tr("collection_info_index_sizes_heading" => "Index sizes"); }
-        if AdminUi.index-sizes.length > 0: InfoTable { rows: AdminUi.index-sizes; }
-        Head { text: @tr("collection_info_options_heading" => "Options & validator"); }
-        InfoTable { rows: AdminUi.options; }
+        if AdminUi.index-sizes.length > 0: VerticalLayout {
+            padding-top: 1 * Theme.rem;
+            H3 { text: @tr("collection_info_index_sizes_heading" => "Index sizes"); }
+            Rectangle { height: 0.375 * Theme.rem; }
+            InfoTable { rows: AdminUi.index-sizes; key-width: 11.4375 * Theme.rem; }
+        }
+        Rectangle { height: 1 * Theme.rem; }
+        H3 { text: @tr("collection_info_options_heading" => "Options & validator"); }
+        Rectangle { height: 0.375 * Theme.rem; }
+        InfoTable { rows: AdminUi.options; key-width: 7.5625 * Theme.rem; }
         if !AdminUi.validator-open && AdminUi.validator-json == "": Text { text: @tr("collection_info_no_validator" => "No validator"); color: Theme.muted; }
-        if !AdminUi.validator-open && AdminUi.validator-json != "": TextEdit { height: 8 * Theme.rem; read-only: true; text: AdminUi.validator-json; }
+        // `pre`: zebra background, `--bg` border, radius, 0.625rem padding, mono.
+        if !AdminUi.validator-open && AdminUi.validator-json != "": Rectangle {
+            background: Theme.panel;
+            border-width: 1px;
+            border-color: Theme.bg;
+            border-radius: Theme.radius;
+            VerticalLayout {
+                padding: 0.625 * Theme.rem;
+                TextInput { text: AdminUi.validator-json; read-only: true; single-line: false; wrap: word-wrap; color: Theme.fg; font-family: Theme.mono; selection-background-color: Theme.text-selection; }
+            }
+        }
         if !AdminUi.validator-open: HorizontalLayout {
             alignment: start;
-            Button { text: @tr("collection_info_edit_validator" => "Edit validator…"); clicked => { AdminUi.edit-validator(); } }
+            padding-top: 0.5 * Theme.rem;
+            BarButton { text: @tr("collection_info_edit_validator" => "Edit validator…"); clicked => { AdminUi.edit-validator(); } }
         }
         if AdminUi.validator-open: VerticalLayout {
             spacing: 0.375 * Theme.rem;
@@ -505,52 +649,60 @@ component InfoTab inherits ScrollView {
     }
 }
 
-export component CollectionAdminScreen inherits Rectangle {
-    background: Theme.backdrop;
-    TouchArea { }
-    keys := FocusScope {
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                AdminUi.close();
-                return accept;
-            }
-            reject
+// Loading / error lines of a pane.
+component PaneStatus inherits VerticalLayout {
+    spacing: 0.5 * Theme.rem;
+    if AdminUi.loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
+    if AdminUi.error.key != "" || AdminUi.error.arg != "": ErrorText { text: DocsMessages.text(AdminUi.error); }
+}
+
+// The collection page's Schema view (SchemaPanel; the view is picked in the panel header).
+export component SchemaPane inherits Rectangle {
+    background: Theme.panel;
+    VerticalLayout {
+        padding-top: 0.75 * Theme.rem;
+        padding-bottom: 0.75 * Theme.rem;
+        padding-left: 1 * Theme.rem;
+        padding-right: 1 * Theme.rem;
+        spacing: 0;
+        PaneStatus { }
+        SchemaTab { vertical-stretch: 1; }
+    }
+}
+
+// The collection page's Info view (CollectionInfoPanel: storage, options, validator).
+export component InfoPane inherits Rectangle {
+    background: Theme.panel;
+    VerticalLayout {
+        padding-top: 0.75 * Theme.rem;
+        padding-bottom: 0.75 * Theme.rem;
+        padding-left: 1 * Theme.rem;
+        padding-right: 1 * Theme.rem;
+        spacing: 0;
+        PaneStatus { }
+        InfoTab { vertical-stretch: 1; }
+    }
+}
+
+// The collection page's Indexes view (IndexPanel; on Atlas also its Search indexes tab).
+export component IndexesPane inherits Rectangle {
+    background: Theme.panel;
+    property <bool> search: AdminUi.atlas && AdminUi.tab == "search";
+    // 0.6.0 IndexPanel is edge to edge (its toolbar pads); the search tab keeps the pane padding.
+    VerticalLayout {
+        padding: root.search ? 0.75 * Theme.rem : 0;
+        spacing: root.search ? 0.5 * Theme.rem : 0;
+        if AdminUi.atlas: HorizontalLayout {
+            spacing: 0.25 * Theme.rem;
+            Tab { text: @tr("view_indexes" => "Indexes"); active: !root.search; clicked => { AdminUi.tab = "indexes"; } }
+            Tab { text: @tr("index_tab_search" => "Search indexes"); active: root.search; clicked => { AdminUi.tab = "search"; } }
+            Rectangle { horizontal-stretch: 1; }
         }
+        PaneStatus { }
         Rectangle {
-            x: 2 * Theme.rem;
-            y: 1.5 * Theme.rem;
-            width: root.width - 4 * Theme.rem;
-            height: root.height - 3 * Theme.rem;
-            background: Theme.panel;
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.border;
-            clip: true;
-            TouchArea { }
-            VerticalLayout {
-                padding: 0.75 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
-                HorizontalLayout {
-                    spacing: 0.25 * Theme.rem;
-                    Text { text: AdminUi.ns; font-size: Theme.font-size * 1.15; font-weight: 600; color: Theme.fg; vertical-alignment: center; }
-                    Rectangle { width: 1 * Theme.rem; }
-                    Tab { text: @tr("view_indexes" => "Indexes"); active: AdminUi.tab == "indexes"; clicked => { AdminUi.tab = "indexes"; } }
-                    if AdminUi.atlas: Tab { text: @tr("index_tab_search" => "Search indexes"); active: AdminUi.tab == "search"; clicked => { AdminUi.tab = "search"; } }
-                    Tab { text: @tr("view_schema" => "Schema"); active: AdminUi.tab == "schema"; clicked => { AdminUi.tab = "schema"; } }
-                    Tab { text: @tr("view_info" => "Info"); active: AdminUi.tab == "info"; clicked => { AdminUi.tab = "info"; } }
-                    Rectangle { horizontal-stretch: 1; }
-                    if AdminUi.loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
-                    Button { text: @tr("common_close" => "Close"); clicked => { AdminUi.close(); } }
-                }
-                if AdminUi.error.key != "" || AdminUi.error.arg != "": ErrorText { text: DocsMessages.text(AdminUi.error); }
-                Rectangle {
-                    vertical-stretch: 1;
-                    if AdminUi.tab == "indexes": IndexesTab { }
-                    if AdminUi.tab == "search" && AdminUi.atlas: SearchTab { }
-                    if AdminUi.tab == "schema": SchemaTab { }
-                    if AdminUi.tab == "info": InfoTab { }
-                }
-            }
+            vertical-stretch: 1;
+            if !root.search: IndexesTab { }
+            if root.search: SearchTab { }
         }
     }
     if AdminUi.pending-hide != "": ConfirmDialog {
@@ -573,13 +725,10 @@ export component CollectionAdminScreen inherits Rectangle {
             color: Theme.fg;
             wrap: word-wrap;
         }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 0.5 * Theme.rem;
-            Button { text: @tr("common_cancel" => "Cancel"); clicked => { AdminUi.drop-advice = ""; } }
-            Button { text: @tr("index_drop_anyway" => "Drop anyway"); clicked => { AdminUi.drop-anyway(); } }
-            Button { text: @tr("index_hide_instead" => "Hide instead"); primary: true; clicked => { AdminUi.hide-instead(); } }
+        ModalFooter {
+            DialogButton { text: @tr("common_cancel" => "Cancel"); clicked => { AdminUi.drop-advice = ""; } }
+            DialogButton { text: @tr("index_drop_anyway" => "Drop anyway"); clicked => { AdminUi.drop-anyway(); } }
+            DialogButton { text: @tr("index_hide_instead" => "Hide instead"); primary: true; clicked => { AdminUi.hide-instead(); } }
         }
     }
-    init => { keys.focus(); }
 }

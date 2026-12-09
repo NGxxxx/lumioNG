@@ -45,7 +45,7 @@ pub fn create(ui: &AppWindow, id: u64, depth: Option<usize>, on_action: impl Fn(
     tree.set_tz_offset(crate::local_time::utc_offset_minutes);
     let h = crate::controllers::collection_tabs::row_height(ui.global::<Theme>().get_font_size());
     table.set_row_height(h);
-    tree.set_row_height(h);
+    tree.set_row_height(crate::controllers::collection_tabs::tree_row_height(h));
     let f = Rc::new(on_action);
     let g = f.clone();
     table.on_action(move |a| g(0, a.clone()));
@@ -102,6 +102,29 @@ pub fn reset_rows<S: AsRef<str>>(id: u64, rows: &[S]) {
     set_rows(id, rows, offset);
 }
 
+/// Opens the results table's inline cell editor (a new set of rows closes it).
+pub fn begin_inline_edit(id: u64, row: usize, path: &str, text: &str) {
+    if let Some(v) = get(id) {
+        v.table.begin_inline_edit(row, path, text);
+    }
+}
+
+pub fn end_inline_edit(id: u64) {
+    if let Some(v) = get(id) {
+        v.table.end_inline_edit();
+    }
+}
+
+pub fn set_inline_edit_saving(id: u64, saving: bool) {
+    if let Some(v) = get(id) {
+        v.table.set_inline_edit_saving(saving);
+    }
+}
+
+pub fn inline_edit(id: u64) -> Option<lumio_grid::InlineEdit> {
+    get(id)?.table.inline_edit()
+}
+
 /// Tree view "Expand full depth" of document `row` (0.6.0 ResultTree `expandFullDepth`).
 pub fn expand_full_depth(id: u64, row: usize) {
     if let Some(v) = get(id) {
@@ -116,8 +139,7 @@ pub fn set_search(id: u64, re: Option<Regex>) {
     install(&v);
 }
 
-/// Number of rows the views show (tests).
-#[cfg(test)]
+/// Number of rows the views show.
 pub fn row_count(id: u64) -> usize {
     get(id).map_or(0, |v| v.table.core().doc_count())
 }
@@ -131,12 +153,14 @@ pub fn show(ui: &AppWindow, id: Option<u64>) {
         let empty = DataTableGrid::new();
         g.set_table_header(empty.header_model());
         g.set_table_rows(empty.rows_model());
+        g.set_table_edit(empty.edit_model());
         return;
     };
     g.set_table_header(v.table.header_model());
     g.set_table_rows(v.table.rows_model());
     g.set_table_selected(v.table.selected_model());
     g.set_table_state(v.table.state_model());
+    g.set_table_edit(v.table.edit_model());
     g.set_tree_rows(v.tree.rows_model());
     g.set_tree_selected(v.tree.selected_model());
     g.set_tree_state(v.tree.state_model());

@@ -331,11 +331,6 @@ impl Compare {
         }
     }
 
-    /// The title detail of tab `id` ("Compare orders").
-    pub fn coll_of(&self, id: u64) -> String {
-        lock(&self.st).tabs.get(&id).map(|t| t.src.coll.clone()).unwrap_or_default()
-    }
-
     fn edit(self: &Arc<Self>, f: impl FnOnce(&mut Tab)) {
         {
             let mut st = lock(&self.st);

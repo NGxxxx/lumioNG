@@ -18,7 +18,9 @@ use regex::Regex;
 use lumio_grid::types::EventData;
 use lumio_grid::{DataJsonGrid, DataTableGrid, DataTreeGrid, DocStore, GridAction, TableLayout};
 
-use crate::AppWindow;
+use slint::ComponentHandle;
+
+use crate::{AppWindow, CollUi};
 
 /// The three result views (`CollUi.view`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,7 +106,7 @@ pub fn create(id: u64, layout: &TableLayout, sort: Vec<SortKey>, on_action: impl
     tree.set_tz_offset(crate::local_time::utc_offset_minutes);
     let h = ROW_H.with(Cell::get);
     table.set_row_height(h);
-    tree.set_row_height(h);
+    tree.set_row_height(super::collection_tabs::tree_row_height(h));
     table.set_layout(layout);
     table.set_sort(sort);
     let f = Rc::new(on_action);
@@ -189,6 +191,72 @@ pub fn set_search(id: u64, re: Option<Regex>) {
     install(id, &t);
 }
 
+/// A cell edit was written: the document with that `_id` gets the value in place (0.6.0 patched
+/// `docs[row]`), in the loaded page and in the rows shown. No reload and no re-filtering: a row that
+/// stops matching the quick search stays until the next search or page, so row indices (cursor,
+/// selection, editor) keep pointing at the same documents.
+pub fn patch_doc(id: u64, edit: &lumio_domain::pending_edits::PendingEdit) {
+    let Some(t) = get(id) else { return };
+    // Without a quick search the rows shown are the loaded page itself.
+    let filtered = !Rc::ptr_eq(&t.full.borrow(), &t.store.borrow());
+    let full = patched(&t.full.borrow(), edit).map(Rc::new);
+    if let Some(full) = &full {
+        *t.full.borrow_mut() = full.clone();
+    }
+    let shown = if filtered { patched(&t.store.borrow(), edit).map(Rc::new) } else { full };
+    let Some(shown) = shown else { return };
+    *t.store.borrow_mut() = shown.clone();
+    t.table.replace_store(shown, t.schema.borrow().as_ref(), t.depth.get());
+    t.tree_fresh.set(false);
+    t.json_fresh.set(false);
+    *t.widths.borrow_mut() = t.table.layout().widths;
+    if let Some((shown_id, view)) = SHOWN.with(Cell::get) {
+        if shown_id == id {
+            refresh_view(&t, view);
+        }
+    }
+}
+
+/// `store` with the document of `edit.id_json` rewritten (`None`: not in it).
+fn patched(store: &DocStore, edit: &lumio_domain::pending_edits::PendingEdit) -> Option<DocStore> {
+    let mut rows = Vec::with_capacity(store.len());
+    let mut hit = false;
+    for i in 0..store.len() {
+        let d = store.load(i)?;
+        if !hit && lumio_domain::docid::id_json(&d).as_deref() == Some(edit.id_json.as_str()) {
+            hit = true;
+            rows.push(serde_json::to_string(&lumio_domain::celledit::set_by_path(&d, &edit.path, edit.after.clone())).ok()?);
+        } else {
+            rows.push(store.raw(i).map_or_else(|| serde_json::to_string(&*d).unwrap_or_default(), str::to_string));
+        }
+    }
+    hit.then(|| DocStore::from_raw(&rows))
+}
+
+/// Opens the table's inline cell editor of tab `id`.
+pub fn begin_inline_edit(id: u64, row: usize, path: &str, text: &str) {
+    if let Some(t) = get(id) {
+        t.table.begin_inline_edit(row, path, text);
+    }
+}
+
+pub fn end_inline_edit(id: u64) {
+    if let Some(t) = get(id) {
+        t.table.end_inline_edit();
+    }
+}
+
+pub fn set_inline_edit_saving(id: u64, saving: bool) {
+    if let Some(t) = get(id) {
+        t.table.set_inline_edit_saving(saving);
+    }
+}
+
+/// The cell open in tab `id`'s inline editor.
+pub fn inline_edit(id: u64) -> Option<lumio_grid::InlineEdit> {
+    get(id)?.table.inline_edit()
+}
+
 fn refresh_view(t: &TabViews, view: View) {
     match view {
         View::Tree if !t.tree_fresh.get() => {
@@ -203,28 +271,39 @@ fn refresh_view(t: &TabViews, view: View) {
     }
 }
 
-/// Puts tab `id`'s models in the window (`None`: no collection tab shown).
+/// Puts view `id`'s models in `CollUi` (`None`: no Data view shown; empty models so no evicted view's
+/// rows stay referenced).
 pub fn show(ui: &AppWindow, id: Option<u64>, view: View) {
     let t = id.and_then(get);
     SHOWN.with(|s| s.set(t.as_ref().and(id).map(|i| (i, view))));
+    let g = ui.global::<CollUi>();
     let Some(t) = t else {
-        // Empty models: drop the last tab's rows.
-        let empty = DataTableGrid::new();
-        ui.set_table_header(empty.header_model());
-        ui.set_table_rows(empty.rows_model());
+        let (table, tree, json) = (DataTableGrid::new(), DataTreeGrid::new(), DataJsonGrid::new());
+        g.set_table_header(table.header_model());
+        g.set_table_rows(table.rows_model());
+        g.set_table_selected(table.selected_model());
+        g.set_table_state(table.state_model());
+        g.set_table_edit(table.edit_model());
+        g.set_tree_rows(tree.rows_model());
+        g.set_tree_selected(tree.selected_model());
+        g.set_tree_state(tree.state_model());
+        g.set_json_rows(json.rows_model());
+        g.set_json_selected(json.selected_model());
+        g.set_json_state(json.state_model());
         return;
     };
     refresh_view(&t, view);
-    ui.set_table_header(t.table.header_model());
-    ui.set_table_rows(t.table.rows_model());
-    ui.set_table_selected(t.table.selected_model());
-    ui.set_table_state(t.table.state_model());
-    ui.set_tree_rows(t.tree.rows_model());
-    ui.set_tree_selected(t.tree.selected_model());
-    ui.set_tree_state(t.tree.state_model());
-    ui.set_json_rows(t.json.rows_model());
-    ui.set_json_selected(t.json.selected_model());
-    ui.set_json_state(t.json.state_model());
+    g.set_table_header(t.table.header_model());
+    g.set_table_rows(t.table.rows_model());
+    g.set_table_selected(t.table.selected_model());
+    g.set_table_state(t.table.state_model());
+    g.set_table_edit(t.table.edit_model());
+    g.set_tree_rows(t.tree.rows_model());
+    g.set_tree_selected(t.tree.selected_model());
+    g.set_tree_state(t.tree.state_model());
+    g.set_json_rows(t.json.rows_model());
+    g.set_json_selected(t.json.selected_model());
+    g.set_json_state(t.json.state_model());
 }
 
 /// Routes a component event of the shown tab's `view`.
@@ -247,7 +326,7 @@ pub fn set_row_height(h: f32) {
     let all: Vec<Rc<TabViews>> = VIEWS.with(|v| v.borrow().values().cloned().collect());
     for t in all {
         t.table.set_row_height(h);
-        t.tree.set_row_height(h);
+        t.tree.set_row_height(super::collection_tabs::tree_row_height(h));
     }
 }
 
@@ -361,8 +440,7 @@ pub fn select_rows(id: u64, rows: &[usize]) {
     }
 }
 
-/// Rows of the tab's table (tests).
-#[cfg(test)]
+/// Rows of the tab's table.
 pub fn doc_count(id: u64) -> usize {
     get(id).map_or(0, |t| t.table.core().doc_count())
 }

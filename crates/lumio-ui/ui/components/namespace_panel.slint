@@ -1,7 +1,7 @@
 // Sidebar (port of NamespacePanel.svelte + NamespaceTree.svelte): filter box, then one block per
 // open session — header (colour, label, environment, status, manage, close) and its database /
 // collection tree. Rust flattens everything into SessionsUi.rows (controllers/sessions.rs).
-import { LineEdit, ListView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { SessionsUi, NsRow } from "../conn_ui.slint";
 import { Messages } from "../messages.slint";
@@ -10,55 +10,93 @@ import { Tooltip } from "tooltip.slint";
 import { DocsUi } from "../screens/docs/docs_ui.slint";
 import { QueryUi } from "../screens/query/query_ui.slint";
 
+// Icon-only button of the session header (0.6.0 `.session-switch` / `.session-close`): shown while the
+// header is hovered.
 component IconButton inherits Rectangle {
     in property <string> text;
+    in property <string> icon;
     in property <string> label;
+    in property <bool> shown: true;
+    in property <bool> danger;
     callback clicked();
-    width: 1.25 * Theme.rem;
+    width: (root.danger ? 1.125 : 1.25) * Theme.rem;
     height: self.width;
     border-radius: Theme.radius-sm;
-    background: area.has-hover ? Theme.menu-hover : transparent;
+    background: !area.has-hover ? transparent : root.danger ? Theme.error-bg : Theme.menu-hover;
+    opacity: root.shown || area.has-hover ? 1 : 0;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
-    Text { text: root.text; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    property <color> ink: !area.has-hover ? (root.danger ? Theme.overlay1 : Theme.muted) : root.danger ? Theme.error : Theme.fg;
+    if root.icon != "": Path {
+        width: 12px;
+        height: 12px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: root.icon;
+        stroke: root.ink;
+        stroke-width: 1.5px;
+    }
+    if root.icon == "": Text { text: root.text; color: root.ink; font-size: 0.625 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
     area := TouchArea { clicked => { root.clicked(); } }
     // Hints of the icon-only buttons.
     Tooltip { text: root.label; shown: area.has-hover; before: true; host-width: root.width; host-height: root.height; }
 }
 
-component Caret inherits Text {
+// 0.6.0 tree caret: a 9px filled triangle.
+component Caret inherits Path {
     in property <bool> open;
-    text: root.open ? "▾" : "▸";
-    color: Theme.muted;
-    width: 0.875 * Theme.rem;
-    vertical-alignment: center;
+    width: 9px;
+    height: 9px;
+    viewbox-width: 9;
+    viewbox-height: 9;
+    commands: root.open ? "M1.5 2L4.5 6L7.5 2z" : "M2 1.5L6 4.5L2 7.5z";
+    fill: Theme.muted;
 }
 
 component TreeRow inherits Rectangle {
     in property <NsRow> entry;
-    height: entry.kind == 3 ? 3 * Theme.rem : 1.75 * Theme.rem;
-    background: entry.kind == 0 && entry.active ? Theme.selected : area.has-hover && entry.kind <= 2 ? Theme.row-hover : transparent;
+    in property <int> index;
+    // 0.6.0 `.session-header` 1.875rem, tree rows 1.625rem (plus the overview's 0.125rem margins).
+    height: entry.kind == 3 ? 3 * Theme.rem : entry.kind == 0 ? 1.875 * Theme.rem : entry.kind == 5 ? 1.875 * Theme.rem : entry.kind == 4 ? 1.375 * Theme.rem : 1.625 * Theme.rem;
     accessible-role: list-item;
     accessible-label: entry.kind == 5 ? @tr("nav_overview" => "Overview") : entry.text;
     accessible-expandable: entry.kind <= 1;
     accessible-expanded: entry.expanded;
     accessible-action-default => { SessionsUi.row-clicked(root.index); }
 
-    in property <int> index;
+    // Hover / selection pill, inset like the 0.6.0 row margins; selected rows carry a 2px accent edge.
+    property <bool> selectable: entry.kind <= 2 || entry.kind == 5;
+    property <bool> selected: entry.active && entry.kind != 0;
+    pill := Rectangle {
+        x: entry.kind == 1 || entry.kind == 2 ? 0.375 * Theme.rem : 0.5 * Theme.rem;
+        y: entry.kind == 5 ? 0.125 * Theme.rem : 0;
+        width: parent.width - self.x - 0.375 * Theme.rem;
+        height: parent.height - 2 * self.y;
+        border-radius: Theme.radius;
+        background: root.selected ? Theme.menu-hover : area.has-hover && root.selectable ? Theme.hover : transparent;
+        clip: true;
+        if root.selected && entry.kind != 1: Rectangle { x: 0; width: 2px; background: Theme.accent; }
+    }
 
     area := TouchArea {
         clicked => { SessionsUi.row-clicked(root.index); }
     }
 
+    property <color> label-color: root.selected || (area.has-hover && entry.kind != 0) ? Theme.fg : Theme.subtext1;
+
     // Session header.
     if entry.kind == 0: HorizontalLayout {
+        x: pill.x;
+        width: pill.width;
         padding-left: 0.375 * Theme.rem;
         padding-right: 0.375 * Theme.rem;
         spacing: 0.375 * Theme.rem;
         Rectangle {
-            width: 0.875 * Theme.rem;
-            Caret { open: entry.expanded; }
+            width: 9px + 1px;
+            Caret { x: 0; y: (parent.height - self.height) / 2; open: entry.expanded; }
             TouchArea { clicked => { SessionsUi.toggle(root.index); } }
         }
         Rectangle {
@@ -68,59 +106,132 @@ component TreeRow inherits Rectangle {
             border-radius: self.width / 2;
             background: entry.color;
         }
-        Text { text: entry.text; color: Theme.fg; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Text { text: entry.text; color: entry.active ? Theme.fg : Theme.subtext1; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 0; }
         EnvBadge { env: entry.env; y: (parent.height - self.height) / 2; }
-        StatusDot { status: entry.status; y: (parent.height - self.height) / 2; }
+        Rectangle {
+            width: 0.875 * Theme.rem;
+            StatusDot { status: entry.status; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+        }
+        Rectangle { horizontal-stretch: 1; }
         IconButton {
             y: (parent.height - self.height) / 2;
-            text: "⇅";
+            icon: "M5 6l3-3 3 3M5 10l3 3 3-3";
             label: @tr("toolbar_session_manager" => "Session manager");
+            shown: area.has-hover;
             clicked => { SessionsUi.manage(); }
         }
         IconButton {
             y: (parent.height - self.height) / 2;
             text: "✕";
+            danger: true;
             label: @tr("namespace_panel_close_session" => "Close session");
+            shown: area.has-hover;
             clicked => { SessionsUi.close-session(root.index); }
         }
     }
 
-    // "Overview": the session's Host tab (controllers/server).
+    // "Overview": the session's host page (active = the host page is selected).
     if entry.kind == 5: HorizontalLayout {
-        padding-left: 1.25 * Theme.rem;
-        spacing: 0.375 * Theme.rem;
-        Text { text: "▤"; color: Theme.muted; vertical-alignment: center; }
-        Text { text: @tr("nav_overview" => "Overview"); color: Theme.fg; vertical-alignment: center; overflow: elide; }
+        x: pill.x;
+        width: pill.width;
+        padding-left: 0.75 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        Path {
+            width: 13px;
+            height: 13px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M3 2.5h10a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1zM3 9.5h10a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1z";
+            stroke: Theme.overlay2;
+            stroke-width: 1.2px;
+        }
+        Text {
+            text: @tr("nav_overview" => "Overview");
+            color: root.label-color;
+            font-weight: root.selected ? 500 : Theme.fw;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
     }
 
     // Database.
     if entry.kind == 1: HorizontalLayout {
-        padding-left: 1.25 * Theme.rem;
-        spacing: 0.375 * Theme.rem;
-        Caret { open: entry.expanded; }
-        Text { text: entry.text; color: Theme.fg; vertical-alignment: center; overflow: elide; }
+        x: pill.x;
+        width: pill.width;
+        padding-left: 0.75 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        Caret { y: (parent.height - self.height) / 2; open: entry.expanded; }
+        Rectangle { width: 0.1875 * Theme.rem; }
+        Path {
+            width: 15px;
+            height: 15px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M3 3.5a5 2 0 1 0 10 0a5 2 0 1 0-10 0M3 3.5v9c0 1.1 2.2 2 5 2s5-.9 5-2v-9M3 8c0 1.1 2.2 2 5 2s5-.9 5-2";
+            stroke: Theme.overlay2;
+            stroke-width: 1px;
+        }
+        Rectangle { width: 0.3125 * Theme.rem; }
+        Text {
+            text: entry.text;
+            color: root.selected ? Theme.fg : Theme.subtext1;
+            font-weight: root.selected ? 500 : Theme.fw;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        // 0.6.0 `.db-size` placeholder.
+        Text { text: "—"; color: Theme.overlay1; font-size: 0.6875 * Theme.rem; vertical-alignment: center; }
     }
 
     // Collection.
     if entry.kind == 2: HorizontalLayout {
-        padding-left: 2.75 * Theme.rem;
-        Text { text: entry.text; color: entry.active ? Theme.accent : Theme.fg; vertical-alignment: center; overflow: elide; }
+        x: pill.x;
+        width: pill.width;
+        padding-left: 2 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
+        Path {
+            width: 14px;
+            height: 14px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M3 3h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM2 6h12M6 6v7";
+            stroke: Theme.overlay2;
+            stroke-width: 0.9px;
+        }
+        Rectangle { width: 0.3125 * Theme.rem; }
+        Text {
+            text: entry.text;
+            color: root.label-color;
+            font-weight: root.selected ? 500 : Theme.fw;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
     }
 
     // Error line of a session's tree.
-    if entry.kind == 3: HorizontalLayout {
-        padding-left: 1.25 * Theme.rem;
-        padding-right: 0.5 * Theme.rem;
-        Text { text: Messages.text(entry.msg); color: Theme.error; wrap: word-wrap; vertical-alignment: center; }
+    if entry.kind == 3: Rectangle {
+        background: Theme.error-bg;
+        HorizontalLayout {
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            Text { text: Messages.text(entry.msg); color: Theme.error; wrap: word-wrap; vertical-alignment: center; }
+        }
     }
 
     // Footer: counts.
     if entry.kind == 4: HorizontalLayout {
-        padding-left: 1.25 * Theme.rem;
+        padding-left: 0.5 * Theme.rem;
         Text {
             text: @tr("namespace_tree_footer" => "{0} databases · {1} collections", entry.n1, entry.n2);
             color: Theme.muted;
-            font-size: Theme.font-size * 0.85;
+            font-size: 0.6875 * Theme.rem;
             vertical-alignment: center;
         }
     }
@@ -197,31 +308,72 @@ component TreeRow inherits Rectangle {
 
 export component NamespacePanel inherits VerticalLayout {
     property <string> query;
-    padding: 0.5 * Theme.rem;
-    spacing: 0.5 * Theme.rem;
 
-    HorizontalLayout {
-        spacing: 0.25 * Theme.rem;
-        LineEdit {
-            text <=> root.query;
-            placeholder-text: @tr("namespace_panel_filter_placeholder" => "Filter collections…");
-            edited(t) => { SessionsUi.filter-changed(t); }
-            key-pressed(event) => {
-                if event.text == Key.Escape {
-                    root.query = "";
-                    SessionsUi.filter-changed("");
-                    return accept;
+    // 0.6.0 `.ns-search`: icon, borderless input, "×" while there is text.
+    Rectangle {
+        height: 1.75 * Theme.rem + 0.625 * Theme.rem;
+        Rectangle {
+            x: 0.5 * Theme.rem;
+            y: 0.25 * Theme.rem;
+            width: parent.width - 0.875 * Theme.rem;
+            height: 1.75 * Theme.rem;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: input.has-focus ? Theme.accent : Theme.border;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding-left: 0.5 * Theme.rem;
+                padding-right: 0.5 * Theme.rem;
+                spacing: 0.375 * Theme.rem;
+                Path {
+                    width: 13px;
+                    height: 13px;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 16;
+                    viewbox-height: 16;
+                    commands: "M2.8 7a4.2 4.2 0 1 0 8.4 0a4.2 4.2 0 1 0-8.4 0M10.2 10.2L14 14";
+                    stroke: Theme.muted;
+                    stroke-width: 1.3px;
                 }
-                reject
-            }
-        }
-        if root.query != "": IconButton {
-            y: (parent.height - self.height) / 2;
-            text: "×";
-            label: @tr("namespace_panel_clear_filter" => "Clear filter");
-            clicked => {
-                root.query = "";
-                SessionsUi.filter-changed("");
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if root.query == "": Text {
+                        width: parent.width;
+                        text: @tr("namespace_panel_filter_placeholder" => "Filter collections…");
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    input := TextInput {
+                        width: parent.width;
+                        height: parent.height;
+                        text <=> root.query;
+                        color: Theme.fg;
+                        selection-background-color: Theme.text-selection;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accessible-label: @tr("namespace_panel_filter_placeholder" => "Filter collections…");
+                        edited => { SessionsUi.filter-changed(self.text); }
+                        key-pressed(event) => {
+                            if event.text == Key.Escape {
+                                root.query = "";
+                                SessionsUi.filter-changed("");
+                                self.clear-focus();
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                }
+                if root.query != "": Rectangle {
+                    width: 1 * Theme.rem;
+                    accessible-role: button;
+                    accessible-label: @tr("namespace_panel_clear_filter" => "Clear filter");
+                    accessible-action-default => { root.clear(); }
+                    Text { text: "×"; color: clear-area.has-hover ? Theme.subtext1 : Theme.overlay1; font-size: 0.875 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
+                    clear-area := TouchArea { clicked => { root.clear(); } }
+                    Tooltip { text: @tr("namespace_panel_clear_filter" => "Clear filter"); shown: clear-area.has-hover; before: true; host-width: parent.width; host-height: parent.height; }
+                }
             }
         }
     }
@@ -232,5 +384,10 @@ export component NamespacePanel inherits VerticalLayout {
             entry: row;
             index: i;
         }
+    }
+
+    function clear() {
+        root.query = "";
+        SessionsUi.filter-changed("");
     }
 }

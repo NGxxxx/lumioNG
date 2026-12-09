@@ -33,6 +33,17 @@ export struct GridPalette {
     container-fg: color,
     font-size: length,
     mono-font: string,
+    // 0.6.0 ResultGrid: column-name badge, row numbers, row divider, `status` pills (hue = text,
+    // background = the hue at 14 % / red 10 %; neutral = pill-fg on pill-bg).
+    badge-fg: color,
+    rownum-fg: color,
+    divider: color,
+    pill-fg: color,
+    pill-bg: color,
+    green: color,
+    yellow: color,
+    blue: color,
+    red: color,
 }
 
 // Defaults = the app's dark theme (Theme globals of lumio-app), so a preview looks right.
@@ -44,11 +55,13 @@ global GridDefaults {
         str-fg: #edeef0, num-fg: #edeef0, bool-fg: #edeef0, date-fg: #edeef0,
         null-fg: #64686f, missing-fg: #4a4d53, oid-fg: #a4a9b2, container-fg: #a4a9b2,
         font-size: 13px, mono-font: "",
+        badge-fg: #8d929a, rownum-fg: #7c818a, divider: #1c1d21, pill-fg: #a4a9b2, pill-bg: #1f2125,
+        green: #4fc28f, yellow: #e2b341, blue: #8b8ff8, red: #eb6a6a,
     };
 }
 
 // Kind codes produced by the glue (`types::kind`): 0 other, 1 string, 2 number, 3 bool, 4 date,
-// 5 null, 6 missing, 7 objectId, 8 object/array.
+// 5 null, 6 missing, 7 objectId, 8 object/array, 9-13 `status` pill (neutral, green, yellow, blue, red).
 global GridFns {
     public pure function kind-color(p: GridPalette, k: int) -> color {
     if k == 1 { return p.str-fg; }
@@ -59,7 +72,28 @@ global GridFns {
     if k == 6 { return p.missing-fg; }
     if k == 7 { return p.oid-fg; }
     if k == 8 { return p.container-fg; }
+    if k == 9 { return p.pill-fg; }
+    if k == 10 { return p.green; }
+    if k == 11 { return p.yellow; }
+    if k == 12 { return p.blue; }
+    if k == 13 { return p.red; }
     return p.fg;
+    }
+
+    public pure function pill-bg(p: GridPalette, k: int) -> color {
+        if k == 9 { return p.pill-bg; }
+        return GridFns.kind-color(p, k).with-alpha(k == 13 ? 0.10 : 0.14);
+    }
+
+    // 0.6.0 `.cell`: strings in the UI font at the body size, the rest mono at 0.78125rem,
+    // object / array previews at 0.75rem.
+    public pure function cell-font(p: GridPalette, k: int) -> string {
+        return k == 1 || k == 6 || k >= 9 ? "" : p.mono-font;
+    }
+    public pure function cell-size(p: GridPalette, k: int) -> length {
+        if k == 1 || k == 6 { return p.font-size; }
+        if k == 8 { return p.font-size * 12 / 13; }
+        return p.font-size * 12.5 / 13;
     }
 
     // Modifier bitfield used in events: 1 ctrl, 2 shift, 4 alt, 8 meta.
@@ -84,12 +118,26 @@ component GridCell inherits Rectangle {
     in property <string> follow-label;
     // x / y: window position of the button's bottom-left corner (the reference menu opens there).
     callback follow(x: length, y: length);
+    // The inline editor (0.6.0 `celledit`) on this cell: an IME-capable TextInput started from
+    // `edit-text`; Enter commits (mods: Ctrl / Cmd = stay), Escape cancels, focus loss reports.
+    in property <bool> editing;
+    in property <string> edit-text;
+    in property <bool> edit-saving;
+    in property <string> edit-error;
+    in property <string> edit-label;
+    in property <color> error-color;
+    callback edit-commit(text: string, mods: int);
+    callback edit-cancel();
+    callback edit-blur(text: string);
+    callback edit-edited(text: string);
+    callback edit-focus(focused: bool);
     property <bool> has-follow: show-follow && data.follow;
     property <length> follow-right: data.kind == 7 ? 38px : 19px;
     x: data.pinned ? data.x + pin-shift : data.x;
     width: data.w;
-    background: data.pending ? colors.pending-bg : data.pinned ? (row-selected ? colors.selected : colors.bg) : transparent;
-    Rectangle {
+    background: data.pending ? colors.pending-bg : data.pinned ? (row-selected ? colors.selected : colors.header-bg) : transparent;
+    // 0.6.0: body cells have no vertical rule; a pinned column keeps its edge.
+    if data.pinned: Rectangle {
         x: parent.width - 1px;
         width: 1px;
         background: colors.border;
@@ -103,17 +151,36 @@ component GridCell inherits Rectangle {
         border-width: 1px;
         border-color: colors.accent;
     }
-    Text {
-        x: 6px;
-        width: parent.width - 12px;
+    if data.kind < 9: Text {
+        x: 12px;
+        width: parent.width - 24px;
         text: data.text;
         overflow: elide;
         vertical-alignment: center;
         horizontal-alignment: data.right ? right : left;
         color: GridFns.kind-color(colors, data.kind);
         font-italic: data.kind == 5;
-        font-size: colors.font-size;
-        font-family: data.kind == 1 || data.kind == 6 ? "" : colors.mono-font;
+        font-size: GridFns.cell-size(colors, data.kind);
+        font-family: GridFns.cell-font(colors, data.kind);
+    }
+    // `.pill`: 0.0625rem 0.5rem padding, 0.5625rem radius, 0.6875rem / 500, 0.75rem from the cell edge.
+    if data.kind >= 9: Rectangle {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        width: min(pill.preferred-width + 16px, parent.width - 24px);
+        height: pill.preferred-height + 2px;
+        border-radius: 9px;
+        background: GridFns.pill-bg(colors, data.kind);
+        pill := Text {
+            x: 8px;
+            width: parent.width - 16px;
+            text: data.text;
+            overflow: elide;
+            color: GridFns.kind-color(colors, data.kind);
+            font-size: colors.font-size * 11 / 13;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
     }
     if data.kind == 7 && (root.row-hover || copy-ta.has-hover): Rectangle {
         x: parent.width - self.width - 3px;
@@ -163,6 +230,86 @@ component GridCell inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.follow(self.absolute-position.x + 3px, self.absolute-position.y + (self.height + 16px) / 2); }
     }
+    if root.editing: Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        background: colors.bg;
+        border-width: 1px;
+        border-radius: 3px;
+        border-color: colors.accent;
+        FocusScope {
+            focus-on-click: false;
+            focus-on-tab-navigation: false;
+            // Before the TextInput: its single-line `accepted` fires for any Return.
+            capture-key-pressed(e) => {
+                if e.text == Key.Return {
+                    root.edit-commit(input.text, GridFns.mods-of(e.modifiers));
+                    return accept;
+                }
+                if e.text == Key.Escape {
+                    root.edit-cancel();
+                    return accept;
+                }
+                return reject;
+            }
+            input := TextInput {
+                x: 4px;
+                width: parent.width - 8px - (root.edit-saving ? 14px : 0px);
+                text: root.edit-text;
+                single-line: true;
+                read-only: root.edit-saving;
+                vertical-alignment: center;
+                color: colors.fg;
+                selection-background-color: colors.accent.with-alpha(0.38);
+                font-size: colors.font-size;
+                // 0.6.0 `.celledit`: mono whatever the value type.
+                font-family: colors.mono-font;
+                accessible-label: root.edit-label;
+                init => {
+                    self.focus();
+                    self.select-all();
+                    // `changed has-focus` may not see the focus taken during init.
+                    root.edit-focus(true);
+                }
+                edited => { root.edit-edited(self.text); }
+                changed has-focus => {
+                    root.edit-focus(self.has-focus);
+                    if !self.has-focus {
+                        root.edit-blur(self.text);
+                    }
+                }
+            }
+        }
+        if root.edit-saving: Text {
+            x: parent.width - 14px;
+            width: 12px;
+            text: "…";
+            color: colors.muted;
+            font-size: colors.font-size;
+            vertical-alignment: center;
+        }
+    }
+    // The value was refused (wrong type, server error): under the cell, over the next row.
+    if root.editing && root.edit-error != "": Rectangle {
+        y: parent.height;
+        width: max(parent.width, 220px);
+        height: err-text.preferred-height + 8px;
+        background: colors.header-bg;
+        border-width: 1px;
+        border-color: root.error-color;
+        border-radius: 3px;
+        err-text := Text {
+            x: 6px;
+            width: parent.width - 12px;
+            text: root.edit-error;
+            color: root.error-color;
+            font-size: colors.font-size * 0.9;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+    }
 }
 
 component HeaderCell inherits Rectangle {
@@ -209,24 +356,28 @@ component HeaderCell inherits Rectangle {
         background: root.dragging ? colors.selected : transparent;
         opacity: root.dragging ? 0.85 : 1;
         HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 8px;
-            spacing: 4px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 6px;
             Text {
                 text: root.data.title;
                 color: colors.header-fg;
-                font-weight: 600;
-                font-size: colors.font-size;
+                font-weight: 500;
+                font-size: colors.font-size * 12 / 13;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            if root.data.badge != "": Text {
+                text: root.data.badge;
+                color: colors.badge-fg;
+                font-size: colors.font-size * 10 / 13;
+                font-family: colors.mono-font;
                 overflow: elide;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
-            if root.data.badge != "": Text {
-                text: root.data.badge;
-                color: colors.muted;
-                font-size: colors.font-size * 0.8;
-                vertical-alignment: center;
-            }
+            if root.data.badge == "": Rectangle { horizontal-stretch: 1; }
             if root.data.sort != 0: Text {
                 text: (root.data.sort > 0 ? "↑" : "↓") + (root.data.sort-rank > 0 ? root.data.sort-rank : "");
                 color: colors.accent;
@@ -279,12 +430,29 @@ export component DataTable inherits Rectangle {
     // Shown instead of the grid while it has no columns (0.6.0 `query_result_grid_empty`); the host
     // clears it while loading.
     in property <string> empty-text;
+    // A single-row model: the cell open in the inline editor (`row` -1: none).
+    in property <[{col: int, row: int, saving: bool, text: string}]> edit;
+    // Why the typed value was refused (translated by the host), the editor's accessible label, and
+    // the colour of the refusal.
+    in property <string> edit-error;
+    in property <string> edit-label: "Edit value";
+    in property <color> error-color: #e5484d;
     // Every interaction goes through this one callback; returns whether it was handled.
     callback event(e: {col: int, h: float, kind: int, mods: int, row: int, text: string, w: float, x: float, y: float}) -> bool;
 
     property <{content-w: length, cursor-col: int, cursor-row: int, fixed-w: length, row-h: length, row-offset: int, rownum-w: length, scroll-seq: int, scroll-x: length, scroll-y: length}> st: state[0];
     property <int> scroll-seq: st.scroll-seq;
     out property <length> scroll-top: -list.content-y;
+    property <{col: int, row: int, saving: bool, text: string}> ed: edit[0];
+    property <bool> editing: edit.length > 0 && ed.row >= 0;
+    // The editor had focus: when it goes away (committed, cancelled) the grid takes focus back.
+    property <bool> editor-focused;
+    changed editing => {
+        if !root.editing && root.editor-focused {
+            root.editor-focused = false;
+            fs.focus();
+        }
+    }
     // Horizontal scrolling is done here, not by the ListView: a ListView's content width follows
     // its items' layout minimum, which proved unreliable for rows wider than the view (measured:
     // content width stayed at the view width). Rows are view-wide; cells shift by `scroll-left`.
@@ -362,11 +530,21 @@ export component DataTable inherits Rectangle {
                     }
                 }
             }
-            // Row-number corner.
+            // Row-number corner (0.6.0 `th-rownum` "#").
             Rectangle {
                 x: 0;
                 width: st.rownum-w;
                 background: colors.header-bg;
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text: "#";
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                    color: colors.muted;
+                    font-weight: 500;
+                    font-size: colors.font-size * 12 / 13;
+                }
                 Rectangle {
                     x: parent.width - 1px;
                     width: 1px;
@@ -398,6 +576,9 @@ export component DataTable inherits Rectangle {
                 height: st.row-h;
                 property <bool> sel: root.selected[i];
                 property <bool> cur: i == st.cursor-row;
+                property <bool> edit-row: root.editing && i == root.ed.row;
+                // The editor's error box overlaps the next row.
+                z: edit-row ? 1 : 0;
                 background: sel ? colors.selected : ta.has-hover ? colors.row-hover : transparent;
                 ta := TouchArea {
                     pointer-event(e) => {
@@ -445,36 +626,54 @@ export component DataTable inherits Rectangle {
                         follow(x, y) => {
                             root.emit(12, i, cells[c].col, x / 1px, y / 1px, 0, 0, 0, "");
                         }
+                        editing: row.edit-row && cells[c].col == root.ed.col;
+                        edit-text: root.ed.text;
+                        edit-saving: root.ed.saving;
+                        edit-error: root.edit-error;
+                        edit-label: root.edit-label;
+                        error-color: root.error-color;
+                        edit-commit(text, mods) => {
+                            root.emit(13, i, cells[c].col, 0, 0, 0, 0, mods, text);
+                        }
+                        edit-cancel => {
+                            root.emit(14, i, cells[c].col, 0, 0, 0, 0, 0, "");
+                        }
+                        edit-blur(text) => {
+                            root.emit(15, i, cells[c].col, 0, 0, 0, 0, 0, text);
+                        }
+                        edit-edited(text) => {
+                            root.emit(16, i, cells[c].col, 0, 0, 0, 0, 0, text);
+                        }
+                        edit-focus(f) => {
+                            root.editor-focused = f;
+                        }
                     }
                 }
+                // 0.6.0 `td-rownum`: panel background, overlay1 mono 0.6875rem, accent edge on the selection.
                 Rectangle {
                     x: 0;
                     width: st.rownum-w;
-                    background: row.sel ? colors.selected : colors.bg;
+                    background: row.sel ? colors.selected : colors.header-bg;
                     Rectangle {
                         x: 0;
-                        width: row.cur ? 2px : 0;
+                        width: row.cur || row.sel ? 2px : 0;
                         background: colors.accent;
                     }
                     Text {
-                        x: 4px;
-                        width: parent.width - 10px;
+                        x: 8px;
+                        width: parent.width - 16px;
                         text: i + 1 + st.row-offset;
                         horizontal-alignment: right;
                         vertical-alignment: center;
-                        color: colors.muted;
-                        font-size: colors.font-size * 0.85;
-                    }
-                    Rectangle {
-                        x: parent.width - 1px;
-                        width: 1px;
-                        background: colors.border;
+                        color: colors.rownum-fg;
+                        font-size: colors.font-size * 11 / 13;
+                        font-family: colors.mono-font;
                     }
                 }
                 Rectangle {
                     y: parent.height - 1px;
                     height: 1px;
-                    background: colors.border;
+                    background: colors.divider;
                 }
             }
         }
@@ -608,10 +807,12 @@ export component DataTree inherits Rectangle {
                             }
                         }
                     }
+                    // 0.6.0 ResultTree: everything mono at 0.78125rem, no row rules.
                     Text {
                         text: r.key;
                         color: r.depth == 0 ? colors.accent : colors.header-fg;
-                        font-size: colors.font-size;
+                        font-size: colors.font-size * 12.5 / 13;
+                        font-family: colors.mono-font;
                         font-weight: r.depth == 0 ? 600 : 400;
                         vertical-alignment: center;
                         overflow: elide;
@@ -622,23 +823,19 @@ export component DataTree inherits Rectangle {
                         text: r.text;
                         color: GridFns.kind-color(colors, r.kind);
                         font-italic: r.kind == 5;
-                        font-size: colors.font-size;
-                        font-family: r.kind == 1 ? "" : colors.mono-font;
+                        font-size: colors.font-size * 12.5 / 13;
+                        font-family: colors.mono-font;
                         vertical-alignment: center;
                         overflow: elide;
                         horizontal-stretch: 1;
                     }
                     Text {
                         text: r.meta;
-                        color: colors.muted;
-                        font-size: colors.font-size * 0.85;
+                        color: colors.badge-fg;
+                        font-size: colors.font-size * 10.5 / 13;
+                        font-family: colors.mono-font;
                         vertical-alignment: center;
                     }
-                }
-                Rectangle {
-                    y: parent.height - 1px;
-                    height: 1px;
-                    background: colors.border;
                 }
             }
         }

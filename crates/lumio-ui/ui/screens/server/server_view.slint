@@ -1,148 +1,18 @@
-// Server / admin tabs (controllers/server): their strip (next to the collection tabs), the shown
-// tab's content, the window-level overlays (destructive confirm) and the status-bar host text.
+// Server screens (controllers/server): the panes app.slint places (Host, GridFS, Watch, Compare), the
+// window-level overlays (destructive confirm) and the status-bar host text.
 import { Button, LineEdit } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
-import { Modal } from "../../components/modal.slint";
-import { Tooltip } from "../../components/tooltip.slint";
-import { ServerUi, ServerTab } from "server_ui.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
+import { ServerUi } from "server_ui.slint";
 import { HostView } from "host_view.slint";
 import { UsersUi, UserForm } from "users_view.slint";
 import { GridfsUi, GridfsView, GridfsPreview, GridfsDownload } from "gridfs_view.slint";
 import { WatchView } from "watch_view.slint";
 import { CompareView } from "compare_view.slint";
-import { CmdLogView, AuditView, AtlasView, CsfleView, JobsIndicator, DecryptBanner, ToolsOverlays } from "tools_view.slint";
+import { JobsIndicator, DecryptBanner, ToolsOverlays } from "tools_view.slint";
 
-export { ServerUi, JobsIndicator, DecryptBanner, ToolsOverlays }
-
-// Tab strip of the server tabs (same look as TabBar; the kind's name is translated here).
-export component ServerTabBar inherits Rectangle {
-    height: 2.25 * Theme.rem;
-    background: Theme.app-bg;
-
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.border;
-    }
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: 1px;
-        for item[i] in ServerUi.tabs: Rectangle {
-            property <string> kind-name: item.kind == "host" ? @tr("nav_overview" => "Overview") : item.kind == "gridfs" ? @tr("gridfs_tab" => "GridFS")
-                : item.kind == "watch" ? @tr("menu_watch_changes" => "Watch changes") : item.kind == "compare" ? @tr("compare_heading" => "Compare & sync")
-                : item.kind == "csfle" ? @tr("csfle_tab" => "Encryption") : item.kind == "cmdlog" ? @tr("command_log_title" => "Command log")
-                : item.kind == "audit" ? @tr("audit_title" => "Audit log") : item.kind == "atlas" ? @tr("atlas_browser_title" => "Atlas clusters") : item.kind;
-            background: i == ServerUi.active ? Theme.panel : (tab-area.has-hover ? Theme.hover : Theme.tab-inactive-bg);
-            accessible-role: tab;
-            accessible-label: tab-title.text;
-            accessible-item-selected: i == ServerUi.active;
-            accessible-action-default => { ServerUi.select(i); }
-
-            tab-area := TouchArea {
-                clicked => { ServerUi.select(i); }
-            }
-
-            HorizontalLayout {
-                padding-left: 0.75 * Theme.rem;
-                padding-right: 0.375 * Theme.rem;
-                spacing: 0.375 * Theme.rem;
-
-                Rectangle {
-                    width: 0.5 * Theme.rem;
-                    height: self.width;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: self.width / 2;
-                    background: item.color;
-                }
-
-                tab-title := Text {
-                    text: kind-name + " · " + item.title;
-                    color: i == ServerUi.active ? Theme.fg : Theme.muted;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    max-width: 16 * Theme.rem;
-                }
-
-                Rectangle {
-                    width: 1.25 * Theme.rem;
-                    height: 1.25 * Theme.rem;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: Theme.radius-sm;
-                    background: close-area.has-hover ? Theme.menu-hover : transparent;
-                    accessible-role: button;
-                    accessible-label: @tr("tab_bar_close" => "Close tab");
-                    accessible-action-default => { ServerUi.close(i); }
-
-                    Text {
-                        text: "×";
-                        color: Theme.muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    close-area := TouchArea {
-                        clicked => { ServerUi.close(i); }
-                    }
-
-                    Tooltip {
-                        text: @tr("tab_bar_close" => "Close tab");
-                        shown: close-area.has-hover;
-                        below: true;
-                        host-width: parent.width;
-                        host-height: parent.height;
-                    }
-                }
-            }
-
-            Rectangle {
-                y: parent.height - 2px;
-                height: 2px;
-                background: i == ServerUi.active ? Theme.tab-active-border : transparent;
-            }
-        }
-    }
-}
-
-// Content of the shown server tab; covers the collection / Welcome content under it.
-export component ServerView inherits Rectangle {
-    background: Theme.panel;
-    // Clicks must not reach the content underneath.
-    TouchArea { }
-    if ServerUi.kind == "host": HostView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "gridfs": GridfsView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "watch": WatchView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "compare": CompareView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "csfle": CsfleView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "cmdlog": CmdLogView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "audit": AuditView {
-        width: parent.width;
-        height: parent.height;
-    }
-    if ServerUi.kind == "atlas": AtlasView {
-        width: parent.width;
-        height: parent.height;
-    }
-}
+export { ServerUi, JobsIndicator, DecryptBanner, ToolsOverlays, HostView, GridfsView, WatchView, CompareView }
 
 // Typed file path for an export (no file dialogs, ruling 19).
 component PathPrompt inherits Modal {
@@ -158,14 +28,12 @@ component PathPrompt inherits Modal {
             accepted => { ServerUi.path-accept(); }
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { ServerUi.path-cancel(); }
         }
-        Button {
+        DialogButton {
             text: @tr("common_save" => "Save");
             primary: true;
             enabled: ServerUi.path-value != "";
@@ -193,16 +61,14 @@ component ServerConfirm inherits Modal {
             edited(t) => { root.typed = t; }
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { ServerUi.cancel-confirm(); }
         }
-        Button {
+        DialogButton {
             text: Messages.text(ServerUi.confirm-action);
-            primary: true;
+            danger: true;
             enabled: root.ok;
             clicked => { ServerUi.confirm(); }
         }
@@ -230,25 +96,5 @@ export component ServerOverlays inherits Rectangle {
     if ServerUi.confirm-open: ServerConfirm {
         width: root.width;
         height: root.height;
-    }
-}
-
-// Status-bar part: the focused session's server version and uptime.
-export component HostStatusText inherits HorizontalLayout {
-    spacing: Theme.rem;
-    if ServerUi.status-version != "": Text {
-        text: @tr("status_bar_mongodb_version" => "MongoDB {0}", ServerUi.status-version);
-        color: Theme.muted;
-        vertical-alignment: center;
-    }
-    if ServerUi.status-uptime != "": Text {
-        text: @tr("status_bar_uptime" => "Uptime: {0}", ServerUi.status-uptime);
-        color: Theme.muted;
-        vertical-alignment: center;
-    }
-    if ServerUi.status-time != "": Text {
-        text: @tr("status_bar_server_time" => "Server time: {0}", ServerUi.status-time);
-        color: Theme.muted;
-        vertical-alignment: center;
     }
 }

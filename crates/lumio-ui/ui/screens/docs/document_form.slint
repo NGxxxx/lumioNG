@@ -1,11 +1,12 @@
 // Document form (port of DocumentForm.svelte): insert / edit / duplicate one document in a field
 // tree or as JSON text (lumio-editor), with the changes Save would make, validity and field count.
-// Shown as a large window-level panel (see docs_host.slint).
+// The pane of a document work tab (app.slint); one form per tab, the shown one in DocFormUi.
 import { Button, TextEdit, ComboBox } from "std-widgets.slint";
+import { CsfleUi, CreateKeyForm } from "../server/tools_view.slint";
 import { CodeEditor } from "@lumio-editor/code_editor.slint";
 import { Theme } from "../../theme.slint";
-import { ErrorText } from "../../widgets.slint";
-import { Modal } from "../../components/modal.slint";
+import { ErrorText, LinkButton } from "../../widgets.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { DocFormUi, DocEditorUi } from "docs_ui.slint";
 import { DocsMessages } from "docs_messages.slint";
 import { TreeEditor } from "tree_editor.slint";
@@ -22,9 +23,8 @@ export component JsonPreviewDialog inherits Modal {
         read-only: true;
         font-size: Theme.font-size * 0.95;
     }
-    HorizontalLayout {
-        alignment: end;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_close" => "Close");
             primary: true;
             clicked => { root.dismiss(); }
@@ -33,14 +33,15 @@ export component JsonPreviewDialog inherits Modal {
 }
 
 // "Encrypt with key…" (EncryptValueDialog): data key + algorithm; the encrypted value replaces the
-// field in the form (nothing is written before Save). Keys are created in the Encryption tab.
+// field in the form (nothing is written before Save). A new key is created here too (CsfleUi).
 component EncryptDialog inherits Modal {
     property <int> key-index: 0;
     property <int> algorithm: 0;
+    property <bool> creating: CsfleUi.creating || (!DocFormUi.encrypt-loading && DocFormUi.encrypt-keys.length == 0);
     card-width: 30 * Theme.rem;
     title: @tr("csfle_encrypt_title" => "Encrypt field");
     dismiss => { DocFormUi.encrypt-cancel(); }
-    enter => { if DocFormUi.encrypt-keys.length > 0 && !DocFormUi.encrypt-busy { DocFormUi.encrypt-run(root.key-index, root.algorithm); } }
+    enter => { if !root.creating && !DocFormUi.encrypt-busy { DocFormUi.encrypt-run(root.key-index, root.algorithm); } }
     Text { text: @tr("csfle_encrypt_field" => "Field: {0}", DocFormUi.encrypt-path); color: Theme.fg; }
     if DocFormUi.encrypt-loading: Text { text: @tr("common_running" => "Running…"); color: Theme.muted; }
     if !DocFormUi.encrypt-loading && DocFormUi.encrypt-keys.length == 0: Text {
@@ -48,7 +49,7 @@ component EncryptDialog inherits Modal {
         color: Theme.muted;
         wrap: word-wrap;
     }
-    if DocFormUi.encrypt-keys.length > 0: HorizontalLayout {
+    if !DocFormUi.encrypt-loading && !root.creating: HorizontalLayout {
         spacing: 0.5 * Theme.rem;
         Text { text: @tr("csfle_key" => "Key"); color: Theme.muted; vertical-alignment: center; width: 7 * Theme.rem; }
         ComboBox {
@@ -58,7 +59,7 @@ component EncryptDialog inherits Modal {
             enabled: !DocFormUi.encrypt-busy;
         }
     }
-    if DocFormUi.encrypt-keys.length > 0: HorizontalLayout {
+    if !DocFormUi.encrypt-loading && !root.creating: HorizontalLayout {
         spacing: 0.5 * Theme.rem;
         Text { text: @tr("csfle_algorithm" => "Algorithm"); color: Theme.muted; vertical-alignment: center; width: 7 * Theme.rem; }
         ComboBox {
@@ -68,19 +69,26 @@ component EncryptDialog inherits Modal {
             enabled: !DocFormUi.encrypt-busy;
         }
     }
+    if !DocFormUi.encrypt-loading && !root.creating: HorizontalLayout {
+        alignment: start;
+        LinkButton { text: @tr("csfle_new_key" => "Create a new key…"); clicked => { CsfleUi.creating = true; } }
+    }
+    if !DocFormUi.encrypt-loading && root.creating: CreateKeyForm { }
+    if !DocFormUi.encrypt-loading && root.creating && DocFormUi.encrypt-keys.length > 0: HorizontalLayout {
+        alignment: start;
+        Button { text: @tr("common_cancel" => "Cancel"); enabled: !CsfleUi.busy; clicked => { CsfleUi.creating = false; } }
+    }
     if DocFormUi.encrypt-error.key != "" || DocFormUi.encrypt-error.arg != "": ErrorText { text: DocsMessages.text(DocFormUi.encrypt-error); }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
-            enabled: !DocFormUi.encrypt-busy;
+            enabled: !DocFormUi.encrypt-busy && !CsfleUi.busy;
             clicked => { DocFormUi.encrypt-cancel(); }
         }
-        Button {
+        DialogButton {
             text: @tr("csfle_encrypt_btn" => "Encrypt");
             primary: true;
-            enabled: DocFormUi.encrypt-keys.length > 0 && !DocFormUi.encrypt-busy;
+            enabled: !root.creating && DocFormUi.encrypt-keys.length > 0 && !DocFormUi.encrypt-busy;
             clicked => { DocFormUi.encrypt-run(root.key-index, root.algorithm); }
         }
     }
@@ -110,6 +118,7 @@ component SubTab inherits Rectangle {
 component JsonEditor inherits Rectangle {
     editor := CodeEditor {
         lines: DocEditorUi.lines;
+        font-family: Theme.mono;
         view: DocEditorUi.view;
         colors: DocEditorUi.colors;
         chrome: DocEditorUi.chrome;
@@ -139,18 +148,11 @@ component JsonEditor inherits Rectangle {
     }
 }
 
-export component DocumentFormScreen inherits Rectangle {
-    background: Theme.backdrop;
-
-    // Clicks outside the card do nothing (the form may hold edits).
-    TouchArea { }
+export component DocumentFormPane inherits Rectangle {
+    background: Theme.panel;
 
     keys := FocusScope {
         key-pressed(event) => {
-            if event.text == Key.Escape && !DocFormUi.saving {
-                DocFormUi.cancel();
-                return accept;
-            }
             if event.text == "s" && event.modifiers.control {
                 DocFormUi.save();
                 return accept;
@@ -158,27 +160,13 @@ export component DocumentFormScreen inherits Rectangle {
             reject
         }
 
-        card := Rectangle {
-            x: 2 * Theme.rem;
-            y: 1.5 * Theme.rem;
-            width: root.width - 4 * Theme.rem;
-            height: root.height - 3 * Theme.rem;
-            background: Theme.panel;
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000059;
-            clip: true;
-            TouchArea { }
-
+        Rectangle {
             VerticalLayout {
                 padding: 0.75 * Theme.rem;
                 spacing: 0.5 * Theme.rem;
 
                 Text {
                     text: (DocFormUi.insert-mode ? @tr("document_form_title_insert" => "New document") : @tr("document_form_title_edit" => "Edit document")) + " — " + DocFormUi.ns;
-                    font-size: Theme.font-size * 1.15;
                     font-weight: 600;
                     color: Theme.fg;
                     accessible-role: text;
@@ -255,16 +243,17 @@ export component DocumentFormScreen inherits Rectangle {
                             ? (DocFormUi.tree-valid ? @tr("document_form_status_valid" => "Valid") : @tr("document_form_status_invalid" => "Invalid")) + " · " + @tr("document_form_status_fields" => "{0} fields", DocFormUi.field-count)
                             : (DocFormUi.json-valid ? @tr("document_form_status_valid_json" => "Valid JSON") + " · " + @tr("document_form_status_fields" => "{0} fields", DocFormUi.field-count) : @tr("document_form_status_invalid_json" => "Invalid JSON"));
                     }
-                    Button {
-                        text: @tr("common_cancel" => "Cancel");
-                        enabled: !DocFormUi.saving;
-                        clicked => { DocFormUi.cancel(); }
-                    }
+                    // 0.6.0 footer: Save, then Cancel.
                     Button {
                         text: DocFormUi.saving ? @tr("document_form_saving" => "Saving…") : @tr("common_save" => "Save");
                         primary: true;
                         enabled: !DocFormUi.saving && (DocFormUi.view != "tree" || DocFormUi.tree-valid);
                         clicked => { DocFormUi.save(); }
+                    }
+                    Button {
+                        text: @tr("common_cancel" => "Cancel");
+                        enabled: !DocFormUi.saving;
+                        clicked => { DocFormUi.cancel(); }
                     }
                 }
             }

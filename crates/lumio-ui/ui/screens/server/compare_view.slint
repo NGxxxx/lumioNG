@@ -280,7 +280,7 @@ export component CompareView inherits VerticalLayout {
             }
             if CompareUi.detail-doc != "": ScrollView {
                 vertical-stretch: 1;
-                Text { text: CompareUi.detail-doc; color: Theme.fg; font-family: "monospace"; wrap: word-wrap; accessible-role: text; }
+                Text { text: CompareUi.detail-doc; color: Theme.fg; font-family: Theme.mono; wrap: word-wrap; accessible-role: text; }
             }
             if CompareUi.changes.length == 0 && CompareUi.detail-doc == "": Rectangle { vertical-stretch: 1; }
         }

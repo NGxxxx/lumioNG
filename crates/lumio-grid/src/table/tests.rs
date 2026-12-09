@@ -268,3 +268,121 @@ fn header_badge_shows_type_and_presence_below_100() {
     let id = h.iter().find(|h| h.5 == "_id").unwrap();
     assert!(!id.0.is_empty() && !id.0.contains('%'), "{}", id.0);
 }
+
+// ── inline cell editor (ResultGrid.test.ts) ─────────────────────────────────────────────────────
+
+#[test]
+fn renders_an_input_when_editing_matches_a_cell() {
+    let (g, log) = grid(3);
+    assert_eq!(g.core().edit_state().1, -1, "no editor");
+    g.begin_inline_edit(1, "name", "n1");
+    let (col, row, saving, text) = g.core().edit_state();
+    assert_eq!((col, row, saving, text.as_str()), (1, 1, false, "n1"));
+    assert_eq!(g.cursor(), (Some(1), Some("name".into())), "the edited cell is the cursor cell");
+    assert_eq!(g.edit_model().row_count(), 1);
+    assert!(log.borrow().contains(&GridAction::SelectionChanged));
+    g.end_inline_edit();
+    assert_eq!(g.core().edit_state().1, -1);
+    assert!(g.inline_edit().is_none());
+}
+
+#[test]
+fn double_click_starts_edit() {
+    let (g, log) = grid(3);
+    let x = g.core().layout().xs[1] + 5.0;
+    g.handle_event(ev(3, 2, 0, x, 0.0, 0, ""));
+    assert_eq!(log.borrow().last(), Some(&GridAction::EditCell { row: 2, path: "name".into() }));
+}
+
+#[test]
+fn ctrl_enter_commits_and_stays() {
+    let (g, log) = grid(3);
+    g.begin_inline_edit(0, "name", "n0");
+    assert!(g.handle_event(ev(16, 0, 0, 0.0, 0.0, 0, "typed")));
+    assert_eq!(g.inline_edit().unwrap().text, "typed", "edits are kept while typing");
+    assert!(g.handle_event(ev(13, 0, 0, 0.0, 0.0, 1, "x")));
+    assert_eq!(log.borrow().last(), Some(&GridAction::CommitEdit { row: 0, path: "name".into(), text: "x".into(), advance: false }));
+    assert!(g.inline_edit().is_some(), "open until the host ends it");
+    // Bare Enter asks to advance.
+    g.handle_event(ev(13, 0, 0, 0.0, 0.0, 0, "y"));
+    assert_eq!(log.borrow().last(), Some(&GridAction::CommitEdit { row: 0, path: "name".into(), text: "y".into(), advance: true }));
+    // While the host writes, keys are ignored.
+    g.set_inline_edit_saving(true);
+    assert!(g.core().edit_state().2);
+    log.borrow_mut().clear();
+    g.handle_event(ev(13, 0, 0, 0.0, 0.0, 0, "z"));
+    g.handle_event(ev(14, 0, 0, 0.0, 0.0, 0, ""));
+    assert!(log.borrow().is_empty());
+    assert!(g.inline_edit().is_some());
+}
+
+#[test]
+fn escape_and_blur_follow_the_0_6_0_cell_edit_blur_flow() {
+    let (g, log) = grid(3);
+    g.begin_inline_edit(0, "name", "n0");
+    g.handle_event(ev(14, 0, 0, 0.0, 0.0, 0, ""));
+    assert_eq!(log.borrow().last(), Some(&GridAction::CancelEdit));
+    assert!(g.inline_edit().is_none());
+    // Focus lost without a change: cancelled silently.
+    g.begin_inline_edit(0, "name", "n0");
+    g.handle_event(ev(15, 0, 0, 0.0, 0.0, 0, "n0"));
+    assert_eq!(log.borrow().last(), Some(&GridAction::CancelEdit));
+    assert!(g.inline_edit().is_none());
+    // Changed: the host asks; the editor stays.
+    g.begin_inline_edit(0, "name", "n0");
+    g.handle_event(ev(15, 0, 0, 0.0, 0.0, 0, "new"));
+    assert_eq!(log.borrow().last(), Some(&GridAction::EditBlurred { row: 0, path: "name".into(), text: "new".into() }));
+    assert!(g.inline_edit().is_some());
+    // No editor: the events are not the grid's.
+    g.end_inline_edit();
+    assert!(!g.handle_event(ev(13, 0, 0, 0.0, 0.0, 0, "x")));
+    assert!(!g.handle_event(ev(15, 0, 0, 0.0, 0.0, 0, "x")));
+}
+
+#[test]
+fn ctrl_c_while_editing_does_not_copy_rows() {
+    let (g, log) = grid(3);
+    g.select_rows([0, 1]);
+    g.begin_inline_edit(0, "name", "n0");
+    log.borrow_mut().clear();
+    assert!(!g.handle_event(ev(9, 0, 0, 0.0, 0.0, 1, "c")), "left to the input");
+    assert!(!g.handle_event(ev(9, 0, 0, 0.0, 0.0, 0, &key(Key::DownArrow))));
+    assert!(log.borrow().is_empty());
+    g.end_inline_edit();
+    g.handle_event(ev(9, 0, 0, 0.0, 0.0, 1, "c"));
+    assert!(matches!(log.borrow().last(), Some(GridAction::Copy(_))));
+}
+
+#[test]
+fn a_new_page_ends_the_edit_a_rewritten_page_keeps_it() {
+    let (g, _) = grid(3);
+    g.begin_inline_edit(2, "age", "2");
+    let mut rewritten: Vec<Doc> = docs(3).to_vec();
+    rewritten[2].insert("age".into(), json!({"$numberInt": "9"}));
+    g.replace_store(Rc::new(DocStore::from_docs(Rc::new(rewritten))), None, None);
+    assert_eq!(g.inline_edit().map(|e| e.row), Some(2), "kept");
+    assert_eq!(g.cursor().0, Some(2), "cursor kept");
+    assert_eq!(g.copy_value(2, "age").as_deref(), Some("9"));
+    g.set_docs(docs(3), None, None);
+    assert!(g.inline_edit().is_none(), "row indices of the old page");
+}
+
+#[test]
+fn the_edited_column_stays_in_the_column_window() {
+    let wide: Vec<Doc> = (0..3).map(|i| serde_json::Value::Object((0..60).map(|c| (format!("f{c}"), json!(i))).collect()).as_object().unwrap().clone()).collect();
+    let g = DataTableGrid::new();
+    g.set_docs(Rc::new(wide), None, None);
+    g.handle_event(ev(1, 0, 0, 0.0, 0.0, 0, ""));
+    g.begin_inline_edit(0, "f50", "0");
+    let col = g.core().layout().index_of("f50").unwrap();
+    assert!(g.core().window().contains(&col));
+    assert_eq!(g.core().edit_state().0, col as i32);
+}
+
+#[test]
+fn a_rewritten_page_with_another_row_count_drops_the_selection() {
+    let (g, _) = grid(3);
+    g.select_rows([2]);
+    g.replace_store(Rc::new(DocStore::from_docs(Rc::new(docs(2).to_vec()))), None, None);
+    assert!(g.selected_rows().is_empty() && g.cursor().0.is_none(), "no index may point at another document");
+}

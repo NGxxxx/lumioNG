@@ -108,11 +108,12 @@ pub struct Tools {
     prefs: Arc<Prefs>,
     confirm: Arc<Confirm>,
     st: Mutex<State>,
+    on_change: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Tools {
     pub fn new(b: Bridge, sessions: Arc<Sessions>, prefs: Arc<Prefs>, confirm: Arc<Confirm>) -> Arc<Tools> {
-        Arc::new(Tools { b, sessions, prefs, confirm, st: Mutex::new(State::default()) })
+        Arc::new(Tools { b, sessions, prefs, confirm, st: Mutex::new(State::default()), on_change: std::sync::OnceLock::new() })
     }
 
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
@@ -461,7 +462,20 @@ impl Tools {
         });
     }
 
+    /// Called at every push (the MCP state may have changed); starts / stops the server tick.
+    pub fn set_on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_change.set(Box::new(f));
+    }
+
+    /// The MCP server is starting or running (its session list follows the live sessions each tick).
+    pub fn mcp_busy(&self) -> bool {
+        lock(&self.st).mcp.as_ref().is_some_and(|m| matches!(m.state, "starting" | "running"))
+    }
+
     pub fn push(&self, ui: &AppWindow) {
+        if let Some(f) = self.on_change.get() {
+            f();
+        }
         let g = ui.global::<ToolsUi>();
         let st = lock(&self.st);
         let active = self.sessions.active_session().map(|s| s.id);

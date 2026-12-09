@@ -1,0 +1,38 @@
+// Navigation state of the shell (controllers/nav_ctl.rs): the destination tab of the focused session
+// and the work tabs. Written by Rust; the strip and app.slint read it.
+import { Msg } from "messages.slint";
+
+export struct WorkTabItem {
+    id: int,
+    // "query" | "document" | "watch" | "compare"
+    kind: string,
+    title: Msg,
+    session-label: string,
+    dot: color,
+    recording: bool,
+}
+
+export global NavUi {
+    // "" | "host" | "database" | "collection"
+    in property <string> page;
+    in property <string> dest-label;
+    in property <bool> on-destination;
+    in property <[WorkTabItem]> work-tabs;
+    // Index into work-tabs of the shown tab; -1 = none.
+    in property <int> active-work: -1;
+    // "" | "query" | "document" | "watch" | "compare"
+    in property <string> work-kind;
+    in property <string> collection-view: "data";
+    in property <string> host-section: "info";
+    // The data view shows the GridFS panel.
+    in property <bool> gridfs;
+    // The focused environment is PROD: 2px red top edge.
+    in property <bool> prod;
+    in property <bool> has-sessions;
+    callback show-destination();
+    callback activate-work(int);
+    callback close-work(int);
+    callback new-query();
+    callback set-collection-view(string);
+    callback set-host-section(string);
+}

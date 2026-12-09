@@ -46,8 +46,6 @@ export struct DiagramEdgeData {
 
 export global DbUi {
     in property <string> db;
-    // "collections" | "indexcheck" | "diagram".
-    in-out property <string> tab: "collections";
     in property <Msg> error;
     // ---- collections ----
     in property <[DbCollRow]> rows;
@@ -75,8 +73,11 @@ export global DbUi {
     in property <int> check-low-days: -1;
     in property <string> check-failed;
     in property <[DbIndexRow]> check-rows;
+    // The index check card is shown (from its button until Close).
+    in property <bool> check-shown;
     callback check-start();
     callback check-cancel();
+    callback check-close();
     callback check-open(int);
     // ---- diagram ----
     in property <bool> diag-running;
@@ -99,8 +100,11 @@ export global DbUi {
     in property <int> edge-percent;
     in property <int> edge-hits;
     in property <int> edge-sampled;
+    // The diagram card is shown (from its button until Close).
+    in property <bool> diag-shown;
     callback diag-start();
     callback diag-cancel();
+    callback diag-close();
     callback edge-click(int);
     callback edge-confirm();
     callback edge-remove();
@@ -112,7 +116,6 @@ export global DbUi {
     callback node-moved(int, length, length);
     callback export-svg();
     callback export-png();
-    callback close();
 }
 
 // Name dialogs: new collection / rename / duplicate / new database.

@@ -9,7 +9,9 @@ use std::path::PathBuf;
 fn main() {
     let ui_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("ui");
     println!("cargo::metadata=UI_DIR={}", ui_dir.display());
+    // Debug info: the headless test finds the cell editor by its accessible label.
     let config = slint_build::CompilerConfiguration::new()
+        .with_debug_info(true)
         .with_library_paths(HashMap::from([("lumio-grid".to_string(), ui_dir)]));
     slint_build::compile_with_config("demo/grid_demo.slint", config).expect("compile demo/grid_demo.slint");
 }

@@ -14,13 +14,19 @@ use slint::{ComponentHandle, Model};
 use super::bulk::BulkMode;
 use super::gate::{CountKind, Request};
 use super::Docs;
+use crate::controllers::nav::DocMode;
 use crate::bridge::Bridge;
+use crate::controllers::nav_ctl::{Nav, NavLinks};
+use crate::controllers::query::QueryTabs;
+use crate::controllers::server::ServerTabs;
 use crate::controllers::{collection_tabs::CollectionTabs, sessions::Sessions, toasts};
-use crate::{AppWindow, BulkUi, DocFormUi, DocsUi, GateUi};
+use crate::{AppWindow, BulkUi, DocFormUi, DocsUi, GateUi, NavUi};
 
 pub(crate) struct Harness {
     pub ui: AppWindow,
     pub docs: Arc<Docs>,
+    pub nav: Arc<Nav>,
+    pub sessions: Arc<Sessions>,
     root: std::path::PathBuf,
     _rt: tokio::runtime::Runtime,
 }
@@ -43,14 +49,23 @@ pub(crate) fn harness(name: &str) -> Harness {
     ui.show().unwrap();
     toasts::init(&ui);
     let b = Bridge::new(rt.handle().clone(), core, ui.as_weak());
-    let tabs = CollectionTabs::new(b.clone(), prefs);
+    let tabs = CollectionTabs::new(b.clone(), prefs.clone());
     tabs.wire(&ui);
     let sessions = Sessions::new(b.clone(), tabs.clone());
     sessions.wire(&ui);
     tabs.set_session_lookup(&sessions);
-    let docs = Docs::new(b, sessions);
+    let docs = Docs::new(b.clone(), sessions.clone());
     docs.wire(&ui);
-    Harness { ui, docs, root, _rt: rt }
+    let server = ServerTabs::new(b.clone(), sessions.clone(), prefs.clone());
+    server.wire(&ui);
+    tabs.set_links(docs.clone(), server.clone());
+    let query = QueryTabs::new(b.clone(), sessions.clone(), prefs);
+    query.wire(&ui);
+    query.set_links(docs.clone(), tabs.clone());
+    let nav = Nav::new(b, sessions.clone());
+    nav.set_links(NavLinks { tabs, query, server, docs: docs.clone() });
+    nav.wire(&ui);
+    Harness { ui, docs, nav, sessions, root, _rt: rt }
 }
 
 pub(crate) fn find(ui: &AppWindow, label: &str, role: AccessibleRole) -> ElementHandle {
@@ -63,6 +78,34 @@ pub(crate) fn find(ui: &AppWindow, label: &str, role: AccessibleRole) -> Element
             let found: Vec<_> = ElementHandle::find_by_accessible_label(ui, label).map(|e| (e.accessible_role(), e.type_name())).collect();
             panic!("no {role:?} labelled `{label}`; with that label: {found:?}")
         })
+}
+
+/// A connected saved session `n` with this tree (no server); its id.
+fn connected(h: &Harness, n: u32, dbs: &[(&str, &[&str])]) -> String {
+    let req = crate::conn_form::ConnectRequest {
+        conn_id: Some(n),
+        label: format!("S{n}"),
+        uri: "mongodb://localhost:1".into(),
+        read_only: false,
+        ssh: None,
+        environment: String::new(),
+        color: String::new(),
+        mcp_access: String::new(),
+        proxy: None,
+    };
+    h.sessions.focus_or_open(req, |_, _| {});
+    let sid = lumio_domain::session::saved_session_id(n);
+    h.sessions.set_test_tree(&sid, dbs);
+    h.nav.session_connected(&sid);
+    sid
+}
+
+/// What `Nav` would show: the admin / database pane (set by hand).
+fn show_pane(ui: &AppWindow, page: &str, view: &str) {
+    let n = ui.global::<NavUi>();
+    n.set_on_destination(true);
+    n.set_page(page.into());
+    n.set_collection_view(view.into());
 }
 
 fn row_index(ui: &AppWindow, key: &str) -> usize {
@@ -83,8 +126,9 @@ fn suggestions_admin_and_undo_note_headless() {
     assert_eq!(ui.global::<SuggestUtil>().invoke_filter(all, "".into()).row_count(), 3);
 
     // Root "add field" suggestions: sampled names the document does not have yet.
-    crate::bridge::lock(&docs.field_cache).insert(("s1".into(), "shop".into(), "orders".into()), vec!["name".into(), "qty".into(), "tags".into()]);
-    docs.open_edit("s1", "shop", "orders", json!({ "_id": 1, "name": "a" }).as_object().unwrap().clone());
+    let sid = connected(&h, 30, &[("shop", &["orders"])]);
+    crate::bridge::lock(&docs.field_cache).insert((sid.clone(), "shop".into(), "orders".into()), vec!["name".into(), "qty".into(), "tags".into()]);
+    h.nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(json!({ "_id": 1, "name": "a" }).as_object().unwrap().clone()));
     let f = ui.global::<DocFormUi>();
     let names: Vec<String> = f.get_field_suggestions().iter().map(|s| s.label.to_string()).collect();
     assert_eq!(names, ["qty", "tags"]);
@@ -96,23 +140,35 @@ fn suggestions_admin_and_undo_note_headless() {
     assert!(f.get_rows().iter().all(|r| !r.encryptable && !r.encrypted));
 
     // An undo that rewrote this very document shows the note.
-    docs.note_undo("s1", "shop", "other", &["1".into()]);
+    docs.note_undo(&sid, "shop", "other", &["1".into()]);
     assert!(!f.get_changed_note());
-    docs.note_undo("s1", "shop", "orders", &["1".into()]);
+    docs.note_undo(&sid, "shop", "orders", &["1".into()]);
     assert!(f.get_changed_note());
     f.invoke_cancel();
 
     // Admin: the Search indexes tab only on Atlas (remembered per session).
     let a = ui.global::<AdminUi>();
-    docs.open_admin("s1", "shop", "orders", "search");
+    show_pane(ui, "collection", "indexes");
+    let indexes = |s: &str| Some((s.to_string(), "shop".to_string(), "orders".to_string(), "indexes"));
+    *crate::bridge::lock(&docs.want_admin_tab) = Some("search".into());
+    docs.show_admin(indexes("s1"));
     assert!(!a.get_atlas());
     assert_eq!(a.get_tab(), "indexes", "not Atlas (yet): back to the indexes");
     crate::bridge::lock(&docs.atlas).insert("s2".into(), true);
-    docs.open_admin("s2", "shop", "orders", "search");
+    *crate::bridge::lock(&docs.want_admin_tab) = Some("search".into());
+    docs.show_admin(indexes("s2"));
     assert!(a.get_atlas());
     assert_eq!(a.get_tab(), "search");
     find(ui, "Search indexes", AccessibleRole::Tab);
-    a.invoke_close();
+    // The same view shown again keeps its state; another view is a fresh pane (0.6.0 remount).
+    docs.show_admin(indexes("s2"));
+    assert_eq!(a.get_tab(), "search");
+    docs.show_admin(Some(("s2".into(), "shop".into(), "orders".into(), "schema")));
+    assert_eq!(a.get_tab(), "schema");
+    docs.show_admin(indexes("s2"));
+    assert_eq!(a.get_tab(), "indexes");
+    docs.show_admin(None);
+    assert!(crate::bridge::lock(&docs.admin).is_none(), "dropped when not on screen");
     // The export wizard starts from the remembered format (no prefs store here: JSON).
     assert_eq!(super::export::saved_format(Some("csv")), "csv");
     assert_eq!(super::export::saved_format(Some("xml")), "json");
@@ -132,8 +188,11 @@ fn document_form_bulk_and_gate_headless() {
         "ok": true,
         "tags": ["a", "b"]
     });
-    docs.open_edit("s1", "shop", "orders", doc.as_object().unwrap().clone());
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "doc-form");
+    let sid = connected(&h, 31, &[("shop", &["orders"])]);
+    let nv = ui.global::<NavUi>();
+    h.nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc.as_object().unwrap().clone()));
+    assert_eq!(nv.get_work_kind(), "document", "a work tab, not a window-level screen");
+    assert_eq!(ui.global::<DocsUi>().get_screen(), "");
     assert!(!f.get_insert_mode());
     assert_eq!(f.get_ns(), "shop.orders");
     assert_eq!(f.get_field_count(), 5);
@@ -168,17 +227,17 @@ fn document_form_bulk_and_gate_headless() {
     // ---- JSON tab: the text is derived from the tree; back to the tree parses it ---------------
     f.invoke_show_json();
     assert_eq!(f.get_view(), "json");
-    let text = super::form::editor_text();
+    let text = super::form::editor_text(docs);
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(parsed["n"], json!({"$numberInt": "7"}), "the int stays an int");
     assert_eq!(parsed["tags"], json!(["b"]));
     assert_eq!(parsed["note"], json!(""));
-    super::form::set_editor_text("{ \"_id\": {\"$oid\": \"507f1f77bcf86cd799439011\"}, ");
+    super::form::set_editor_text(docs, "{ \"_id\": {\"$oid\": \"507f1f77bcf86cd799439011\"}, ");
     assert!(!f.get_json_valid());
     f.invoke_show_tree();
     assert_eq!(f.get_view(), "json", "invalid JSON keeps the JSON tab");
     assert_eq!(f.get_error().key, "err_doc_syntax");
-    super::form::set_editor_text("{ \"_id\": {\"$oid\": \"507f1f77bcf86cd799439011\"}, \"n\": {\"$numberLong\": \"9\"} }");
+    super::form::set_editor_text(docs, "{ \"_id\": {\"$oid\": \"507f1f77bcf86cd799439011\"}, \"n\": {\"$numberLong\": \"9\"} }");
     assert!(f.get_json_valid());
     f.invoke_show_tree();
     assert_eq!(f.get_view(), "tree");
@@ -186,10 +245,10 @@ fn document_form_bulk_and_gate_headless() {
     assert_eq!(f.get_rows().row_data(row_index(ui, "n")).unwrap().badge, "long");
 
     find(ui, "Cancel", AccessibleRole::Button).invoke_accessible_default_action();
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "");
+    assert_eq!(nv.get_work_tabs().row_count(), 0, "Cancel closes the tab");
 
     // ---- duplicate: no _id, insert mode ----------------------------------------------------------
-    docs.open_duplicate("s1", "shop", "orders", doc.as_object().unwrap());
+    h.nav.open_document(Some(&sid), "shop", "orders", DocMode::Insert, Some(doc.as_object().unwrap().clone()));
     assert!(f.get_insert_mode());
     assert!(f.get_rows().iter().all(|r| r.key != "_id"));
     f.invoke_cancel();
@@ -257,6 +316,131 @@ fn document_form_bulk_and_gate_headless() {
     assert!(g.get_open());
     g.invoke_cancel();
     assert!(!g.get_open() && !ran.load(Ordering::SeqCst));
+}
+
+/// Document forms as work tabs (DocumentForm `onsaved` / `oncancel`, sessionManager `openDocument`).
+#[test]
+fn document_tabs_headless() {
+    let h = harness("doctabs");
+    let (ui, docs, nav) = (&h.ui, &h.docs, &h.nav);
+    let f = ui.global::<DocFormUi>();
+    let n = ui.global::<NavUi>();
+    let sid = connected(&h, 32, &[("shop", &["orders"])]);
+    nav.select_collection(&sid, "shop", "orders");
+    let doc = |i: i64| json!({ "_id": i, "name": "a" }).as_object().unwrap().clone();
+    let text_of = |key: &str| f.get_rows().row_data(row_index(ui, key)).unwrap().text.to_string();
+
+    // two_document_tabs_keep_their_own_drafts (tree edits, the JSON tab and its editor text)
+    let a = nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc(1))).unwrap();
+    find(ui, "name", AccessibleRole::TextInput).set_accessible_value("first");
+    f.invoke_show_json();
+    assert!(super::form::editor_text(docs).contains("first"));
+    let b = nav.open_document(Some(&sid), "shop", "orders", DocMode::Insert, None).unwrap();
+    assert_ne!(a, b);
+    assert!(f.get_insert_mode());
+    assert_eq!(f.get_view(), "tree");
+    assert_eq!(super::form::editor_text(docs), "", "tab b has its own editor");
+    let last = f.get_rows().row_count() - 1;
+    assert_eq!(f.invoke_add(last as i32, "only_b".into(), 0).key, "");
+    nav.activate_work(a);
+    assert!(!f.get_insert_mode());
+    assert_eq!(f.get_view(), "json", "tab a is still on its JSON tab");
+    assert!(super::form::editor_text(docs).contains("first"));
+    f.invoke_show_tree();
+    assert_eq!(text_of("name"), "first");
+    assert!(f.get_rows().iter().all(|r| r.key != "only_b"));
+    nav.activate_work(b);
+    row_index(ui, "only_b");
+
+    // edit_of_the_same_document_focuses_the_open_tab
+    assert_eq!(nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc(1))), Some(a));
+    assert_eq!(n.get_work_tabs().row_count(), 2);
+    assert_eq!(text_of("name"), "first", "the open tab keeps its draft");
+    let c = nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc(2))).unwrap();
+    assert_ne!(c, a, "another document is another tab");
+
+    // oncancel: Cancel closes the tab (its form and editor are released)
+    find(ui, "Cancel", AccessibleRole::Button).invoke_accessible_default_action();
+    assert_eq!(n.get_work_tabs().row_count(), 2);
+    assert!(!crate::bridge::lock(&docs.forms).map.contains_key(&c));
+    nav.activate_work(a);
+
+    // saving_closes_the_tab_and_resets_the_collection_view (onsaved: bumpCollection + closeWork)
+    let version = || nav.snapshot().nav(&sid).map_or(0, |s| s.collection_version("shop", "orders"));
+    let before = version();
+    docs.save_succeeded(ui);
+    assert_eq!(version(), before + 1, "the collection's next view is fresh");
+    assert_eq!(n.get_work_tabs().row_count(), 1);
+    assert!(!crate::bridge::lock(&docs.forms).map.contains_key(&a));
+    // The shown form is not rebuilt by a transition that keeps it on screen.
+    let rows = f.get_rows();
+    nav.activate_work(b);
+    assert!(f.get_rows() == rows, "same tab shown: rows model kept");
+    nav.close_work(b);
+    assert!(n.get_on_destination());
+    assert!(crate::bridge::lock(&docs.forms).map.is_empty());
+}
+
+/// Fix round 1: a renamed collection retargets its open forms; a write that succeeds after its tab closed
+/// still logs, records its undo entry and refreshes the collection.
+#[test]
+fn document_tab_rename_and_close_during_save_headless() {
+    use std::sync::Mutex;
+    let h = harness("docrename");
+    let (ui, docs, nav) = (&h.ui, &h.docs, &h.nav);
+    let f = ui.global::<DocFormUi>();
+    let n = ui.global::<NavUi>();
+    let log: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = log.clone();
+    docs.set_log(move |_, cmd, _| sink.lock().unwrap().push(cmd));
+    let undo: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = undo.clone();
+    docs.set_on_undo(move |_, d, c, _| sink.lock().unwrap().push(format!("{d}.{c}")));
+    let sid = connected(&h, 33, &[("shop", &["old_c", "orders"])]);
+    let version = |c: &str| nav.snapshot().nav(&sid).map_or(0, |s| s.collection_version("shop", c));
+
+    // rename: open doc:new on shop.old_c, rename old_c → new_d, save → the insert targets shop.new_d
+    let t = nav.open_document(Some(&sid), "shop", "old_c", DocMode::Insert, None).unwrap();
+    nav.ddl(super::Ddl::Renamed { session: sid.clone(), db: "shop".into(), old: "old_c".into(), new: "new_d".into() });
+    assert_eq!(f.get_ns(), "shop.new_d");
+    let before = version("new_d");
+    docs.save_succeeded(ui);
+    assert!(log.lock().unwrap().last().is_some_and(|l| l.contains("new_d") && !l.contains("old_c")), "{:?}", log.lock().unwrap());
+    assert_eq!(undo.lock().unwrap().last().map(String::as_str), Some("shop.new_d"));
+    assert_eq!(version("new_d"), before + 1);
+    assert!(n.get_work_tabs().iter().all(|w| w.id != t as i32));
+
+    // close during save: the server's success still logs, records undo and refreshes the collection
+    let t = nav.open_document(Some(&sid), "shop", "orders", DocMode::Insert, None).unwrap();
+    let w = docs.prepare_save().expect("savable");
+    nav.close_work(t);
+    assert!(crate::bridge::lock(&docs.forms).map.is_empty());
+    let (logs, undos, before) = (log.lock().unwrap().len(), undo.lock().unwrap().len(), version("orders"));
+    docs.write_done(ui, w, Ok((Some("{\"$oid\":\"507f1f77bcf86cd799439098\"}".into()), None)), std::time::Duration::ZERO);
+    assert_eq!(log.lock().unwrap().len(), logs + 1, "command-log line");
+    assert_eq!(undo.lock().unwrap().len(), undos + 1, "undo entry");
+    assert_eq!(version("orders"), before + 1, "collection refresh");
+}
+
+/// Fix round 1: a late admin-pane result of another view / collection is dropped.
+#[test]
+fn admin_late_result_of_another_pane_is_dropped_headless() {
+    use crate::AdminUi;
+    let h = harness("adminlate");
+    let (ui, docs) = (&h.ui, &h.docs);
+    let a = ui.global::<AdminUi>();
+    show_pane(ui, "collection", "schema");
+    let schema = |field: &str| lumio_domain::schema::infer_schema(&[json!({ field: 1 }).as_object().unwrap().clone()]);
+    docs.show_admin(Some(("s1".into(), "shop".into(), "a".into(), "schema")));
+    let seq_a = docs.pane_seq();
+    docs.show_admin(Some(("s1".into(), "shop".into(), "b".into(), "schema")));
+    assert!(a.get_loading(), "b's sample is loading");
+    docs.schema_loaded(ui, seq_a, Ok(schema("only_a")));
+    assert_eq!(a.get_schema_rows().row_count(), 0, "a's late result does not reach b's pane");
+    assert!(a.get_loading(), "nor ends b's loading");
+    docs.schema_loaded(ui, docs.pane_seq(), Ok(schema("only_b")));
+    assert_eq!(a.get_schema_rows().row_data(0).map(|r| r.path.to_string()).as_deref(), Some("only_b"));
+    assert!(!a.get_loading());
 }
 
 #[test]
@@ -358,8 +542,9 @@ fn collection_admin_screen_headless() {
     let h = harness("admin");
     let (ui, docs) = (&h.ui, &h.docs);
     let a = ui.global::<AdminUi>();
-    docs.open_admin("s1", "shop", "orders", "indexes");
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "admin");
+    show_pane(ui, "collection", "indexes");
+    docs.show_admin(Some(("s1".into(), "shop".into(), "orders".into(), "indexes")));
+    assert_eq!(ui.global::<DocsUi>().get_screen(), "", "a pane, not a window-level screen");
     assert_eq!(a.get_ns(), "shop.orders");
     assert_eq!(a.get_tab(), "indexes");
 
@@ -419,8 +604,8 @@ fn collection_admin_screen_headless() {
     assert_eq!(a.get_validator_error().key, "err_filter_not_object");
     assert!(!ui.global::<GateUi>().get_open());
 
-    a.invoke_close();
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "");
+    docs.show_admin(None);
+    assert!(crate::bridge::lock(&docs.admin).is_none());
 }
 
 #[test]
@@ -430,21 +615,73 @@ fn database_screen_and_dialogs_headless() {
     let h = harness("db");
     let (ui, docs) = (&h.ui, &h.docs);
 
-    // ---- database screen: tabs; the diagram starts at once and can be cancelled ---------------
-    docs.open_database("s1", "shop", "diagram");
+    let n = ui.global::<NavUi>();
     let d = ui.global::<DbUi>();
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "database");
+    let sid = connected(&h, 21, &[("shop", &["orders", "users"])]);
+    h.nav.select_database(&sid, "shop");
+    assert_eq!(ui.global::<DocsUi>().get_screen(), "", "a pane, not a window-level screen");
     assert_eq!(d.get_db(), "shop");
-    assert!(d.get_diag_running());
+    assert_eq!(d.get_rows().row_count(), 2);
+
+    // double_click_opens_the_collection
+    find(ui, "users", AccessibleRole::ListItem).invoke_accessible_default_action();
+    assert_eq!((n.get_page().as_str(), n.get_dest_label().as_str()), ("collection", "shop.users"));
+    h.nav.select_database(&sid, "shop");
+
+    // header_click_sorts
+    find(ui, "Documents", AccessibleRole::Button).invoke_accessible_default_action();
+    assert_eq!((d.get_sort_col().as_str(), d.get_sort_asc()), ("count", true));
+
+    // bulk_drop_asks_with_the_selected_collections
+    find(ui, "users", AccessibleRole::Checkbox).invoke_accessible_default_action();
+    assert_eq!(d.get_selected(), 1);
+    find(ui, "Drop", AccessibleRole::Button).invoke_accessible_default_action();
+    let g = ui.global::<GateUi>();
+    assert!(g.get_open());
+    assert_eq!(g.get_title().key, "destructive_title_dropCollection");
+    assert_eq!(g.get_expected_name(), "users");
+    g.invoke_cancel();
+
+    // index_check_runs_on_click_and_opens_indexes (nothing runs before the click)
+    let card = || ElementQuery::from_root(ui).match_descendants().match_accessible_label("Unused and rarely used indexes").match_accessible_role(AccessibleRole::Groupbox).find_first();
+    assert!(card().is_none() && !d.get_check_running());
+    find(ui, "Check indexes in this database", AccessibleRole::Button).invoke_accessible_default_action();
+    assert!(d.get_check_running() && d.get_check_shown() && card().is_some());
+
+    // index_check_shows_progress_and_cancel
+    find(ui, "0 / 2 collections", AccessibleRole::Text);
+    find(ui, "Cancel", AccessibleRole::Button).invoke_accessible_default_action();
+    assert!(!d.get_check_running());
+    assert!(card().is_some(), "cancelled, the card stays until Close");
+
+    // index_check_warns_under_7_days, then the results list and open the collection's indexes
+    let infos = lumio_domain::indexes::parse_index_list(&[r#"{"v":2,"key":{"legacyRef":1},"name":"legacyRef_1"}"#]).unwrap();
+    let usage = lumio_domain::index_usage::parse_index_stats(&[r#"{"name":"legacyRef_1","accesses":{"ops":0,"since":{"$date":"2026-12-07T00:00:00Z"}}}"#]).unwrap();
+    let mut rows = lumio_domain::index_usage::build_index_rows(&infos, &usage, &std::collections::HashMap::from([("legacyRef_1".to_string(), 356e6)]), 1.8e12, None::<&[String]>);
+    rows[0].status = lumio_domain::index_usage::IndexStatus::Unused;
+    docs.check_result("orders", rows, Some(2));
+    find(ui, "Only 2 days of usage data — not enough to conclude.", AccessibleRole::Text);
+    find(ui, "legacyRef_1", AccessibleRole::Text);
+    find(ui, "Unused", AccessibleRole::Text);
+    find(ui, "Open this collection's indexes", AccessibleRole::Button).invoke_accessible_default_action();
+    assert_eq!((n.get_dest_label().as_str(), n.get_collection_view().as_str()), ("shop.orders", "indexes"));
+
+    // Close drops the card; the diagram opens from its button and can be cancelled.
+    h.nav.select_database(&sid, "shop");
+    assert!(!d.get_check_shown(), "leaving the page dropped the check");
+    find(ui, "Relationship diagram", AccessibleRole::Button).invoke_accessible_default_action();
+    assert!(d.get_diag_running() && d.get_diag_shown());
     find(ui, "Cancel", AccessibleRole::Button).invoke_accessible_default_action();
     assert!(!d.get_diag_running());
-    d.set_tab("indexcheck".into());
-    d.invoke_check_start();
-    assert!(d.get_check_running());
-    d.invoke_check_cancel();
-    assert!(!d.get_check_running());
-    d.invoke_close();
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "");
+    // (The card's Close, not the title bar's: it comes later in the tree.)
+    let close = ElementQuery::from_root(ui).match_descendants().match_accessible_label("Close").match_accessible_role(AccessibleRole::Button).find_all();
+    close.last().expect("diagram Close").invoke_accessible_default_action();
+    assert!(!d.get_diag_shown());
+    // The sidebar's "Check indexes" opens the card at once.
+    docs.request_database(&sid, "shop", "indexcheck");
+    assert!(d.get_check_shown() && d.get_check_running());
+    h.nav.select_host(&sid);
+    assert!(crate::bridge::lock(&docs.db).is_none(), "leaving the page stops its runs and drops the state");
 
     // ---- name dialogs: names validated before anything is sent ---------------------------------
     let n = ui.global::<NameUi>();
@@ -500,7 +737,8 @@ fn validator_tree_and_open_violators_headless() {
     let h = harness("validator");
     let (ui, docs) = (&h.ui, &h.docs);
     let a = ui.global::<AdminUi>();
-    docs.open_admin("s1", "shop", "orders", "info");
+    show_pane(ui, "collection", "info");
+    docs.show_admin(Some(("s1".into(), "shop".into(), "orders".into(), "info")));
     a.invoke_edit_validator();
     assert_eq!(a.get_validator_tab(), "tree");
     assert_eq!(a.get_v_rows().row_count(), 0);
@@ -560,5 +798,5 @@ fn validator_tree_and_open_violators_headless() {
     assert_eq!(got.len(), 1);
     assert_eq!((got[0].0.as_str(), got[0].1.as_str()), ("s1", "shop"));
     assert_eq!(got[0].2, r#"db.getCollection("orders").find({"$nor":[{"$jsonSchema":{"bsonType":"object"},"p":{"$gt":1}}]}).limit(20)"#);
-    assert_eq!(ui.global::<DocsUi>().get_screen(), "");
+    assert!(crate::bridge::lock(&docs.admin).is_none(), "the query work tab covers the pane: its state is dropped");
 }

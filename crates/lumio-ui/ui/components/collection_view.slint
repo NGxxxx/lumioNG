@@ -1,35 +1,64 @@
-// One collection tab: view switcher (Table / Tree / JSON) + depth, the lumio-grid views, pager
-// (ResultPager). The grid models are forwarded with typeless two-way bindings (ruling 13) and set by
-// controllers/grid_bridge.rs for the tab on screen.
-import { Button, LineEdit } from "std-widgets.slint";
+// The collection data view: view switcher (Table / Tree / JSON) + depth, the lumio-grid views, pager
+// (ResultPager). The grid models live in CollUi, set by controllers/grid_bridge.rs for the view on screen.
 import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
 import { Theme } from "../theme.slint";
 import { CollUi } from "../coll_ui.slint";
 import { Messages } from "../messages.slint";
 import { DocPeekDrawer, PendingEditsBar } from "edit_dialogs.slint";
 import { FilterChips, ChipEditor } from "filter_chips.slint";
-import { Select } from "../widgets.slint";
+import { BarButton, MiniInput, MiniSelect, PgButton } from "../widgets.slint";
 import { SortPopoverButton, FieldsPopoverButton } from "toolbar_popovers.slint";
+import { GridTheme } from "grid_palette.slint";
 
-// One segment of the view switcher (legacy ViewSwitcher).
+// One segment of the Grid / Tree toggle (0.6.0 CollectionToolbar `.toggle-btn`): 1.5rem, 0.75rem text,
+// the active one a raised chip (`--menu-hover` with a `--c-surface1` ring).
 component Segment inherits Rectangle {
     in property <string> text;
     in property <bool> active;
+    // 1 grid, 2 tree (the 0.6.0 icons); 0 none.
+    in property <int> icon;
     callback clicked();
     accessible-role: tab;
     accessible-label: root.text;
     accessible-item-selected: root.active;
     accessible-action-default => { root.clicked(); }
-    min-width: label.preferred-width + 1.25 * Theme.rem;
+    min-width: row.preferred-width + 1 * Theme.rem;
+    horizontal-stretch: 0;
     height: 1.5 * Theme.rem;
     border-radius: Theme.radius-sm;
     background: root.active ? Theme.menu-hover : transparent;
-    label := Text {
-        text: root.text;
-        font-size: Theme.font-size * 0.92;
-        color: root.active || ta.has-hover ? Theme.fg : Theme.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    border-width: root.active ? 1px : 0;
+    border-color: Theme.surface1;
+    property <color> fg: root.active || ta.has-hover ? Theme.fg : Theme.muted;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 0.3125 * Theme.rem;
+        if root.icon == 1: Path {
+            width: 13px;
+            height: 13px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M3 2.5 H13 A1 1 0 0 1 14 3.5 V12.5 A1 1 0 0 1 13 13.5 H3 A1 1 0 0 1 2 12.5 V3.5 A1 1 0 0 1 3 2.5 Z M2 6 H14 M2 9.5 H14 M6.5 2.5 V13.5";
+            stroke: root.fg;
+            stroke-width: 1px;
+        }
+        if root.icon == 2: Path {
+            width: 13px;
+            height: 13px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M6 2.5 C4 2.5 4 5 4 6.5 S2.5 8 2.5 8 4 8.5 4 10 4 13.5 6 13.5 M10 2.5 C12 2.5 12 5 12 6.5 S13.5 8 13.5 8 12 8.5 12 10 12 13.5 10 13.5";
+            stroke: root.fg;
+            stroke-width: 1.2px;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.font-size * 12 / 13;
+            color: root.fg;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -37,21 +66,121 @@ component Segment inherits Rectangle {
     }
 }
 
-export component CollectionView inherits VerticalLayout {
-    in property table-header <=> table.header;
-    in property table-rows <=> table.rows;
-    in property table-selected <=> table.selected;
-    in property table-state <=> table.state;
-    callback table-event <=> table.event;
-    in property tree-rows <=> tree.rows;
-    in property tree-selected <=> tree.selected;
-    in property tree-state <=> tree.state;
-    callback tree-event <=> tree.event;
-    in property json-rows <=> json.rows;
-    in property json-selected <=> json.selected;
-    in property json-state <=> json.state;
-    callback json-event <=> json.event;
+// The 0.6.0 Views dropdown: saved views (apply, ×), then "Save current view as…" + Save.
+component ViewsButton {
+    min-width: btn.min-width;
+    preferred-width: btn.preferred-width;
+    height: btn.height;
+    btn := BarButton {
+        width: root.width;
+        height: 1.875 * Theme.rem;
+        text: @tr("views_title" => "Views") + (CollUi.view-presets.length > 0 ? " (" + CollUi.view-presets.length + ")" : "") + " ▾";
+        font-size: Theme.font-size * 12 / 13;
+        fg: Theme.subtext1;
+        fill: Theme.hover;
+        hover-fill: Theme.menu-hover;
+        clicked => {
+            CollUi.views-open();
+            popup.show();
+        }
+    }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 0.25 * Theme.rem;
+        width: 15 * Theme.rem;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.surface1;
+            border-radius: Theme.radius-lg;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #0006;
+            VerticalLayout {
+                padding: 0.5 * Theme.rem;
+                spacing: 0.125 * Theme.rem;
+                if CollUi.view-presets.length == 0: Text {
+                    text: @tr("views_empty" => "No saved views yet");
+                    color: Theme.overlay1;
+                }
+                // Long lists scroll (ruling 449).
+                views-scroll := Flickable {
+                    height: min(views-rows.preferred-height, 16 * Theme.rem);
+                    content-height: views-rows.preferred-height;
+                    views-rows := VerticalLayout {
+                        width: views-scroll.width;
+                        spacing: 0.125 * Theme.rem;
+                        for name[i] in CollUi.view-presets: HorizontalLayout {
+                            spacing: 0.25 * Theme.rem;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 1.5 * Theme.rem;
+                                border-radius: Theme.radius-sm;
+                                background: apply-ta.has-hover ? Theme.menu-hover : transparent;
+                                accessible-role: button;
+                                accessible-label: name;
+                                accessible-description: @tr("views_apply_title" => "Apply this view's filter, sort and columns");
+                                accessible-action-default => { CollUi.view-apply(i); }
+                                Text { x: 0.375 * Theme.rem; width: parent.width - 0.75 * Theme.rem; text: name; color: Theme.fg; overflow: elide; vertical-alignment: center; }
+                                apply-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        popup.close();
+                                        CollUi.view-apply(i);
+                                    }
+                                }
+                            }
+                            BarButton {
+                                y: (parent.height - self.height) / 2;
+                                height: 1.125 * Theme.rem;
+                                width: 1.25 * Theme.rem;
+                                pad: 0;
+                                text: "×";
+                                label: @tr("views_delete" => "Delete view");
+                                fg: Theme.subtext1;
+                                fill: Theme.bg;
+                                hover-fill: Theme.error-bg;
+                                clicked => { CollUi.view-delete(i); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 0.375 * Theme.rem; }
+                Rectangle { height: 1px; background: Theme.bg; }
+                HorizontalLayout {
+                    padding-top: 0.375 * Theme.rem;
+                    spacing: 0.25 * Theme.rem;
+                    name-input := MiniInput {
+                        horizontal-stretch: 1;
+                        height: 1.625 * Theme.rem;
+                        fill: Theme.bg;
+                        placeholder: @tr("views_save_placeholder" => "Save current view as…");
+                        accepted(t) => {
+                            if t != "" {
+                                CollUi.save-view(t);
+                                self.text = "";
+                            }
+                        }
+                    }
+                    BarButton {
+                        height: 1.625 * Theme.rem;
+                        text: @tr("views_save" => "Save");
+                        enabled: name-input.text != "";
+                        fg: Theme.on-accent;
+                        fill: Theme.run;
+                        hover-fill: Theme.run-hover;
+                        clicked => {
+                            CollUi.save-view(name-input.text);
+                            name-input.text = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
+export component CollectionView inherits VerticalLayout {
     public function focus-view() {
         if CollUi.view == 1 {
             tree.focus-grid();
@@ -61,73 +190,225 @@ export component CollectionView inherits VerticalLayout {
             table.focus-grid();
         }
     }
+    property <int> focus-seq: CollUi.focus-seq;
+    changed focus-seq => { root.focus-view(); }
+    init => { root.focus-view(); }
 
-    property <GridPalette> palette: {
-        bg: Theme.bg, header-bg: Theme.panel, header-fg: Theme.th-fg, fg: Theme.fg, muted: Theme.muted,
-        border: Theme.cell-border, row-hover: Theme.row-hover, selected: Theme.selected, accent: Theme.accent,
-        pending-bg: Theme.warn-bg, pending-mark: Theme.warn-fg,
-        str-fg: Theme.fg, num-fg: Theme.fg, bool-fg: Theme.fg, date-fg: Theme.fg,
-        null-fg: Theme.placeholder, missing-fg: Theme.placeholder, oid-fg: Theme.muted, container-fg: Theme.muted,
-        font-size: Theme.font-size, mono-font: "",
-    };
+    property <GridPalette> palette: GridTheme.palette;
 
-    // ---- toolbar: filter (conditions or JSON) + history, sort, fields, Run ----
-    HorizontalLayout {
-        padding: 0.375 * Theme.rem;
-        padding-bottom: 0;
-        spacing: 0.375 * Theme.rem;
-        // Conditions are the default view of the filter; JSON is the escape hatch (and the only view
-        // of filters chips cannot express).
-        if CollUi.filter-mode == 0 && CollUi.chips-ok: FilterChips {
-            horizontal-stretch: 1;
-        }
-        if CollUi.filter-mode == 0 && CollUi.chips-ok: Button {
-            text: "{ }";
-            accessible-label: @tr("chips_json" => "Edit as JSON");
-            clicked => { CollUi.set-filter-mode(1); }
-        }
-        if CollUi.filter-mode == 1 || !CollUi.chips-ok: HorizontalLayout {
-            horizontal-stretch: 1;
+    // ---- toolbar (0.6.0 CollectionToolbar `.filterbar`): one 2.75rem row on the panel ----
+    Rectangle {
+        background: Theme.panel;
+        min-height: 2.75 * Theme.rem;
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            padding-left: 0.875 * Theme.rem;
+            padding-right: 0.75 * Theme.rem;
+            padding-top: 0.4375 * Theme.rem;
+            padding-bottom: 0.4375 * Theme.rem + 1px;
             spacing: 0.375 * Theme.rem;
-            if !CollUi.chips-ok: Text {
-                text: @tr("chips_advanced" => "Advanced filter — edit as JSON");
-                color: Theme.muted;
-                font-size: Theme.font-size * 0.85;
-                vertical-alignment: center;
-            }
-            LineEdit {
+            // Conditions are the default view of the filter; JSON is the escape hatch (and the only view
+            // of filters chips cannot express).
+            if CollUi.filter-mode == 0 && CollUi.chips-ok: FilterChips {
                 horizontal-stretch: 1;
-                text <=> CollUi.filter-text;
-                placeholder-text: @tr("app_filter_placeholder" => "Filter, e.g. {{status: \"shipped\"}}");
-                accessible-label: self.placeholder-text;
-                edited(t) => { CollUi.draft-changed("filter", t); }
-                accepted => { CollUi.run(); }
             }
-            Button {
-                text: "⏷";
-                accessible-label: @tr("chips_history" => "Recent filters");
-                clicked => { CollUi.open-history(self.absolute-position.x, self.absolute-position.y + self.height); }
+            if CollUi.filter-mode == 0 && CollUi.chips-ok: BarButton {
+                horizontal-stretch: 0;
+                height: 1.875 * Theme.rem;
+                min-width: 1.875 * Theme.rem;
+                pad: 0.375 * Theme.rem;
+                text: "{ }";
+                label: @tr("chips_json" => "Edit as JSON");
+                fg: Theme.muted;
+                hover-fill: Theme.menu-hover;
+                font-family: Theme.mono;
+                font-size: Theme.font-size * 12 / 13;
+                clicked => { CollUi.set-filter-mode(1); }
             }
-            if CollUi.draft-chips-ok: Button {
-                text: "≡";
-                accessible-label: @tr("chips_chips" => "Edit as conditions");
-                clicked => { CollUi.set-filter-mode(0); }
+            if CollUi.filter-mode == 1 || !CollUi.chips-ok: HorizontalLayout {
+                horizontal-stretch: 1;
+                spacing: 0.375 * Theme.rem;
+                if !CollUi.chips-ok: Text {
+                    text: @tr("chips_advanced" => "Advanced filter — edit as JSON");
+                    color: Theme.warn-fg;
+                    font-size: Theme.font-size * 11 / 13;
+                    vertical-alignment: center;
+                }
+                MiniInput {
+                    horizontal-stretch: 1;
+                    min-width: 8 * Theme.rem;
+                    height: 1.875 * Theme.rem;
+                    mono: true;
+                    fill: Theme.bg;
+                    text <=> CollUi.filter-text;
+                    placeholder: @tr("app_filter_placeholder" => "Filter, e.g. {{status: \"shipped\"}}");
+                    edited(t) => { CollUi.draft-changed("filter", t); }
+                    accepted => { CollUi.run(); }
+                }
+                // `.btn-run`: --run, on-accent, 600, a play glyph.
+                Rectangle {
+                    height: 1.875 * Theme.rem;
+                    min-width: run-row.preferred-width + 1.75 * Theme.rem;
+                    border-radius: Theme.radius;
+                    background: run-ta.has-hover ? Theme.run-hover : Theme.run;
+                    opacity: CollUi.busy ? 0.6 : 1;
+                    accessible-role: button;
+                    accessible-label: @tr("result_table_run" => "Run");
+                    accessible-enabled: !CollUi.busy;
+                    accessible-action-default => { if !CollUi.busy { CollUi.run(); } }
+                    run-row := HorizontalLayout {
+                        alignment: center;
+                        spacing: 0.375 * Theme.rem;
+                        Path {
+                            width: 11px;
+                            height: 11px;
+                            y: (parent.height - self.height) / 2;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: "M4 3 L13 8 L4 13 Z";
+                            fill: Theme.on-accent;
+                        }
+                        Text { text: @tr("result_table_run" => "Run"); color: Theme.on-accent; font-weight: 600; vertical-alignment: center; }
+                    }
+                    run-ta := TouchArea {
+                        enabled: !CollUi.busy;
+                        mouse-cursor: pointer;
+                        clicked => { CollUi.run(); }
+                    }
+                }
+                BarButton {
+                    height: 1.875 * Theme.rem;
+                    min-width: 1.875 * Theme.rem;
+                    pad: 0.375 * Theme.rem;
+                    text: "⏷";
+                    label: @tr("chips_history" => "Recent filters");
+                    fg: Theme.muted;
+                    hover-fill: Theme.menu-hover;
+                    clicked => { CollUi.open-history(self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
+                if CollUi.draft-chips-ok: BarButton {
+                    height: 1.875 * Theme.rem;
+                    min-width: 1.875 * Theme.rem;
+                    pad: 0.375 * Theme.rem;
+                    text: "≡";
+                    label: @tr("chips_chips" => "Edit as conditions");
+                    fg: Theme.muted;
+                    hover-fill: Theme.menu-hover;
+                    font-family: Theme.mono;
+                    clicked => { CollUi.set-filter-mode(0); }
+                }
             }
-        }
-        SortPopoverButton { }
-        FieldsPopoverButton { }
-        Button {
-            text: @tr("result_table_run" => "Run");
-            primary: true;
-            enabled: !CollUi.busy;
-            clicked => { CollUi.run(); }
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                padding-left: 0.25 * Theme.rem;
+                spacing: 0.25 * Theme.rem;
+                ViewsButton { }
+                SortPopoverButton { }
+                FieldsPopoverButton { }
+            }
+            if CollUi.view == 0: HorizontalLayout {
+                horizontal-stretch: 0;
+                padding-left: 0.375 * Theme.rem;
+                MiniInput {
+                    width: 9 * Theme.rem;
+                    height: 1.875 * Theme.rem;
+                    mono: true;
+                    fill: Theme.bg;
+                    invalid: CollUi.search-invalid;
+                    // Mod+F / "/".
+                    property <int> focus-seq: CollUi.search-focus-seq;
+                    changed focus-seq => {
+                        self.focus-input();
+                        self.select-all();
+                    }
+                    text <=> CollUi.search-text;
+                    placeholder: @tr("result_table_search_placeholder" => "Search…");
+                    accessible-description: @tr("result_table_search_title" => "Quick search (regex, case-insensitive) over the loaded rows");
+                    edited(t) => { CollUi.draft-changed("search", t); }
+                }
+            }
+            // `.view-toggle`: Grid / Tree (+ JSON, ours) segments, the depth select.
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                padding-left: 0.25 * Theme.rem;
+                Rectangle {
+                    horizontal-stretch: 0;
+                    border-width: 1px;
+                    border-color: Theme.surface1;
+                    border-radius: Theme.radius;
+                    background: Theme.bg;
+                    accessible-role: tab-list;
+                    HorizontalLayout {
+                        padding: 2px;
+                        spacing: 2px;
+                        alignment: start;
+                        Segment {
+                            text: @tr("result_table_view_grid" => "Grid");
+                            icon: 1;
+                            active: CollUi.view == 0;
+                            clicked => { CollUi.set-view(0); }
+                        }
+                        Segment {
+                            text: @tr("result_table_view_tree" => "Tree");
+                            icon: 2;
+                            active: CollUi.view == 1;
+                            clicked => { CollUi.set-view(1); }
+                        }
+                        Segment {
+                            text: @tr("document_form_tab_json" => "JSON");
+                            active: CollUi.view == 2;
+                            clicked => { CollUi.set-view(2); }
+                        }
+                        if CollUi.view == 0: HorizontalLayout {
+                            padding-left: 0.25 * Theme.rem;
+                            padding-right: 0.125 * Theme.rem;
+                            spacing: 0.25 * Theme.rem;
+                            Text {
+                                text: @tr("result_grid_depth_label" => "Depth");
+                                color: Theme.overlay1;
+                                vertical-alignment: center;
+                            }
+                            MiniSelect {
+                                horizontal-stretch: 0;
+                                y: (parent.height - self.height) / 2;
+                                label: @tr("result_grid_depth_title" => "Maximum nesting depth shown as grid columns");
+                                values: ["1", "2", "3", "4", "5", "all"];
+                                labels: ["1", "2", "3", "4", "5", @tr("result_grid_depth_all" => "All")];
+                                value <=> CollUi.depth;
+                                changed value => { CollUi.set-depth(self.value); }
+                            }
+                        }
+                    }
+                }
+            }
+            BarButton {
+                horizontal-stretch: 0;
+                height: 1.875 * Theme.rem;
+                min-width: 1.875 * Theme.rem;
+                pad: 0.375 * Theme.rem;
+                text: "⋯";
+                label: @tr("toolbar_more" => "More actions");
+                fg: Theme.muted;
+                hover-fill: Theme.menu-hover;
+                clicked => { CollUi.open-more(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
         }
     }
-    if CollUi.toolbar-error.key != "": Text {
-        text: Messages.text(CollUi.toolbar-error);
-        color: Theme.error;
-        wrap: word-wrap;
-        accessible-role: text;
+    // `.error` under the bar.
+    if CollUi.toolbar-error.key != "": Rectangle {
+        background: Theme.error-bg;
+        HorizontalLayout {
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            padding-top: 0.375 * Theme.rem;
+            padding-bottom: 0.375 * Theme.rem;
+            Text {
+                text: Messages.text(CollUi.toolbar-error);
+                color: Theme.error;
+                wrap: word-wrap;
+                accessible-role: text;
+            }
+        }
     }
     // ---- condition editor (ChipEditor), under the filter bar ----
     if CollUi.ce-open: HorizontalLayout {
@@ -139,95 +420,6 @@ export component CollectionView inherits VerticalLayout {
         }
     }
 
-    // ---- view switcher + depth, views, quick search ----
-    HorizontalLayout {
-        padding: 0.375 * Theme.rem;
-        spacing: 0.75 * Theme.rem;
-        Rectangle {
-            border-width: 1px;
-            border-color: Theme.border;
-            border-radius: Theme.radius;
-            background: Theme.bg;
-            horizontal-stretch: 0;
-            accessible-role: tab-list;
-            HorizontalLayout {
-                padding: 2px;
-                spacing: 2px;
-                Segment {
-                    text: @tr("result_table_view_grid" => "Grid");
-                    active: CollUi.view == 0;
-                    clicked => { CollUi.set-view(0); }
-                }
-                Segment {
-                    text: @tr("result_table_view_tree" => "Tree");
-                    active: CollUi.view == 1;
-                    clicked => { CollUi.set-view(1); }
-                }
-                Segment {
-                    text: @tr("document_form_tab_json" => "JSON");
-                    active: CollUi.view == 2;
-                    clicked => { CollUi.set-view(2); }
-                }
-            }
-        }
-        if CollUi.view == 0: HorizontalLayout {
-            spacing: 0.25 * Theme.rem;
-            Text {
-                text: @tr("result_grid_depth_label" => "Depth");
-                color: Theme.muted;
-                vertical-alignment: center;
-            }
-            Select {
-                accessible-label: @tr("result_grid_depth_title" => "Maximum nesting depth shown as grid columns");
-                values: ["1", "2", "3", "4", "5", "all"];
-                labels: ["1", "2", "3", "4", "5", @tr("result_grid_depth_all" => "All")];
-                value <=> CollUi.depth;
-                changed value => { CollUi.set-depth(self.value); }
-            }
-        }
-        Rectangle { horizontal-stretch: 1; }
-        Button {
-            text: "⋯";
-            accessible-label: @tr("toolbar_more" => "More actions");
-            clicked => { CollUi.open-more(self.absolute-position.x, self.absolute-position.y + self.height); }
-        }
-        Button {
-            text: @tr("views_label" => "Views") + " ⏷";
-            clicked => { CollUi.open-views(self.absolute-position.x, self.absolute-position.y + self.height); }
-        }
-        LineEdit {
-            width: 11 * Theme.rem;
-            placeholder-text: @tr("views_save_placeholder" => "Save current view as…");
-            accessible-label: self.placeholder-text;
-            accepted(t) => {
-                if t != "" {
-                    CollUi.save-view(t);
-                    self.text = "";
-                }
-            }
-        }
-        Rectangle {
-            width: 12 * Theme.rem;
-            border-radius: Theme.radius;
-            border-width: CollUi.search-invalid ? 1px : 0;
-            border-color: Theme.error;
-            LineEdit {
-                width: parent.width;
-                // Mod+F / "/".
-                property <int> focus-seq: CollUi.search-focus-seq;
-                changed focus-seq => {
-                    self.focus();
-                    self.select-all();
-                }
-                text <=> CollUi.search-text;
-                placeholder-text: @tr("result_table_search_placeholder" => "Search…");
-                accessible-label: self.placeholder-text;
-                accessible-description: @tr("result_table_search_title" => "Quick search (regex, case-insensitive) over the loaded rows");
-                edited(t) => { CollUi.draft-changed("search", t); }
-            }
-        }
-    }
-
     // ---- views + DocPeek drawer (pinned: beside the grid; unpinned: floating over it) ----
     HorizontalLayout {
         vertical-stretch: 1;
@@ -235,19 +427,36 @@ export component CollectionView inherits VerticalLayout {
             horizontal-stretch: 1;
             table := DataTable {
                 visible: CollUi.view == 0;
+                header: CollUi.table-header;
+                rows: CollUi.table-rows;
+                selected: CollUi.table-selected;
+                state: CollUi.table-state;
+                edit: CollUi.table-edit;
+                edit-error: Messages.text(CollUi.edit-error);
+                edit-label: @tr("grid_edit_value_title" => "Edit value");
+                error-color: Theme.error;
+                event(e) => { return CollUi.table-event(e); }
                 colors: root.palette;
                 copy-label: @tr("cell_copy" => "Copy");
                 show-follow: true;
                 follow-label: @tr("ref_follow" => "Open the referenced document");
                 empty-text: CollUi.busy || CollUi.first-loading ? "" : @tr("query_result_grid_empty" => "No results");
-                header-h: 1.75 * Theme.rem;
+                header-h: 2 * Theme.rem;
             }
             tree := DataTree {
                 visible: CollUi.view == 1;
+                rows: CollUi.tree-rows;
+                selected: CollUi.tree-selected;
+                state: CollUi.tree-state;
+                event(e) => { return CollUi.tree-event(e); }
                 colors: root.palette;
             }
             json := DataJson {
                 visible: CollUi.view == 2;
+                rows: CollUi.json-rows;
+                selected: CollUi.json-selected;
+                state: CollUi.json-state;
+                event(e) => { return CollUi.json-event(e); }
                 colors: root.palette;
             }
             // LoadingState: the first page is still on its way (never reads as "no results").
@@ -307,9 +516,9 @@ export component CollectionView inherits VerticalLayout {
 
     PendingEditsBar { }
 
-    // ---- pager (ResultPager) ----
+    // ---- pager (0.6.0 ResultPager `.pager`: 1.875rem, top rule, `--zebra-alt`) ----
     Rectangle {
-        height: 2.125 * Theme.rem;
+        height: 1.875 * Theme.rem;
         background: Theme.panel;
         Rectangle {
             y: 0;
@@ -319,81 +528,91 @@ export component CollectionView inherits VerticalLayout {
         HorizontalLayout {
             padding-left: 0.625 * Theme.rem;
             padding-right: 0.625 * Theme.rem;
-            padding-top: 0.25 * Theme.rem;
+            padding-top: 0.25 * Theme.rem + 1px;
             padding-bottom: 0.25 * Theme.rem;
             spacing: 0.5 * Theme.rem;
 
-            if CollUi.all-shown: Button {
+            if CollUi.all-shown: PgButton {
+                horizontal-stretch: 0;
                 text: @tr("result_table_pager_back_to_paged" => "↩ Paged");
                 clicked => { CollUi.back-to-paged(); }
             }
             if !CollUi.all-shown: HorizontalLayout {
-                spacing: 0.25 * Theme.rem;
-                Button {
+                horizontal-stretch: 0;
+                spacing: 0.5 * Theme.rem;
+                PgButton {
                     text: "«";
-                    accessible-label: @tr("result_table_pager_first" => "First");
+                    label: @tr("result_table_pager_first" => "First");
                     enabled: CollUi.page > 1 && !CollUi.busy;
                     clicked => { CollUi.go-to-page(1); }
                 }
-                Button {
+                PgButton {
                     text: "‹";
-                    accessible-label: @tr("result_table_pager_prev" => "Prev");
+                    label: @tr("result_table_pager_prev" => "Prev");
                     enabled: CollUi.page > 1 && !CollUi.busy;
                     clicked => { CollUi.go-to-page(CollUi.page - 1); }
                 }
-                LineEdit {
-                    // Typing replaces the binding: re-sync whenever Rust moves the page.
-                    property <int> current: CollUi.page;
-                    changed current => { self.text = self.current; }
-                    width: 3.5 * Theme.rem;
-                    horizontal-alignment: center;
-                    input-type: number;
-                    text: CollUi.page;
-                    accepted(t) => { CollUi.go-to-page(t.to-float()); }
+                // `.pg-info`: the page input (3.25rem × 1.25rem) and "/ N" in `--gray-55`.
+                HorizontalLayout {
+                    spacing: 0.25 * Theme.rem;
+                    MiniInput {
+                        // Typing replaces the binding: re-sync whenever Rust moves the page.
+                        property <int> current: CollUi.page;
+                        changed current => { self.text = self.current; }
+                        y: (parent.height - self.height) / 2;
+                        width: 3.25 * Theme.rem;
+                        height: 1.25 * Theme.rem;
+                        align: center;
+                        input-type: number;
+                        text: CollUi.page;
+                        accepted(t) => { CollUi.go-to-page(t.to-float()); }
+                    }
+                    Text {
+                        text: "/ " + CollUi.page-count;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
                 }
-                Text {
-                    text: "/ " + CollUi.page-count;
-                    color: Theme.muted;
-                    vertical-alignment: center;
-                }
-                Button {
+                PgButton {
                     text: "›";
-                    accessible-label: @tr("result_table_pager_next" => "Next");
+                    label: @tr("result_table_pager_next" => "Next");
                     enabled: CollUi.page < CollUi.page-count && !CollUi.busy;
                     clicked => { CollUi.go-to-page(CollUi.page + 1); }
                 }
-                Button {
+                PgButton {
                     text: "»";
-                    accessible-label: @tr("result_table_pager_last" => "Last");
+                    label: @tr("result_table_pager_last" => "Last");
                     enabled: CollUi.page < CollUi.page-count && !CollUi.busy;
                     clicked => { CollUi.go-to-page(CollUi.page-count); }
                 }
+                Text { text: "|"; color: Theme.overlay1; vertical-alignment: center; }
             }
-            Text {
-                text: @tr("result_table_pager_rows" => "Rows");
-                color: Theme.muted;
-                vertical-alignment: center;
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: 0.25 * Theme.rem;
+                Text {
+                    text: @tr("result_table_pager_rows" => "Rows");
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                MiniInput {
+                    property <int> current: CollUi.page-size;
+                    changed current => { self.text = self.current; }
+                    y: (parent.height - self.height) / 2;
+                    width: 3.5 * Theme.rem;
+                    height: 1.25 * Theme.rem;
+                    align: center;
+                    input-type: number;
+                    text: CollUi.page-size;
+                    placeholder: @tr("result_table_pager_rows" => "Rows");
+                    accepted(t) => { CollUi.set-page-size(t.to-float()); }
+                }
             }
-            LineEdit {
-                property <int> current: CollUi.page-size;
-                changed current => { self.text = self.current; }
-                width: 4 * Theme.rem;
-                horizontal-alignment: center;
-                input-type: number;
-                text: CollUi.page-size;
-                accepted(t) => { CollUi.set-page-size(t.to-float()); }
-            }
-            if !CollUi.all-shown: Button {
+            if !CollUi.all-shown: PgButton {
+                horizontal-stretch: 0;
                 text: @tr("result_table_pager_show_all" => "Show all");
                 enabled: !CollUi.busy;
                 clicked => { CollUi.show-all(false); }
-            }
-            if CollUi.deep-page && !CollUi.all-shown: Text {
-                text: @tr("pager_deep_page_hint" => "Deep page is slow — add a filter or sort by an indexed field");
-                color: Theme.warn-fg;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
             }
             Rectangle { horizontal-stretch: 1; }
             Text {
@@ -406,6 +625,12 @@ export component CollectionView inherits VerticalLayout {
                 accessible-description: @tr("pager_query_time_title" => "Round-trip time of the query behind these rows");
                 color: Theme.muted;
                 vertical-alignment: center;
+            }
+            if CollUi.deep-page && !CollUi.all-shown: Text {
+                text: @tr("pager_deep_page_hint" => "Deep page is slow — add a filter or sort by an indexed field");
+                color: Theme.warn-fg;
+                vertical-alignment: center;
+                overflow: elide;
             }
         }
     }

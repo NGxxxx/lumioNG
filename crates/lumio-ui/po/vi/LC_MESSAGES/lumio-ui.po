@@ -159,6 +159,10 @@ msgctxt "app_sort_placeholder"
 msgid "Sort"
 msgstr "Sắp xếp"
 
+msgctxt "app_tab_watch_deployment"
+msgid "Watch: Whole deployment"
+msgstr "Theo dõi: Toàn bộ server"
+
 msgctxt "app_welcome_tab"
 msgid "Welcome"
 msgstr "Chào mừng"

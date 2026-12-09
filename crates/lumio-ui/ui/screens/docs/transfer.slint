@@ -3,7 +3,7 @@
 import { Button, LineEdit, CheckBox, ComboBox, ListView, ProgressIndicator, ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
 import { ErrorText, Notice } from "../../widgets.slint";
-import { Modal } from "../../components/modal.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { ImportUi, ExportUi } from "transfer_ui.slint";
 import { DocsMessages } from "docs_messages.slint";
 import { SuggestInput } from "../../components/suggest_input.slint";
@@ -52,7 +52,7 @@ component ProgressLine inherits VerticalLayout {
 
 export component ImportDialog inherits Modal {
     property <bool> busy: ImportUi.phase == "running";
-    card-width: 46 * Theme.rem;
+    card-width: 34 * Theme.rem;
     title: ImportUi.format == "sql" ? @tr("sql_import_title" => "Import SQL dump into {0}", ImportUi.db)
         : ImportUi.coll == "" ? @tr("import_dialog_title_db" => "Import into {0}", ImportUi.db)
         : @tr("import_dialog_title" => "Import into {0}.{1}", ImportUi.db, ImportUi.coll);
@@ -297,30 +297,28 @@ export component ImportDialog inherits Modal {
         text: @tr("import_dialog_metadata_error" => "Metadata restore failed: {0}", DocsMessages.text(ImportUi.metadata-error));
     }
 
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        if ImportUi.phase == "running": Button {
+    ModalFooter {
+        if ImportUi.phase == "running": DialogButton {
             text: @tr("jobs_background" => "Run in background");
             clicked => { ImportUi.background(); }
         }
-        if ImportUi.phase == "running" && ImportUi.can-cancel: Button {
+        if ImportUi.phase == "running" && ImportUi.can-cancel: DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { ImportUi.cancel(); }
         }
-        if ImportUi.phase == "done" && (ImportUi.error.key != "" || ImportUi.error.arg != "") && ImportUi.format != "batch": Button {
+        if ImportUi.phase == "done" && (ImportUi.error.key != "" || ImportUi.error.arg != "") && ImportUi.format != "batch": DialogButton {
             text: @tr("import_dialog_back" => "Back");
             clicked => { ImportUi.back(); }
         }
-        if ImportUi.phase == "done": Button {
+        if ImportUi.phase == "done": DialogButton {
             text: @tr("import_dialog_another" => "Import another file");
             clicked => { ImportUi.another(); }
         }
-        if ImportUi.phase != "running": Button {
+        if ImportUi.phase != "running": DialogButton {
             text: ImportUi.phase == "done" ? @tr("common_close" => "Close") : @tr("common_cancel" => "Cancel");
             clicked => { ImportUi.close(); }
         }
-        if ImportUi.phase == "setup": Button {
+        if ImportUi.phase == "setup": DialogButton {
             text: ImportUi.format == "sql" ? @tr("sql_import_run" => "Import {0} table(s)", ImportUi.sql-selected)
                 : ImportUi.format == "batch" ? @tr("import_batch_run" => "Import {0} files", ImportUi.batch-importable)
                 : @tr("import_dialog_run" => "Import");
@@ -333,7 +331,7 @@ export component ImportDialog inherits Modal {
 
 export component ExportWizard inherits Modal {
     property <string> query;
-    card-width: 46 * Theme.rem;
+    card-width: 40 * Theme.rem;
     title: @tr("export_wizard_title" => "Export") + (ExportUi.ns == "" ? "" : " — " + ExportUi.ns);
     dismiss => { if ExportUi.phase != "running" { ExportUi.close(); } }
     enter => {
@@ -465,22 +463,20 @@ export component ExportWizard inherits Modal {
     }
     if ExportUi.error.key != "" || ExportUi.error.arg != "": ErrorText { text: DocsMessages.text(ExportUi.error); }
 
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        if ExportUi.phase == "running": Button {
+    ModalFooter {
+        if ExportUi.phase == "running": DialogButton {
             text: @tr("jobs_background" => "Run in background");
             clicked => { ExportUi.background(); }
         }
-        if ExportUi.phase == "running": Button {
+        if ExportUi.phase == "running": DialogButton {
             text: @tr("export_wizard_cancel" => "Cancel");
             clicked => { ExportUi.cancel(); }
         }
-        if ExportUi.phase != "running": Button {
+        if ExportUi.phase != "running": DialogButton {
             text: ExportUi.phase == "done" ? @tr("export_wizard_close" => "Close") : @tr("export_wizard_cancel" => "Cancel");
             clicked => { ExportUi.close(); }
         }
-        if ExportUi.phase == "setup": Button {
+        if ExportUi.phase == "setup": DialogButton {
             text: @tr("export_wizard_run" => "Export");
             primary: true;
             clicked => { ExportUi.start(); }

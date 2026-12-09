@@ -23,8 +23,9 @@ impl QueryTabs {
     pub(in crate::controllers::query) fn wire_builder(self: &Arc<Self>, ui: &AppWindow) {
         crate::controllers::suggest::init(ui);
         let g = ui.global::<QueryUi>();
-        let names: Vec<slint::SharedString> = stage_names().into_iter().map(Into::into).collect();
-        g.set_stage_names(ModelRc::new(VecModel::from(names)));
+        let options: Vec<crate::StageOption> =
+            stage_options().into_iter().map(|(cat, name, detail)| crate::StageOption { cat: cat.into(), name: name.into(), detail: detail.into() }).collect();
+        g.set_stage_options(ModelRc::new(VecModel::from(options)));
         let ops: Vec<slint::SharedString> = FORM_OPS.iter().map(|o| o.as_str().into()).collect();
         g.set_chip_ops(ModelRc::new(VecModel::from(ops)));
         let me = self.clone();

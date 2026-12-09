@@ -1,27 +1,14 @@
-// Database screen (DatabaseCollectionsPanel, DbIndexCheckPanel, DatabaseDiagram) and the name
+// Database page pane (DatabaseCollectionsPanel, DbIndexCheckPanel, DatabaseDiagram) and the name
 // dialogs (NameDialog, NewDatabaseDialog).
 import { Button, LineEdit, CheckBox, ListView, ScrollView, ProgressIndicator } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
-import { ErrorText } from "../../widgets.slint";
-import { Modal } from "../../components/modal.slint";
+import { BarButton, ErrorText, LinkButton, TinyCheck } from "../../widgets.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { DbUi, NameUi } from "db_ui.slint";
 import { DocsMessages } from "docs_messages.slint";
 
-component Tab inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    callback clicked();
-    width: label.preferred-width + 1.5 * Theme.rem;
-    height: 1.75 * Theme.rem;
-    background: root.active ? Theme.panel : area.has-hover ? Theme.hover : transparent;
-    border-radius: Theme.radius-sm;
-    accessible-role: tab;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    label := Text { text: root.text; color: root.active ? Theme.fg : Theme.muted; font-weight: root.active ? 600 : 400; vertical-alignment: center; horizontal-alignment: center; }
-    area := TouchArea { clicked => { root.clicked(); } }
-}
-
+// 0.6.0 DatabaseCollectionsPanel `table.grid`: auto-sized columns, fixed here to their share of the
+// width with stats loaded (ref 17); th 500 in `--th-fg`, td mono, 0.25rem padding, 0.75rem right.
 component SortHead inherits Rectangle {
     in property <string> text;
     in property <string> key;
@@ -29,10 +16,11 @@ component SortHead inherits Rectangle {
     accessible-label: root.text;
     accessible-action-default => { DbUi.sort(root.key); }
     Text {
-        width: 100%;
+        width: parent.width - 0.75 * Theme.rem;
+        x: 0;
         text: root.text + (DbUi.sort-col == root.key ? (DbUi.sort-asc ? " ▲" : " ▼") : "");
-        color: Theme.muted;
-        font-weight: 600;
+        color: Theme.th-fg;
+        font-weight: 500;
         overflow: elide;
         vertical-alignment: center;
     }
@@ -45,125 +33,157 @@ component Cell inherits Text {
     overflow: elide;
 }
 
-component CollectionsTab inherits VerticalLayout {
-    spacing: 0.5 * Theme.rem;
+// Column shares of the table width (after the 2rem checkbox column).
+global DbCols {
+    out property <float> name: 0.222;
+    out property <float> docs: 0.166;
+    out property <float> avg: 0.126;
+    out property <float> storage: 0.176;
+    out property <float> indexes: 0.134;
+}
+
+// The collections table (DatabaseCollectionsPanel); double-click a row to open the collection.
+component CollectionsTable inherits VerticalLayout {
+    property <length> w: self.width;
     HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        Button { text: @tr("db_collections_load_stats" => "Load stats"); clicked => { DbUi.load-all(); } }
-        Text {
-            vertical-alignment: center;
-            color: Theme.muted;
-            text: DbUi.sum-collections == "" ? "" : @tr("db_collections_summary" => "{0} collections · {1} objects · {2} data · {3} storage", DbUi.sum-collections, DbUi.sum-objects, DbUi.sum-data, DbUi.sum-storage);
+        height: 1.625 * Theme.rem;
+        Rectangle {
+            width: 2 * Theme.rem;
+            TinyCheck {
+                x: 4px;
+                label: @tr("db_collections_select_all" => "Select all collections");
+                checked: DbUi.selected > 0 && DbUi.selected == DbUi.rows.length;
+                toggled(on) => { DbUi.select-all(on); }
+            }
         }
-        Rectangle { horizontal-stretch: 1; }
-        if DbUi.selected > 0: Text { vertical-alignment: center; color: Theme.fg; text: @tr("db_collections_selected_count" => "{0} selected", DbUi.selected); }
-        if DbUi.selected > 0: Button { text: @tr("db_collections_bulk_truncate" => "Truncate"); clicked => { DbUi.bulk("truncate"); } }
-        if DbUi.selected > 0: Button { text: @tr("db_collections_bulk_drop" => "Drop"); clicked => { DbUi.bulk("drop"); } }
-        if DbUi.selected > 0: Button { text: @tr("db_collections_bulk_export" => "Export…"); clicked => { DbUi.bulk("export"); } }
-    }
-    if DbUi.bulk-failed != "": ErrorText { text: @tr("db_collections_bulk_failed" => "Failed: {0}", DbUi.bulk-failed); }
-    HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        height: 1.5 * Theme.rem;
-        CheckBox {
-            width: 1.5 * Theme.rem;
-            accessible-label: @tr("db_collections_select_all" => "Select all collections");
-            checked: DbUi.selected > 0 && DbUi.selected == DbUi.rows.length;
-            toggled => { DbUi.select-all(self.checked); }
-        }
-        SortHead { width: 26%; key: "name"; text: @tr("db_collections_col_collection" => "Collection"); }
-        SortHead { width: 12%; key: "count"; text: @tr("db_collections_col_documents" => "Documents"); }
-        SortHead { width: 12%; key: "avg"; text: @tr("db_collections_col_avg_size" => "Avg size"); }
-        SortHead { width: 12%; key: "storage"; text: @tr("db_collections_col_storage_size" => "Storage size"); }
-        SortHead { width: 10%; key: "indexes"; text: @tr("db_collections_col_indexes" => "#Indexes"); }
+        SortHead { width: root.w * DbCols.name; key: "name"; text: @tr("db_collections_col_collection" => "Collection"); }
+        SortHead { width: root.w * DbCols.docs; key: "count"; text: @tr("db_collections_col_documents" => "Documents"); }
+        SortHead { width: root.w * DbCols.avg; key: "avg"; text: @tr("db_collections_col_avg_size" => "Avg size"); }
+        SortHead { width: root.w * DbCols.storage; key: "storage"; text: @tr("db_collections_col_storage_size" => "Storage size"); }
+        SortHead { width: root.w * DbCols.indexes; key: "indexes"; text: @tr("db_collections_col_indexes" => "#Indexes"); }
         SortHead { horizontal-stretch: 1; key: "indexSize"; text: @tr("db_collections_col_index_size" => "Index size"); }
     }
+    Rectangle { height: 1px; background: Theme.cell-border; }
     ListView {
         vertical-stretch: 1;
-        for r[i] in DbUi.rows: HorizontalLayout {
-            spacing: 0.5 * Theme.rem;
-            height: 1.9 * Theme.rem;
-            CheckBox { width: 1.5 * Theme.rem; checked: r.checked; accessible-label: r.name; toggled => { DbUi.toggle(i); } }
-            Rectangle {
-                width: 26%;
-                Cell { width: 100%; height: 100%; text: r.name; color: Theme.link; }
-                TouchArea { double-clicked => { DbUi.open(i); } }
-            }
-            if r.state == "loaded": Cell { width: 12%; text: r.docs; }
-            if r.state == "loaded": Cell { width: 12%; text: r.avg; }
-            if r.state == "loaded": Cell { width: 12%; text: r.storage; }
-            if r.state == "loaded": Cell { width: 10%; text: r.indexes; }
-            if r.state == "loaded": Cell { horizontal-stretch: 1; text: r.index-size; }
-            if r.state == "idle": HorizontalLayout {
-                horizontal-stretch: 1;
-                alignment: start;
-                Button { text: @tr("db_collections_load_stats" => "Load stats"); clicked => { DbUi.load-stats(i); } }
-            }
-            if r.state == "loading": Cell { horizontal-stretch: 1; text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
-            if r.state == "error": Cell { horizontal-stretch: 1; text: DocsMessages.text(r.error); color: Theme.error; }
-        }
-    }
-}
-
-component IndexCheckTab inherits VerticalLayout {
-    spacing: 0.5 * Theme.rem;
-    HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        Text { text: @tr("dbidx_title" => "Unused and rarely used indexes"); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
-        Rectangle { horizontal-stretch: 1; }
-        if DbUi.check-running: Text { vertical-alignment: center; color: Theme.muted; text: @tr("dbidx_progress" => "{0} / {1} collections", DbUi.check-done, DbUi.check-total); }
-        if DbUi.check-running: Button { text: @tr("dbidx_cancel" => "Cancel"); clicked => { DbUi.check-cancel(); } }
-        if !DbUi.check-running: Button { text: @tr("dbidx_check" => "Check indexes in this database"); primary: true; clicked => { DbUi.check-start(); } }
-    }
-    if DbUi.check-running: ProgressIndicator { progress: DbUi.check-total > 0 ? DbUi.check-done / DbUi.check-total : 0; }
-    if DbUi.check-low-days >= 0: Text { color: Theme.warn-fg; wrap: word-wrap; text: DbUi.check-low-days == 1 ? @tr("index_low_confidence_one" => "Only 1 day of usage data — not enough to conclude.") : @tr("index_low_confidence" => "Only {0} days of usage data — not enough to conclude.", DbUi.check-low-days); }
-    if DbUi.check-finished && DbUi.check-rows.length == 0: Text { text: @tr("dbidx_none" => "No unused or rarely used indexes found"); color: Theme.muted; }
-    if DbUi.check-rows.length > 0: HorizontalLayout {
-        spacing: 0.5 * Theme.rem;
-        Text { width: 20%; text: @tr("db_collections_col_collection" => "Collection"); color: Theme.muted; font-weight: 600; }
-        Text { width: 20%; text: @tr("index_panel_col_name" => "Name"); color: Theme.muted; font-weight: 600; }
-        Text { width: 25%; text: @tr("index_panel_col_keys" => "Keys"); color: Theme.muted; font-weight: 600; }
-        Text { width: 10%; text: @tr("index_col_size" => "Size"); color: Theme.muted; font-weight: 600; }
-        Text { width: 8%; text: @tr("index_col_uses" => "Uses"); color: Theme.muted; font-weight: 600; }
-        Text { horizontal-stretch: 1; text: @tr("index_col_status" => "Status"); color: Theme.muted; font-weight: 600; }
-    }
-    ListView {
-        vertical-stretch: 1;
-        for r[i] in DbUi.check-rows: Rectangle {
-            height: 1.9 * Theme.rem;
-            accessible-role: button;
-            accessible-label: @tr("dbidx_open_hint" => "Open this collection's indexes");
-            accessible-action-default => { DbUi.check-open(i); }
+        for r[i] in DbUi.rows: Rectangle {
+            height: 1.8125 * Theme.rem;
+            accessible-role: list-item;
+            accessible-label: r.name;
+            accessible-action-default => { DbUi.open(i); }
+            TouchArea { double-clicked => { DbUi.open(i); } }
             HorizontalLayout {
-                spacing: 0.5 * Theme.rem;
-                Cell { width: 20%; text: r.coll; color: Theme.link; }
-                Cell { width: 20%; text: r.name; }
-                Cell { width: 25%; text: r.keys; }
-                Cell { width: 10%; text: r.size; }
-                Cell { width: 8%; text: r.uses; }
-                Cell { horizontal-stretch: 1; text: r.status == "unused" ? @tr("index_status_unused" => "Unused") : @tr("index_status_rare" => "Rarely used"); color: Theme.warn-fg; }
+                Rectangle {
+                    width: 2 * Theme.rem;
+                    TinyCheck { x: 4px; checked: r.checked; label: r.name; toggled => { DbUi.toggle(i); } }
+                }
+                Cell { width: root.w * DbCols.name - 0.75 * Theme.rem; text: r.name; color: Theme.text-strong; font-family: Theme.mono; }
+                Rectangle { width: 0.75 * Theme.rem; }
+                if r.state == "loaded": HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 0.75 * Theme.rem;
+                    Cell { width: root.w * DbCols.docs - 0.75 * Theme.rem; text: r.docs; font-family: Theme.mono; }
+                    Cell { width: root.w * DbCols.avg - 0.75 * Theme.rem; text: r.avg; font-family: Theme.mono; }
+                    Cell { width: root.w * DbCols.storage - 0.75 * Theme.rem; text: r.storage; font-family: Theme.mono; }
+                    Cell { width: root.w * DbCols.indexes - 0.75 * Theme.rem; text: r.indexes; font-family: Theme.mono; }
+                    Cell { horizontal-stretch: 1; text: r.index-size; font-family: Theme.mono; }
+                }
+                if r.state == "idle": HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    LinkButton { text: @tr("db_collections_load_stats" => "Load stats"); font-family: Theme.mono; clicked => { DbUi.load-stats(i); } }
+                }
+                if r.state == "loading": Cell { horizontal-stretch: 1; text: @tr("common_loading" => "Loading…"); color: Theme.muted; font-family: Theme.mono; }
+                if r.state == "error": Cell { horizontal-stretch: 1; text: DocsMessages.text(r.error); color: Theme.error; font-family: Theme.mono; }
             }
-            TouchArea { clicked => { DbUi.check-open(i); } }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row-divider; }
         }
     }
-    if DbUi.check-failed != "": Text { color: Theme.error; wrap: word-wrap; text: @tr("dbidx_failed" => "Could not check: {0}", DbUi.check-failed); }
 }
 
-component DiagramTab inherits VerticalLayout {
+// Results of the database-wide index check (DbIndexCheckPanel): runs only from its button; Close drops it.
+component IndexCheckCard inherits Rectangle {
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    background: Theme.panel;
+    accessible-role: groupbox;
+    accessible-label: @tr("dbidx_title" => "Unused and rarely used indexes");
+    VerticalLayout {
+        padding: 0.625 * Theme.rem;
+        padding-left: 0.75 * Theme.rem;
+        padding-right: 0.75 * Theme.rem;
+        spacing: 0.375 * Theme.rem;
+        HorizontalLayout {
+            spacing: 0.625 * Theme.rem;
+            Text { horizontal-stretch: 1; text: @tr("dbidx_title" => "Unused and rarely used indexes"); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
+            if DbUi.check-running: Text { vertical-alignment: center; color: Theme.muted; text: @tr("dbidx_progress" => "{0} / {1} collections", DbUi.check-done, DbUi.check-total); }
+            if DbUi.check-running: BarButton { text: @tr("dbidx_cancel" => "Cancel"); clicked => { DbUi.check-cancel(); } }
+            if !DbUi.check-running: BarButton { text: @tr("dbidx_close" => "Close"); clicked => { DbUi.check-close(); } }
+        }
+        if DbUi.check-low-days >= 0: Rectangle {
+            background: Theme.warn-bg;
+            border-radius: Theme.radius;
+            Text {
+                x: 0.5 * Theme.rem;
+                width: parent.width - 1 * Theme.rem;
+                color: Theme.warn-fg;
+                wrap: word-wrap;
+                text: DbUi.check-low-days == 1 ? @tr("index_low_confidence_one" => "Only 1 day of usage data — not enough to conclude.") : @tr("index_low_confidence" => "Only {0} days of usage data — not enough to conclude.", DbUi.check-low-days);
+            }
+            height: 1.6 * Theme.rem;
+        }
+        if !DbUi.check-running && DbUi.check-rows.length == 0: Text { text: @tr("dbidx_none" => "No unused or rarely used indexes found"); color: Theme.muted; }
+        if DbUi.check-rows.length > 0: HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            Text { width: 20%; text: @tr("db_collections_col_collection" => "Collection"); color: Theme.muted; font-weight: 600; }
+            Text { width: 20%; text: @tr("index_panel_col_name" => "Name"); color: Theme.muted; font-weight: 600; }
+            Text { width: 25%; text: @tr("index_panel_col_keys" => "Keys"); color: Theme.muted; font-weight: 600; }
+            Text { width: 10%; text: @tr("index_col_size" => "Size"); color: Theme.muted; font-weight: 600; horizontal-alignment: right; }
+            Text { width: 8%; text: @tr("index_col_uses" => "Uses"); color: Theme.muted; font-weight: 600; horizontal-alignment: right; }
+            Text { horizontal-stretch: 1; text: @tr("index_col_status" => "Status"); color: Theme.muted; font-weight: 600; }
+        }
+        if DbUi.check-rows.length > 0: ListView {
+            height: min(DbUi.check-rows.length * 1.9 * Theme.rem, 12 * Theme.rem);
+            for r[i] in DbUi.check-rows: Rectangle {
+                height: 1.9 * Theme.rem;
+                background: row-area.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: @tr("dbidx_open_hint" => "Open this collection's indexes");
+                accessible-action-default => { DbUi.check-open(i); }
+                row-area := TouchArea { clicked => { DbUi.check-open(i); } }
+                HorizontalLayout {
+                    spacing: 0.5 * Theme.rem;
+                    Cell { width: 20%; text: r.coll; color: Theme.link; }
+                    Cell { width: 20%; text: r.name; }
+                    Cell { width: 25%; text: r.keys; font-family: Theme.mono; }
+                    Cell { width: 10%; text: r.size; horizontal-alignment: right; }
+                    Cell { width: 8%; text: r.uses; horizontal-alignment: right; }
+                    Cell { horizontal-stretch: 1; text: r.status == "unused" ? @tr("index_status_unused" => "Unused") : @tr("index_status_rare" => "Rarely used"); color: Theme.warn-fg; }
+                }
+            }
+        }
+        if DbUi.check-failed != "": Text { color: Theme.muted; wrap: word-wrap; text: @tr("dbidx_failed" => "Could not check: {0}", DbUi.check-failed); }
+    }
+}
+
+// The relationship diagram (DatabaseDiagram): analyzed when opened; Close drops it.
+component DiagramBody inherits VerticalLayout {
     spacing: 0.5 * Theme.rem;
     HorizontalLayout {
         spacing: 0.5 * Theme.rem;
         Text { text: @tr("dbdiag_title" => "Relationship diagram: {0}", DbUi.db); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
         Rectangle { horizontal-stretch: 1; }
         if DbUi.diag-running: Text { vertical-alignment: center; color: Theme.muted; text: @tr("dbdiag_progress" => "{0} / {1} steps", DbUi.diag-done, DbUi.diag-total); }
-        if DbUi.diag-running: Button { text: @tr("dbdiag_cancel" => "Cancel"); clicked => { DbUi.diag-cancel(); } }
-        if DbUi.diag-finished && DbUi.nodes.length > 0: Button { text: @tr("dbdiag_export_svg" => "Export SVG"); clicked => { DbUi.export-svg(); } }
-        if DbUi.diag-finished && DbUi.nodes.length > 0: Button { text: @tr("dbdiag_export_png" => "Export PNG"); clicked => { DbUi.export-png(); } }
-        if !DbUi.diag-running: Button {
+        // 0.6.0 order: Analyze again, Export SVG, Export PNG, Close.
+        if DbUi.diag-running: BarButton { text: @tr("dbdiag_cancel" => "Cancel"); clicked => { DbUi.diag-cancel(); } }
+        if !DbUi.diag-running: BarButton {
             text: DbUi.diag-finished ? @tr("dbdiag_reanalyze" => "Analyze again") : @tr("dbdiag_analyze" => "Analyze");
-            primary: true;
             clicked => { DbUi.diag-start(); }
         }
+        if DbUi.diag-finished && DbUi.nodes.length > 0: BarButton { text: @tr("dbdiag_export_svg" => "Export SVG"); clicked => { DbUi.export-svg(); } }
+        if DbUi.diag-finished && DbUi.nodes.length > 0: BarButton { text: @tr("dbdiag_export_png" => "Export PNG"); clicked => { DbUi.export-png(); } }
+        if !DbUi.diag-running: BarButton { text: @tr("dbdiag_close" => "Close"); clicked => { DbUi.diag-close(); } }
     }
     if DbUi.diag-finished: Text { text: @tr("dbdiag_hint" => "Inferred from names and a sample of values. Dashed lines are guesses; click a line to confirm, remove or open it."); color: Theme.muted; wrap: word-wrap; }
     if DbUi.diag-truncated: Text { text: @tr("dbdiag_truncated" => "Only the first {0} collections were analyzed.", 50); color: Theme.warn-fg; }
@@ -237,9 +257,9 @@ component DiagramTab inherits VerticalLayout {
             VerticalLayout {
                 Rectangle {
                     height: 28px;
-                    background: Theme.selected;
+                    background: Theme.hover;
                     border-radius: Theme.radius;
-                    Text { text: n.name; color: Theme.fg; font-weight: 600; overflow: elide; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { x: 0.5 * Theme.rem; width: parent.width - 1 * Theme.rem; text: n.name; color: Theme.fg; font-weight: 600; overflow: elide; vertical-alignment: center; }
                 }
                 VerticalLayout {
                     padding-left: 6px;
@@ -265,52 +285,53 @@ component DiagramTab inherits VerticalLayout {
     }
 }
 
-export component DatabaseScreen inherits Rectangle {
-    background: Theme.backdrop;
-    TouchArea { }
-    keys := FocusScope {
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                DbUi.close();
-                return accept;
-            }
-            reject
-        }
-        Rectangle {
-            x: 2 * Theme.rem;
-            y: 1.5 * Theme.rem;
-            width: root.width - 4 * Theme.rem;
-            height: root.height - 3 * Theme.rem;
-            background: Theme.panel;
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.border;
-            clip: true;
-            TouchArea { }
-            VerticalLayout {
-                padding: 0.75 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
-                HorizontalLayout {
-                    spacing: 0.25 * Theme.rem;
-                    Text { text: DbUi.db; font-size: Theme.font-size * 1.15; font-weight: 600; color: Theme.fg; vertical-alignment: center; }
-                    Rectangle { width: 1 * Theme.rem; }
-                    Tab { text: @tr("palette_group_collections" => "Collections"); active: DbUi.tab == "collections"; clicked => { DbUi.tab = "collections"; } }
-                    Tab { text: @tr("dbidx_title" => "Unused and rarely used indexes"); active: DbUi.tab == "indexcheck"; clicked => { DbUi.tab = "indexcheck"; } }
-                    Tab { text: @tr("dbdiag_open" => "Relationship diagram"); active: DbUi.tab == "diagram"; clicked => { DbUi.tab = "diagram"; } }
-                    Rectangle { horizontal-stretch: 1; }
-                    Button { text: @tr("dbidx_close" => "Close"); clicked => { DbUi.close(); } }
-                }
-                if DbUi.error.key != "" || DbUi.error.arg != "": ErrorText { text: DocsMessages.text(DbUi.error); }
-                Rectangle {
-                    vertical-stretch: 1;
-                    if DbUi.tab == "collections": CollectionsTab { }
-                    if DbUi.tab == "indexcheck": IndexCheckTab { }
-                    if DbUi.tab == "diagram": DiagramTab { }
-                }
-            }
-        }
+component DiagramCard inherits Rectangle {
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    background: Theme.panel;
+    DiagramBody {
+        padding: 0.625 * Theme.rem;
+        padding-left: 0.75 * Theme.rem;
+        padding-right: 0.75 * Theme.rem;
     }
-    init => { keys.focus(); }
+}
+
+// The database page (0.6.0 DatabaseCollectionsPanel): summary, actions, the index check and diagram
+// cards when opened, then the collections table.
+export component DatabaseScreen inherits Rectangle {
+    background: Theme.panel;
+    VerticalLayout {
+        padding-top: 0.75 * Theme.rem;
+        padding-bottom: 0.75 * Theme.rem;
+        padding-left: 1 * Theme.rem;
+        padding-right: 1 * Theme.rem;
+        spacing: 0.5 * Theme.rem;
+        // `.summary` margin-bottom 0.625rem (the layout spacing gives 0.5rem).
+        if DbUi.sum-collections != "": VerticalLayout {
+            padding-bottom: 0.125 * Theme.rem;
+            Text {
+                color: Theme.th-fg;
+                text: @tr("db_collections_summary" => "{0} collections · {1} objects · {2} data · {3} storage", DbUi.sum-collections, DbUi.sum-objects, DbUi.sum-data, DbUi.sum-storage);
+            }
+        }
+        if DbUi.error.key != "" || DbUi.error.arg != "": ErrorText { text: DocsMessages.text(DbUi.error); }
+        HorizontalLayout {
+            spacing: 0.5 * Theme.rem;
+            alignment: start;
+            BarButton { text: @tr("db_collections_load_stats" => "Load stats"); clicked => { DbUi.load-all(); } }
+            BarButton { text: @tr("dbidx_check" => "Check indexes in this database"); enabled: !DbUi.check-running; clicked => { DbUi.check-start(); } }
+            BarButton { text: @tr("dbdiag_open" => "Relationship diagram"); enabled: !DbUi.diag-running; clicked => { DbUi.diag-start(); } }
+            if DbUi.selected > 0: Text { vertical-alignment: center; color: Theme.muted; text: @tr("db_collections_selected_count" => "{0} selected", DbUi.selected); }
+            if DbUi.selected > 0: BarButton { text: @tr("db_collections_bulk_truncate" => "Truncate"); clicked => { DbUi.bulk("truncate"); } }
+            if DbUi.selected > 0: BarButton { text: @tr("db_collections_bulk_drop" => "Drop"); fg: Theme.error; clicked => { DbUi.bulk("drop"); } }
+            if DbUi.selected > 0: BarButton { text: @tr("db_collections_bulk_export" => "Export…"); clicked => { DbUi.bulk("export"); } }
+        }
+        if DbUi.bulk-failed != "": ErrorText { text: @tr("db_collections_bulk_failed" => "Failed: {0}", DbUi.bulk-failed); }
+        if DbUi.diag-shown: DiagramCard { height: 24 * Theme.rem; }
+        if DbUi.check-shown: IndexCheckCard { }
+        CollectionsTable { vertical-stretch: 1; }
+    }
 }
 
 export component NameDialog inherits Modal {
@@ -341,11 +362,9 @@ export component NameDialog inherits Modal {
         accepted => { NameUi.submit(); }
     }
     if NameUi.error.key != "" || NameUi.error.arg != "": ErrorText { text: DocsMessages.text(NameUi.error); }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button { text: @tr("common_cancel" => "Cancel"); enabled: !NameUi.busy; clicked => { NameUi.cancel(); } }
-        Button {
+    ModalFooter {
+        DialogButton { text: @tr("common_cancel" => "Cancel"); enabled: !NameUi.busy; clicked => { NameUi.cancel(); } }
+        DialogButton {
             text: NameUi.busy ? @tr("common_running" => "Running…") : NameUi.mode == "new-db" || NameUi.mode == "new-coll" ? @tr("common_create" => "Create") : @tr("common_ok" => "OK");
             primary: true;
             enabled: !NameUi.busy;

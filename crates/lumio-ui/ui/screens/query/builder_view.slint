@@ -6,7 +6,7 @@ import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
 import { LinkButton } from "../../widgets.slint";
 import { SuggestInput } from "../../components/suggest_input.slint";
-import { QueryUi, StageRow, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
+import { QueryUi, StageRow, StageOption, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
 
 component CardButton inherits Rectangle {
     in property <string> text;
@@ -17,13 +17,134 @@ component CardButton inherits Rectangle {
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+    in property <bool> danger;
+    // `.ic`: 1.5rem, borderless, muted (`--fg` on hover, `--error` for the delete).
     width: 1.5 * Theme.rem;
     height: 1.5 * Theme.rem;
     border-radius: Theme.radius-sm;
     background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
-    opacity: root.enabled ? 1 : 0.4;
-    Text { text: root.text; color: Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+    opacity: root.enabled ? 1 : 0.35;
+    Text {
+        text: root.text;
+        font-size: Theme.font-size;
+        color: ta.has-hover && root.enabled ? (root.danger ? Theme.error : Theme.fg) : Theme.muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+// `.btn` of the builder bar: 1.75rem, `--c-surface1` border on the panel, 0.75rem text.
+component BarBtn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> pressed-look;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    horizontal-stretch: 0;
+    min-width: t.preferred-width + 1.25 * Theme.rem;
+    height: 1.75 * Theme.rem;
+    border-width: 1px;
+    border-color: root.pressed-look ? Theme.fg : Theme.surface1;
+    border-radius: Theme.radius;
+    background: (ta.has-hover && root.enabled) || root.pressed-look ? Theme.menu-hover : Theme.panel;
+    opacity: root.enabled ? 1 : 0.5;
+    t := Text { text: root.text; color: Theme.fg; font-size: Theme.font-size * 12 / 13; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// 0.6.0 StagePicker: one select grouped by what each stage is for (`<optgroup>` headings),
+// options "name — detail". `index` points into QueryUi.stage-options.
+component StageSelect inherits Rectangle {
+    in property <int> index;
+    in property <string> label: @tr("pipeline_tree_stage_picker_label" => "Stage type");
+    callback picked(string, int);
+    property <StageOption> cur: root.index >= 0 && root.index < QueryUi.stage-options.length ? QueryUi.stage-options[root.index] : { cat: "", name: "", detail: "" };
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.cur.name;
+    accessible-action-default => { popup.show(); }
+    min-width: 18 * Theme.rem;
+    horizontal-stretch: 0;
+    height: 1.75 * Theme.rem;
+    border-width: 1px;
+    border-color: Theme.surface1;
+    border-radius: Theme.radius;
+    background: Theme.bg;
+    Text {
+        x: 0.5 * Theme.rem;
+        width: parent.width - 2 * Theme.rem;
+        text: root.cur.name == "" ? "" : root.cur.name + " — " + root.cur.detail;
+        color: Theme.fg;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Text { x: parent.width - self.width - 0.5 * Theme.rem; text: "⌄"; color: Theme.muted; vertical-alignment: center; }
+    TouchArea { mouse-cursor: pointer; clicked => { popup.show(); } }
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: max(root.width, 18 * Theme.rem);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.surface1;
+            border-radius: Theme.radius;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #0006;
+            VerticalLayout {
+                padding: 0.25 * Theme.rem;
+                // At most 20rem tall, scrolled to the current stage (ruling 449).
+                picker-scroll := Flickable {
+                    height: min(picker-rows.preferred-height, 20 * Theme.rem);
+                    content-height: picker-rows.preferred-height;
+                    init => {
+                        self.content-y = -max(0px, min((root.index - 4) * 1.125 * Theme.rem, self.content-height - self.height));
+                    }
+                    picker-rows := VerticalLayout {
+                        width: picker-scroll.width;
+                        for o[i] in QueryUi.stage-options: Rectangle {
+                            height: 1.125 * Theme.rem;
+                            border-radius: Theme.radius-sm;
+                            background: o.cat == "" && (opt.has-hover || i == root.index) ? Theme.menu-hover : transparent;
+                            accessible-role: list-item;
+                            accessible-label: o.cat == "" ? o.name : self.heading;
+                            accessible-item-selected: i == root.index;
+                            accessible-action-default => {
+                                if o.cat == "" {
+                                    popup.close();
+                                    root.picked(o.name, i);
+                                }
+                            }
+                            property <string> heading: o.cat == "filter" ? @tr("builder_cat_filter" => "Filter & order")
+                                : o.cat == "reshape" ? @tr("builder_cat_reshape" => "Reshape")
+                                : o.cat == "group" ? @tr("builder_cat_group" => "Group & count")
+                                : o.cat == "join" ? @tr("builder_cat_join" => "Join")
+                                : @tr("builder_cat_output" => "Write output");
+                            Text {
+                                x: o.cat == "" ? 1.25 * Theme.rem : 0.25 * Theme.rem;
+                                text: o.cat == "" ? o.name + " — " + o.detail : parent.heading;
+                                color: Theme.fg;
+                                font-weight: o.cat == "" ? Theme.fw : 700;
+                                vertical-alignment: center;
+                            }
+                            opt := TouchArea {
+                                enabled: o.cat == "";
+                                clicked => {
+                                    popup.close();
+                                    root.picked(o.name, i);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 component FormLabel inherits Text {
@@ -313,155 +434,155 @@ component TemplateQuestions inherits Rectangle {
     }
 }
 
-// The operator picker of the selected card. `pick` follows the
-// card's stage: the ComboBox drops its `current-index` binding once the user picks.
+// The operator picker of the selected card (`pick` = its row in QueryUi.stage-options).
 component StagePicker inherits HorizontalLayout {
     in property <int> index;
     in property <int> pick;
-    changed pick => { cb.current-index = root.pick; }
-    spacing: 0.375 * Theme.rem;
+    spacing: 0.75 * Theme.rem;
     alignment: start;
-    Text { text: @tr("pipeline_tree_stage_picker_label" => "Stage type"); color: Theme.muted; vertical-alignment: center; }
-    cb := ComboBox {
-        width: 11 * Theme.rem;
-        model: QueryUi.stage-names;
-        current-index: root.pick;
-        accessible-label: @tr("pipeline_tree_stage_picker_label" => "Stage type");
-        selected(v) => { QueryUi.stage-rename(root.index, v); }
+    StageSelect {
+        index: root.pick;
+        picked(v, _i) => { QueryUi.stage-rename(root.index, v); }
     }
 }
 
+// 0.6.0 StageCard `.card`: `--radius-lg`, `--border` (accent-tinted when selected), dimmed when off.
 component StageCard inherits Rectangle {
     in property <StageRow> stage;
     in property <int> index;
     in property <int> count;
     in property <bool> selected;
-    border-width: 1px;
-    border-color: root.selected ? Theme.accent : Theme.border;
-    border-radius: Theme.radius;
-    background: root.stage.enabled ? Theme.panel : Theme.app-bg;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent.mix(Theme.border, 0.55) : Theme.border;
+    border-radius: Theme.radius-lg;
+    background: Theme.panel;
+    opacity: root.stage.enabled ? 1 : 0.55;
     height: box.preferred-height;
     accessible-role: groupbox;
     accessible-label: root.stage.name;
     TouchArea { clicked => { QueryUi.stage-select(root.index); } }
     box := VerticalLayout {
-        padding: 0.5 * Theme.rem;
+        padding-top: 0.25 * Theme.rem;
+        padding-bottom: 0.25 * Theme.rem;
+        padding-left: 0.625 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
         spacing: 0.375 * Theme.rem;
+        // `.head`: name (mono 600 accent), summary (0.75rem subtext1), count, actions.
         HorizontalLayout {
-            spacing: 0.375 * Theme.rem;
-            Text { text: (root.index + 1) + "."; color: Theme.muted; vertical-alignment: center; }
-            Text { text: root.stage.name; font-weight: 600; color: root.stage.enabled ? Theme.fg : Theme.muted; vertical-alignment: center; }
+            spacing: 0.5 * Theme.rem;
+            min-height: 1.875 * Theme.rem;
+            Text { text: root.stage.name; font-weight: 600; font-family: Theme.mono; color: Theme.accent; vertical-alignment: center; }
             Text {
                 horizontal-stretch: 1;
                 text: root.stage.summary;
-                color: Theme.muted;
+                color: Theme.subtext1;
+                font-size: Theme.font-size * 12 / 13;
                 overflow: elide;
                 vertical-alignment: center;
             }
-            if root.stage.advanced: Text { text: @tr("builder_advanced" => "Advanced"); color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+            if root.stage.advanced: Text { text: @tr("builder_advanced" => "Advanced"); color: Theme.muted; font-size: Theme.font-size * 10 / 13; vertical-alignment: center; }
             if root.stage.count.key != "" || root.stage.count.arg != "": Text {
                 text: Messages.text(root.stage.count);
+                font-size: Theme.font-size * 12 / 13;
                 color: root.stage.count-error ? Theme.error : Theme.muted;
                 vertical-alignment: center;
                 accessible-role: text;
                 accessible-label: root.stage.count-error ? @tr("builder_count_error" => "Couldn't count") : self.text;
             }
+            // 0.6.0 order: ↑ ↓ ◉ ⧉ ×; cut / copy / paste are ours (before ×).
+            CardButton { text: "↑"; label: @tr("builder_move_up" => "Move up"); enabled: root.index > 0; clicked => { QueryUi.stage-action(root.index, "up"); } }
+            CardButton { text: "↓"; label: @tr("builder_move_down" => "Move down"); enabled: root.index < root.count - 1; clicked => { QueryUi.stage-action(root.index, "down"); } }
             CardButton {
                 text: root.stage.enabled ? "◉" : "○";
                 label: root.stage.enabled ? @tr("builder_disable" => "Disable stage") : @tr("builder_enable" => "Enable stage");
                 clicked => { QueryUi.stage-action(root.index, "toggle"); }
             }
-            CardButton { text: "↑"; label: @tr("builder_move_up" => "Move up"); enabled: root.index > 0; clicked => { QueryUi.stage-action(root.index, "up"); } }
-            CardButton { text: "↓"; label: @tr("builder_move_down" => "Move down"); enabled: root.index < root.count - 1; clicked => { QueryUi.stage-action(root.index, "down"); } }
             CardButton { text: "⧉"; label: @tr("builder_duplicate" => "Duplicate stage"); clicked => { QueryUi.stage-action(root.index, "duplicate"); } }
             CardButton { text: "✂"; label: @tr("query_tab_menu_cut" => "Cut"); clicked => { QueryUi.stage-action(root.index, "cut"); } }
             CardButton { text: "⎘"; label: @tr("query_tab_menu_copy" => "Copy"); clicked => { QueryUi.stage-action(root.index, "copy"); } }
             CardButton { text: "⇩"; label: @tr("query_tab_menu_paste" => "Paste"); enabled: QueryUi.has-stage-clipboard; clicked => { QueryUi.stage-action(root.index, "paste"); } }
-            CardButton { text: "✕"; label: @tr("builder_delete" => "Delete stage"); clicked => { QueryUi.stage-action(root.index, "delete"); } }
+            CardButton { text: "×"; danger: true; label: @tr("builder_delete" => "Delete stage"); clicked => { QueryUi.stage-action(root.index, "delete"); } }
+        }
+        if root.stage.warning.key != "": Text { text: "⚠ " + Messages.text(root.stage.warning); color: Theme.warn-fg; font-size: Theme.font-size * 11 / 13; wrap: word-wrap; }
+        // `.body-top`: the picker and "Edit as JSON" / "Edit with form", under a rule.
+        if root.selected: Rectangle { height: 1px; background: Theme.border; }
+        if root.selected: HorizontalLayout {
+            spacing: 0.75 * Theme.rem;
+            alignment: start;
+            StagePicker { index: root.index; pick: root.stage.pick; }
             if root.stage.form != "": LinkButton {
                 text: root.stage.show-form ? @tr("builder_edit_json" => "Edit as JSON") : @tr("builder_edit_form" => "Edit with form");
+                font-size: Theme.font-size * 12 / 13;
                 clicked => { QueryUi.stage-action(root.index, "form"); }
             }
         }
-        if root.stage.warning.key != "": Text { text: "⚠ " + Messages.text(root.stage.warning); color: Theme.warn-fg; wrap: word-wrap; }
-        if root.selected: StagePicker { index: root.index; pick: root.stage.pick; }
-        if root.stage.show-form && root.stage.form == "number": LineEdit {
+        // `.body`: only the selected card shows its form or JSON (0.6.0).
+        if root.selected && root.stage.show-form && root.stage.form == "number": LineEdit {
             text: root.stage.form-text;
             input-type: number;
             accessible-label: root.stage.name;
             edited(t) => { QueryUi.stage-form-edited(root.index, t); }
         }
-        if root.stage.show-form && root.stage.form == "text": SuggestInput {
+        if root.selected && root.stage.show-form && root.stage.form == "text": SuggestInput {
             text: root.stage.form-text;
             label: root.stage.name;
             suggestions: root.stage.name != "$count" && root.selected ? QueryUi.stage-fields : [];
             edited(t) => { QueryUi.stage-form-edited(root.index, t); }
         }
-        if root.stage.show-form && root.stage.form == "match" && QueryUi.match-stage == root.index: MatchForm { }
-        if root.stage.show-form && QueryUi.form-stage == root.index: StructForm { kind: root.stage.form; }
-        if root.stage.show-form && QueryUi.form-stage != root.index && root.stage.form != "number" && root.stage.form != "text" && root.stage.form != "match": Text {
+        if root.selected && root.stage.show-form && root.stage.form == "match" && QueryUi.match-stage == root.index: MatchForm { }
+        if root.selected && root.stage.show-form && QueryUi.form-stage == root.index: StructForm { kind: root.stage.form; }
+        if root.selected && root.stage.show-form && QueryUi.form-stage != root.index && root.stage.form != "number" && root.stage.form != "text" && root.stage.form != "match": Text {
             text: root.stage.summary;
             color: Theme.muted;
             wrap: word-wrap;
         }
-        if !root.stage.show-form: TextEdit {
+        if root.selected && !root.stage.show-form: TextEdit {
             height: max(4 * Theme.rem, min(12 * Theme.rem, self.preferred-height));
             text: root.stage.body;
             font-size: Theme.font-size * 0.95;
             accessible-label: root.stage.name;
             edited(t) => { QueryUi.stage-body-edited(root.index, t); }
         }
-        if root.stage.invalid: Text { text: @tr("builder_invalid_json" => "Not valid JSON yet"); color: Theme.error; }
+        if root.selected && root.stage.invalid: Text { text: @tr("builder_invalid_json" => "Not valid JSON yet"); color: Theme.error; }
     }
 }
 
 export component BuilderPanel inherits Rectangle {
+    // The add picker's row in QueryUi.stage-options (1 = $match).
+    property <int> add-pick: 1;
     background: Theme.bg;
     VerticalLayout {
+        // `.bar`: Collection **name**, the grouped picker, + Add, Templates ▾, Explain, Copy pipeline.
         HorizontalLayout {
-            padding: 0.375 * Theme.rem;
-            spacing: 0.5 * Theme.rem;
-            alignment: start;
-            if QueryUi.builder-coll != "": Text {
-                text: @tr("builder_collection" => "Collection") + " " + QueryUi.builder-coll;
-                color: Theme.muted;
-                vertical-alignment: center;
+            padding-top: 0.5 * Theme.rem;
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            spacing: 0.375 * Theme.rem;
+            if QueryUi.builder-coll != "": HorizontalLayout {
+                spacing: 0.25 * Theme.rem;
+                Text { text: @tr("builder_collection" => "Collection"); color: Theme.muted; font-size: Theme.font-size * 12 / 13; vertical-alignment: center; }
+                Text { text: QueryUi.builder-coll; color: Theme.fg; font-weight: 700; font-family: Theme.mono; vertical-alignment: center; }
             }
-            add := ComboBox {
-                width: 11 * Theme.rem;
-                model: QueryUi.stage-names;
-                current-index: -1;
-                accessible-label: QueryUi.selected-stage < 0 ? @tr("builder_add_stage" => "+ Add stage") : @tr("builder_add_after" => "+ Add after stage {0}", QueryUi.selected-stage + 1);
-                selected(v) => {
-                    QueryUi.stage-add(v);
-                    self.current-index = -1;
-                }
+            Rectangle { horizontal-stretch: 1; }
+            StageSelect {
+                index: root.add-pick;
+                label: QueryUi.selected-stage < 0 ? @tr("builder_add_stage" => "+ Add stage") : @tr("builder_add_after" => "+ Add after stage {0}", QueryUi.selected-stage + 1);
+                picked(_v, i) => { root.add-pick = i; }
             }
-            tpl := ComboBox {
-                width: 11 * Theme.rem;
-                model: [
-                    @tr("builder_tpl_countBy" => "Count by field"),
-                    @tr("builder_tpl_topN" => "Top N by field"),
-                    @tr("builder_tpl_sumPerMonth" => "Sum per month"),
-                    @tr("builder_tpl_join" => "Join another collection"),
-                    @tr("builder_tpl_duplicates" => "Find duplicates"),
-                    @tr("builder_tpl_latest" => "Latest N by date"),
-                    @tr("builder_tpl_distinct" => "Distinct values"),
-                    @tr("builder_tpl_countPerDay" => "Count per day"),
-                ];
-                current-index: -1;
-                accessible-label: @tr("builder_templates" => "Templates");
-                selected => {
-                    QueryUi.stage-template(self.current-index);
-                    self.current-index = -1;
-                }
+            BarBtn {
+                text: QueryUi.selected-stage < 0 ? @tr("builder_add_stage" => "+ Add stage") : @tr("builder_add_after" => "+ Add after stage {0}", QueryUi.selected-stage + 1);
+                clicked => { QueryUi.stage-add(QueryUi.stage-options[root.add-pick].name); }
             }
-            Button {
+            tpl-btn := BarBtn {
+                text: @tr("builder_templates" => "Templates") + " ▾";
+                clicked => { tpl-popup.show(); }
+            }
+            BarBtn { text: @tr("builder_explain" => "Explain"); clicked => { QueryUi.explain(); } }
+            BarBtn {
                 text: QueryUi.pipeline-copied ? @tr("builder_copied" => "Copied") : @tr("builder_copy_pipeline" => "Copy pipeline");
                 enabled: QueryUi.stages.length > 0;
                 clicked => { QueryUi.copy-pipeline(); }
             }
-            Button { text: @tr("builder_explain" => "Explain"); clicked => { QueryUi.explain(); } }
         }
         if QueryUi.tpl-picked >= 0: HorizontalLayout {
             padding-left: 0.5 * Theme.rem;
@@ -491,21 +612,89 @@ export component BuilderPanel inherits Rectangle {
         ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
-                padding: 0.5 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
+                padding-top: 0.375 * Theme.rem;
+                padding-bottom: 0.5 * Theme.rem;
+                padding-left: 0.625 * Theme.rem;
+                padding-right: 0.625 * Theme.rem;
+                spacing: 0.375 * Theme.rem;
                 alignment: start;
-                for s[i] in QueryUi.stages: StageCard {
-                    stage: s;
-                    index: i;
-                    count: QueryUi.stages.length;
-                    selected: i == QueryUi.selected-stage;
+                // `.step`: the number (0.6875rem, right-aligned in 1.25rem) beside the card.
+                for s[i] in QueryUi.stages: HorizontalLayout {
+                    spacing: 0.375 * Theme.rem;
+                    VerticalLayout {
+                        width: 1.25 * Theme.rem;
+                        padding-top: 0.4375 * Theme.rem;
+                        Text { text: i + 1; color: Theme.muted; font-size: Theme.font-size * 11 / 13; horizontal-alignment: right; }
+                        Rectangle { vertical-stretch: 1; }
+                    }
+                    StageCard {
+                        horizontal-stretch: 1;
+                        stage: s;
+                        index: i;
+                        count: QueryUi.stages.length;
+                        selected: i == QueryUi.selected-stage;
+                    }
                 }
                 // "Next?" chips: likely next stages after the last enabled one.
                 if QueryUi.next-steps.length > 0 && !QueryUi.builder-parse-error: HorizontalLayout {
                     spacing: 0.375 * Theme.rem;
                     alignment: start;
                     Text { text: @tr("builder_next" => "Next?"); color: Theme.muted; vertical-alignment: center; }
-                    for step[k] in QueryUi.next-steps: Button { text: step; clicked => { QueryUi.next-step(k); } }
+                    // `.chip`: dashed pill.
+                    for step[k] in QueryUi.next-steps: Rectangle {
+                        height: 1.5 * Theme.rem;
+                        width: chip-t.preferred-width + 1.25 * Theme.rem;
+                        border-width: 1px;
+                        border-color: chip-ta.has-hover ? Theme.accent : Theme.surface1;
+                        border-radius: self.height / 2;
+                        accessible-role: button;
+                        accessible-label: step;
+                        accessible-action-default => { QueryUi.next-step(k); }
+                        chip-t := Text { text: step; color: Theme.fg; font-size: Theme.font-size * 12 / 13; horizontal-alignment: center; vertical-alignment: center; }
+                        chip-ta := TouchArea { mouse-cursor: pointer; clicked => { QueryUi.next-step(k); } }
+                    }
+                }
+            }
+        }
+    }
+    // Templates ▾ (0.6.0 TemplatePicker list): picking one asks its questions (TemplateQuestions).
+    tpl-popup := PopupWindow {
+        x: tpl-btn.absolute-position.x - root.absolute-position.x;
+        y: tpl-btn.absolute-position.y - root.absolute-position.y + tpl-btn.height + 2px;
+        width: 14 * Theme.rem;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            background: Theme.popover;
+            border-width: 1px;
+            border-color: Theme.surface1;
+            border-radius: Theme.radius-lg;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #0006;
+            VerticalLayout {
+                padding: 0.25 * Theme.rem;
+                for t[i] in [
+                    @tr("builder_tpl_countBy" => "Count by field"),
+                    @tr("builder_tpl_topN" => "Top N by field"),
+                    @tr("builder_tpl_sumPerMonth" => "Sum per month"),
+                    @tr("builder_tpl_join" => "Join another collection"),
+                    @tr("builder_tpl_duplicates" => "Find duplicates"),
+                    @tr("builder_tpl_latest" => "Latest N by date"),
+                    @tr("builder_tpl_distinct" => "Distinct values"),
+                    @tr("builder_tpl_countPerDay" => "Count per day"),
+                ]: Rectangle {
+                    height: 1.75 * Theme.rem;
+                    border-radius: Theme.radius-sm;
+                    background: tpl-ta.has-hover ? Theme.menu-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: t;
+                    accessible-action-default => { QueryUi.stage-template(i); }
+                    Text { x: 0.625 * Theme.rem; text: t; color: tpl-ta.has-hover ? Theme.fg : Theme.subtext1; vertical-alignment: center; }
+                    tpl-ta := TouchArea {
+                        clicked => {
+                            tpl-popup.close();
+                            QueryUi.stage-template(i);
+                        }
+                    }
                 }
             }
         }

@@ -1,4 +1,5 @@
-//! Links from a collection tab to the document screens (form, bulk, export, import, admin) and Watch.
+//! Links from the Data view to the document screens (form, bulk, export, import), the other collection
+//! views and Watch.
 
 use std::sync::Arc;
 
@@ -34,24 +35,24 @@ impl CollectionTabs {
         if id_json(&doc).is_none() {
             return self.status(msg("collection_view_no_id_update", &[]));
         }
-        docs.open_edit(&s, &d, &c, doc);
+        docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Edit, Some(doc));
     }
 
     pub(super) fn duplicate_document(&self, id: u64, row: usize) {
         let (Some(docs), Some((s, d, c)), Some(doc)) = (self.docs(), self.tab_target(id), gb::doc(id, row)) else { return };
-        docs.open_duplicate(&s, &d, &c, &doc);
+        docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Insert, Some(doc));
     }
 
     pub(super) fn new_document(&self, id: u64) {
         let (Some(docs), Some((s, d, c))) = (self.docs(), self.tab_target(id)) else { return };
-        docs.open_insert(&s, &d, &c);
+        docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Insert, None);
     }
 
     /// "Watch changes to this document": a Watch tab on the row's `_id` (0.6.0 `documentPipeline`).
     pub(super) fn watch_document(&self, id: u64, row: usize) {
-        let (Some((_, server)), Some((s, d, c))) = (self.links.get(), self.tab_target(id)) else { return };
+        let (Some(nav), Some((s, d, c))) = (self.nav(), self.tab_target(id)) else { return };
         let Some(id_text) = gb::doc(id, row).as_ref().and_then(id_json) else { return };
-        server.open_watch_doc(&s, &d, &c, &id_text, "changes");
+        nav.open_watch(Some(&s), Some(d), Some(c), Some(id_text), "changes");
     }
 
     /// Update / delete many: with `selection` the selected rows, else the tab's applied filter.
@@ -108,9 +109,11 @@ impl CollectionTabs {
         docs.open_import(&s, &d, Some(&c));
     }
 
-    pub(super) fn admin(&self, id: u64, tab: &str) {
-        let (Some(docs), Some((s, d, c))) = (self.docs(), self.tab_target(id)) else { return };
-        docs.open_admin(&s, &d, &c, tab);
+    /// ⋯ › Indexes / Schema / Info: that view of the collection page.
+    pub(super) fn admin(&self, tab: &str) {
+        if let (Some(nav), Some(v)) = (self.nav(), crate::controllers::nav::CollectionView::parse(tab)) {
+            nav.show_collection_view(v);
+        }
     }
 
 }

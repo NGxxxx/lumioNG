@@ -11,6 +11,7 @@ use lumio_domain::doc::Doc;
 use lumio_grid::GridAction;
 use serde_json::json;
 use slint::platform::{Key, PointerEventButton, WindowEvent};
+use i_slint_backend_testing::ElementHandle;
 use slint::{ComponentHandle, LogicalPosition, Model};
 
 slint::include_modules!();
@@ -84,6 +85,38 @@ fn grid_end_to_end_headless() {
     // One row lower selects the next row.
     click(&ui, name_x, y0 as f32 + 24.0);
     assert_eq!(grid.cursor().0, Some(row + 1), "row height 24px");
+
+    // ── inline editor (ResultGrid.test.ts "renders an input when editing matches a cell") ────
+    ui.set_table_edit(grid.edit_model());
+    grid.begin_inline_edit(row + 1, "name", &format!("user {}", row + 1));
+    slint::platform::update_timers_and_animations();
+    let editors: Vec<_> = ElementHandle::find_by_accessible_label(&ui, "Edit value").collect();
+    assert_eq!(editors.len(), 1, "one TextInput on the edited cell");
+    assert_eq!(editors[0].accessible_value().map(|v| v.to_string()), Some(format!("user {}", row + 1)));
+    // Typed text reaches the glue; Enter commits and asks to advance; the grid ignores the keys.
+    log.borrow_mut().clear();
+    press_key(&ui, "!");
+    assert_eq!(grid.inline_edit().unwrap().text, "!", "the start text was selected, typing replaced it");
+    press_key(&ui, &char::from(Key::Return).to_string());
+    assert_eq!(log.borrow().last(), Some(&GridAction::CommitEdit { row: row + 1, path: "name".into(), text: "!".into(), advance: true }));
+    // Ctrl+Enter stays; Ctrl+C while editing copies nothing from the rows.
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: char::from(Key::Control).to_string().into() });
+    press_key(&ui, &char::from(Key::Return).to_string());
+    assert!(matches!(log.borrow().last(), Some(GridAction::CommitEdit { advance: false, .. })));
+    press_key(&ui, "c");
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: char::from(Key::Control).to_string().into() });
+    assert!(!log.borrow().iter().any(|a| matches!(a, GridAction::Copy(_))));
+    // An error shows under the cell; Escape cancels and the grid has the keys again.
+    ui.set_table_edit_error("Bad value".into());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ElementHandle::find_by_accessible_label(&ui, "Bad value").count(), 1, "the refusal shows under the cell");
+    press_key(&ui, &char::from(Key::Escape).to_string());
+    assert_eq!(log.borrow().last(), Some(&GridAction::CancelEdit));
+    assert!(grid.inline_edit().is_none());
+    slint::platform::update_timers_and_animations();
+    assert_eq!(ElementHandle::find_by_accessible_label(&ui, "Edit value").count(), 0, "the editor is gone");
+    ui.set_table_edit_error("".into());
+    assert_eq!(grid.cursor().0, Some(row + 1), "the edited row stays the cursor row, and the grid has the keys again");
 
     // Keyboard goes through the FocusScope.
     press_key(&ui, &char::from(Key::DownArrow).to_string());

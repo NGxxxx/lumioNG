@@ -10,9 +10,7 @@
 //! replace that would store an encrypted field as plain text asks (destructive gate) and retries with
 //! `store_plaintext`.
 
-use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -28,11 +26,11 @@ use lumio_domain::extjson::is_encrypted_binary;
 use lumio_domain::mongosh::{insert_cmd, replace_cmd};
 use lumio_domain::schema::{infer_schema, top_level_field_names};
 use lumio_domain::undo::UndoKind;
-use lumio_editor::widget::EditorWidget;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::tree::{addable_type_names, Input, Row, TreeModel};
 use super::{editor, Docs};
+use crate::controllers::nav::WorkId;
 use crate::controllers::toasts;
 use crate::bridge::lock;
 use crate::msg::{error_msg, msg};
@@ -56,7 +54,34 @@ enum View {
     Json,
 }
 
+/// The open document tabs' forms; only the shown one is pushed to `DocFormUi`.
+#[derive(Default)]
+pub struct Forms {
+    pub map: std::collections::HashMap<WorkId, FormState>,
+    pub shown: Option<WorkId>,
+}
+
+impl Forms {
+    pub fn shown(&self) -> Option<&FormState> {
+        self.shown.and_then(|id| self.map.get(&id))
+    }
+
+    pub fn shown_mut(&mut self) -> Option<&mut FormState> {
+        self.shown.and_then(|id| self.map.get_mut(&id))
+    }
+
+    fn by_gen(&self, generation: u64) -> Option<&FormState> {
+        self.map.values().find(|f| f.generation == generation)
+    }
+
+    fn by_gen_mut(&mut self, generation: u64) -> Option<&mut FormState> {
+        self.map.values_mut().find(|f| f.generation == generation)
+    }
+}
+
 pub struct FormState {
+    /// The document work tab.
+    pub id: WorkId,
     pub session: String,
     pub db: String,
     pub coll: String,
@@ -100,8 +125,6 @@ struct EncryptState {
 }
 
 thread_local! {
-    /// The JSON tab's editor (UI thread only; `EditorWidget` is `Rc`).
-    static EDITOR: RefCell<Option<Rc<EditorWidget>>> = const { RefCell::new(None) };
     /// Set while the form itself loads text into the editor (not a user edit).
     static LOADING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -147,9 +170,9 @@ fn row_data(r: &Row, hit: bool, csfle: Option<(&serde_json::Value, &HashSet<Stri
 }
 
 impl Docs {
-    /// Opens the form on a new document of `db.coll` (a skeleton from a sample once it arrives).
-    pub fn open_insert(self: &Arc<Self>, session: &str, db: &str, coll: &str) {
-        let generation = self.open_form(session, db, coll, FormMode::Insert, Doc::new());
+    /// Document tab `id`: a new document of `db.coll` (a skeleton from a sample once it arrives).
+    pub fn open_insert(self: &Arc<Self>, id: WorkId, session: &str, db: &str, coll: &str) {
+        let generation = self.open_form(id, session, db, coll, FormMode::Insert, Doc::new());
         self.load_extras(generation, None);
         let (core, s, d, c) = (self.b.core.clone(), session.to_string(), db.to_string(), coll.to_string());
         let me = self.clone();
@@ -159,8 +182,8 @@ impl Docs {
                 let Ok(raw) = res else { return }; // no sample: start from an empty document
                 let docs: Vec<Doc> = raw.iter().filter_map(|r| serde_json::from_str(r.get()).ok()).collect();
                 {
-                    let mut st = lock(&me.form);
-                    let Some(f) = st.as_mut().filter(|f| f.generation == generation && !f.touched) else { return };
+                    let mut st = lock(&me.forms);
+                    let Some(f) = st.by_gen_mut(generation).filter(|f| !f.touched) else { return };
                     f.tree.set_doc(lumio_domain::skeleton::skeleton_from_sample(&docs));
                     f.text_dirty = true;
                 }
@@ -169,26 +192,27 @@ impl Docs {
         );
     }
 
-    /// Opens the form on an existing document (ExtJSON object) for Save = replace.
-    pub fn open_edit(self: &Arc<Self>, session: &str, db: &str, coll: &str, doc: Doc) {
-        let id = lumio_domain::docid::id_json(&doc);
-        let generation = self.open_form(session, db, coll, FormMode::Edit, doc);
-        self.load_extras(generation, id.map(Extra::EncryptedOf));
+    /// Document tab `id`: an existing document (ExtJSON object) for Save = replace.
+    pub fn open_edit(self: &Arc<Self>, id: WorkId, session: &str, db: &str, coll: &str, doc: Doc) {
+        let doc_id = lumio_domain::docid::id_json(&doc);
+        let generation = self.open_form(id, session, db, coll, FormMode::Edit, doc);
+        self.load_extras(generation, doc_id.map(Extra::EncryptedOf));
     }
 
-    /// Opens the form on a copy of `doc` without its `_id`, for Save = insert. On an encrypting
+    /// Document tab `id`: a copy of `doc` without its `_id`, for Save = insert. On an encrypting
     /// session the source is re-read without decrypting, so the stored ciphertext is copied verbatim
     /// (replacing the form's copy unless it was touched); when that read
     /// fails the form closes with an error (plain text would be written otherwise).
-    pub fn open_duplicate(self: &Arc<Self>, session: &str, db: &str, coll: &str, doc: &Doc) {
-        let generation = self.open_form(session, db, coll, FormMode::Insert, lumio_domain::skeleton::duplicate_for_insert(doc));
+    pub fn open_duplicate(self: &Arc<Self>, id: WorkId, session: &str, db: &str, coll: &str, doc: &Doc) {
+        let generation = self.open_form(id, session, db, coll, FormMode::Insert, lumio_domain::skeleton::duplicate_for_insert(doc));
         self.load_extras(generation, lumio_domain::docid::id_json(doc).map(Extra::RawCopyOf));
     }
 
-    fn open_form(self: &Arc<Self>, session: &str, db: &str, coll: &str, mode: FormMode, doc: Doc) -> u64 {
+    fn open_form(self: &Arc<Self>, id: WorkId, session: &str, db: &str, coll: &str, mode: FormMode, doc: Doc) -> u64 {
         let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let baseline = (mode == FormMode::Edit).then(|| doc.clone());
-        *lock(&self.form) = Some(FormState {
+        let state = FormState {
+            id,
             session: session.into(),
             db: db.into(),
             coll: coll.into(),
@@ -209,18 +233,17 @@ impl Docs {
             encrypted: HashSet::new(),
             changed_by_undo: false,
             encrypt: None,
-        });
-        self.b.with_ui(|ui| {
-            self.push_form(ui);
-            self.show(ui, "doc-form");
-        });
+        };
+        lock(&self.forms).map.insert(id, state);
+        let me = self.clone();
+        self.b.with_ui(|ui| editor::create(ui, id, move || me.json_edited(id)));
         generation
     }
 
     /// Background extras of a freshly opened form: field-name suggestions (sampled once per
     /// collection) and, on an encrypting session, the encrypted paths / the raw copy for Duplicate.
     fn load_extras(self: &Arc<Self>, generation: u64, extra: Option<Extra>) {
-        let Some((session, db, coll)) = lock(&self.form).as_ref().filter(|f| f.generation == generation).map(|f| (f.session.clone(), f.db.clone(), f.coll.clone())) else {
+        let Some((session, db, coll)) = lock(&self.forms).by_gen(generation).map(|f| (f.session.clone(), f.db.clone(), f.coll.clone())) else {
             return;
         };
         let key = (session.clone(), db.clone(), coll.clone());
@@ -234,7 +257,7 @@ impl Docs {
                     let docs: Vec<Doc> = raw.iter().filter_map(|r| serde_json::from_str(r.get()).ok()).collect();
                     let names = field_names_of(&docs);
                     lock(&me.field_cache).insert(key, names.clone());
-                    if let Some(f) = lock(&me.form).as_mut().filter(|f| f.generation == generation) {
+                    if let Some(f) = lock(&me.forms).by_gen_mut(generation) {
                         f.field_names = names;
                     }
                     me.push_form(ui);
@@ -258,8 +281,8 @@ impl Docs {
                 }
             },
             move |ui, res: Result<(bool, Option<ExtraResult>), lumio_core::error::AppError>| {
-                let mut st = lock(&me.form);
-                let Some(f) = st.as_mut().filter(|f| f.generation == generation) else { return };
+                let mut st = lock(&me.forms);
+                let Some(f) = st.by_gen_mut(generation) else { return };
                 match res {
                     Ok((on, found)) => {
                         f.csfle_on = on;
@@ -279,9 +302,9 @@ impl Docs {
                     }
                     Err(e) => {
                         // Duplicate on an encrypting session: never fall back to the decrypted copy.
-                        *st = None;
+                        let id = f.id;
                         drop(st);
-                        me.show(ui, "");
+                        me.close_document(id);
                         toasts::push(ui, ToastLevel::Error, msg("csfle_duplicate_failed", &[]));
                         let _ = e;
                     }
@@ -294,19 +317,86 @@ impl Docs {
     /// form on one of them shows the "changed by undo" note (no reload — it may hold edits).
     pub fn note_undo(&self, session: &str, db: &str, coll: &str, ids: &[String]) {
         let hit = {
-            let mut st = lock(&self.form);
-            match st.as_mut() {
-                Some(f) if f.mode == FormMode::Edit && f.session == session && f.db == db && f.coll == coll => {
-                    let id = f.baseline.as_ref().and_then(lumio_domain::docid::id_json);
-                    let hit = id.is_some_and(|id| ids.contains(&id));
-                    f.changed_by_undo |= hit;
-                    hit
-                }
-                _ => false,
+            let mut st = lock(&self.forms);
+            let mut hit = false;
+            for f in st.map.values_mut().filter(|f| f.mode == FormMode::Edit && f.session == session && f.db == db && f.coll == coll) {
+                let id = f.baseline.as_ref().and_then(lumio_domain::docid::id_json);
+                let h = id.is_some_and(|id| ids.contains(&id));
+                f.changed_by_undo |= h;
+                hit |= h;
             }
+            hit
         };
         if hit {
             self.b.with_ui(|ui| self.push_form(ui));
+        }
+    }
+
+    /// What `Nav` shows: the form of document tab `id` (`None`: no document tab on screen; the forms
+    /// keep their state).
+    /// The rows are rebuilt only when another tab shows.
+    pub fn show_form(&self, id: Option<WorkId>) {
+        {
+            let mut st = lock(&self.forms);
+            if st.shown == id {
+                return;
+            }
+            st.shown = id;
+        }
+        self.b.with_ui(|ui| {
+            editor::show(ui, id);
+            if id.is_some() {
+                self.push_form(ui);
+            }
+        });
+    }
+
+    /// `db.old` was renamed to `db.new`: the open forms on it save to the new name (their tabs follow in `Nav`).
+    pub fn rename_forms(&self, session: &str, db: &str, old: &str, new: &str) {
+        let shown_hit = {
+            let mut st = lock(&self.forms);
+            let shown = st.shown;
+            let mut hit = false;
+            for (id, f) in st.map.iter_mut().filter(|(_, f)| f.session == session && f.db == db && f.coll == old) {
+                f.coll = new.into();
+                hit |= Some(*id) == shown;
+            }
+            hit
+        };
+        if shown_hit {
+            self.b.with_ui(|ui| self.push_form(ui));
+        }
+    }
+
+    /// Document tab `id` closed: its form and editor are released.
+    pub fn close_form(&self, id: WorkId) {
+        {
+            let mut st = lock(&self.forms);
+            st.map.remove(&id);
+            if st.shown == Some(id) {
+                st.shown = None;
+            }
+        }
+        self.b.with_ui(|_| editor::remove(id));
+    }
+
+    /// Save is possible on document tab `id` (0.6.0 `activeDocumentForm.canSave`).
+    pub fn form_can_save(&self, id: WorkId) -> bool {
+        lock(&self.forms).map.get(&id).is_some_and(|f| !f.saving && (f.view != View::Tree || f.tree.valid()))
+    }
+
+    /// `query.save` (Ctrl+S, toolbar Save) on the shown document tab.
+    pub fn save_form(self: &Arc<Self>, id: WorkId) {
+        if lock(&self.forms).shown == Some(id) {
+            self.save();
+        }
+    }
+
+    /// Closes document tab `id` (through `Nav` when linked).
+    fn close_document(&self, id: WorkId) {
+        match self.nav() {
+            Some(nav) => nav.close_work(id),
+            None => self.close_form(id),
         }
     }
 
@@ -328,7 +418,7 @@ impl Docs {
         g.on_add(move |i, name, ty| me.add(i.max(0) as usize, &name, ty.max(0) as usize));
         let me = self.clone();
         g.on_preview(move |i| {
-            let text = lock(&me.form).as_ref().and_then(|f| f.tree.nested_preview(i.max(0) as usize));
+            let text = lock(&me.forms).shown().and_then(|f| f.tree.nested_preview(i.max(0) as usize));
             if let Some(text) = text {
                 me.b.with_ui(|ui| ui.global::<DocFormUi>().set_preview_text(text.into()));
             }
@@ -351,22 +441,23 @@ impl Docs {
         g.on_encrypt_run(move |key, alg| me.run_encrypt(key.max(0) as usize, alg == 1));
         let me = self.clone();
         g.on_encrypt_cancel(move || {
-            if let Some(f) = lock(&me.form).as_mut() {
+            if let Some(f) = lock(&me.forms).shown_mut() {
                 if f.encrypt.as_ref().is_some_and(|e| e.busy) {
                     return;
                 }
                 f.encrypt = None;
             }
+            if let Some(c) = me.csfle.get() {
+                c.close_form();
+            }
             me.b.with_ui(|ui| me.push_form(ui));
         });
 
-        let me = self.clone();
-        let w = editor::attach(ui, move || me.json_edited());
-        EDITOR.with(|e| *e.borrow_mut() = Some(w));
+        editor::wire(ui);
     }
 
     fn touch(&self) {
-        if let Some(f) = lock(&self.form).as_mut() {
+        if let Some(f) = lock(&self.forms).shown_mut() {
             f.touched = true;
         }
     }
@@ -374,8 +465,8 @@ impl Docs {
     /// A structural tree change: rebuild every row.
     fn tree_op(&self, op: impl FnOnce(&mut TreeModel)) {
         {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
             op(&mut f.tree);
             f.text_dirty = true;
         }
@@ -386,8 +477,8 @@ impl Docs {
     /// field being typed into stays as it is.
     fn leaf_edited(&self, i: usize, text: &str) {
         let data = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
             if !f.tree.edit_leaf(i, text) {
                 return;
             }
@@ -410,8 +501,8 @@ impl Docs {
 
     fn add(&self, i: usize, name: &str, ty: usize) -> Msg {
         let res = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return Msg::default() };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return Msg::default() };
             let r = f.tree.add(i, name, ty);
             if r.is_ok() {
                 f.touched = true;
@@ -430,8 +521,8 @@ impl Docs {
 
     fn search(&self, query: Option<String>, delta: i32) {
         let row = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
             match query {
                 Some(q) => f.tree.search(&q),
                 None => f.tree.step(delta),
@@ -445,15 +536,15 @@ impl Docs {
         });
     }
 
-    fn json_edited(&self) {
+    /// Tab `id`'s JSON text was edited.
+    fn json_edited(&self, id: WorkId) {
         if LOADING.with(|l| l.get()) {
             return;
         }
-        let text = EDITOR.with(|e| e.borrow().as_ref().map(|w| w.text())).unwrap_or_default();
-        let parsed = parse_document_text(&text);
+        let parsed = parse_document_text(&editor::text(id));
         {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.map.get_mut(&id) else { return };
             f.tree_dirty = true;
             f.touched = true;
             f.json_valid = parsed.is_ok();
@@ -464,20 +555,16 @@ impl Docs {
         self.b.with_ui(|ui| self.push_status(ui));
     }
 
-    fn load_editor(&self, ui: &AppWindow, text: &str) {
-        EDITOR.with(|e| {
-            if let Some(w) = e.borrow().as_ref() {
-                LOADING.with(|l| l.set(true));
-                editor::load(w, ui, text);
-                LOADING.with(|l| l.set(false));
-            }
-        });
+    fn load_editor(&self, ui: &AppWindow, id: WorkId, text: &str) {
+        LOADING.with(|l| l.set(true));
+        editor::load(id, ui, text);
+        LOADING.with(|l| l.set(false));
     }
 
     fn show_json(&self) {
         let text = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
             if f.view == View::Json {
                 return;
             }
@@ -488,14 +575,14 @@ impl Docs {
             if f.text_dirty {
                 f.text_dirty = false;
                 f.tree_dirty = false;
-                Some(serde_json::to_string_pretty(&serde_json::Value::Object(f.tree.doc().clone())).unwrap_or_default())
+                Some((f.id, serde_json::to_string_pretty(&serde_json::Value::Object(f.tree.doc().clone())).unwrap_or_default()))
             } else {
                 None
             }
         };
         self.b.with_ui(|ui| {
-            if let Some(text) = text {
-                self.load_editor(ui, &text);
+            if let Some((id, text)) = text {
+                self.load_editor(ui, id, &text);
             }
             self.push_form(ui);
         });
@@ -506,8 +593,7 @@ impl Docs {
         if !f.tree_dirty {
             return Ok(());
         }
-        let text = EDITOR.with(|e| e.borrow().as_ref().map(|w| w.text())).unwrap_or_default();
-        match parse_document_text(&text) {
+        match parse_document_text(&editor::text(f.id)) {
             Ok(doc) => {
                 f.tree.set_doc(doc);
                 f.tree_dirty = false;
@@ -522,8 +608,8 @@ impl Docs {
 
     fn show_tree(&self) {
         {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
             if f.view == View::Tree {
                 return;
             }
@@ -538,18 +624,26 @@ impl Docs {
     /// "Encrypt with key…" on row `i`: opens the dialog and lists the key vault's data keys.
     fn open_encrypt(self: &Arc<Self>, i: usize) {
         let session = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut().filter(|f| f.csfle_on) else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut().filter(|f| f.csfle_on) else { return };
             let Some(r) = f.tree.rows().get(i).filter(|r| !r.adder && !r.locked) else { return };
             let Some(value) = lumio_domain::edit_tree::get_at_path(&serde_json::Value::Object(f.tree.doc().clone()), &r.segments).cloned() else { return };
             f.encrypt = Some(EncryptState { row_path: r.path.clone(), segments: r.segments.clone(), value, keys: None, busy: false, error: None });
             f.session.clone()
         };
+        if let Some(c) = self.csfle.get() {
+            c.open_for_form(&session);
+        }
         self.b.with_ui(|ui| self.push_form(ui));
+        self.list_encrypt_keys(session);
+    }
+
+    /// Lists the key vault's data keys into the open encrypt dialog.
+    fn list_encrypt_keys(self: &Arc<Self>, session: String) {
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run(async move { csfle::csfle_list_keys(session, core.state::<AppState>()).await }, move |ui, res| {
-            if let Some(e) = lock(&me.form).as_mut().and_then(|f| f.encrypt.as_mut()) {
+            if let Some(e) = lock(&me.forms).shown_mut().and_then(|f| f.encrypt.as_mut()) {
                 match res {
                     Ok(keys) => e.keys = Some(keys),
                     Err(err) => {
@@ -562,12 +656,32 @@ impl Docs {
         });
     }
 
+    /// A key was created from the dialog: lists the keys again.
+    fn reload_encrypt_keys(self: &Arc<Self>) {
+        let session = {
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
+            let Some(e) = f.encrypt.as_mut() else { return };
+            e.keys = None;
+            f.session.clone()
+        };
+        self.b.with_ui(|ui| self.push_form(ui));
+        self.list_encrypt_keys(session);
+    }
+
+    /// Links the create-key half of the encrypt dialog.
+    pub fn set_csfle(self: &Arc<Self>, csfle: Arc<crate::controllers::server::csfle::Csfle>) {
+        let me = self.clone();
+        csfle.set_on_created(move || me.reload_encrypt_keys());
+        let _ = self.csfle.set(csfle);
+    }
+
     /// Encrypts the dialog's value with key `key` (index into the listed keys); the BinData replaces
     /// the field and the path is marked encrypted. Nothing is written until Save.
     fn run_encrypt(self: &Arc<Self>, key: usize, random: bool) {
         let job = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let Some(f) = st.shown_mut() else { return };
             let session = f.session.clone();
             let Some(e) = f.encrypt.as_mut().filter(|e| !e.busy) else { return };
             let Some(k) = e.keys.as_ref().and_then(|k| k.get(key)) else { return };
@@ -584,14 +698,17 @@ impl Docs {
             async move { csfle::csfle_encrypt(session, value, Some(key_id), None, algorithm, core.state::<AppState>()).await },
             move |ui, res| {
                 {
-                    let mut st = lock(&me.form);
-                    let Some(f) = st.as_mut() else { return };
+                    let mut st = lock(&me.forms);
+                    let Some(f) = st.shown_mut() else { return };
                     let Some(e) = f.encrypt.as_mut() else { return };
                     e.busy = false;
                     match res.map_err(|err| error_msg(&err)).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| crate::msg::raw(e.to_string()))) {
                         Ok(v) => {
                             let (path, segments) = (e.row_path.clone(), e.segments.clone());
                             f.encrypt = None;
+                            if let Some(c) = me.csfle.get() {
+                                c.close_form();
+                            }
                             let doc = lumio_domain::edit_tree::set_at_path(&serde_json::Value::Object(f.tree.doc().clone()), &segments, v);
                             if let serde_json::Value::Object(doc) = doc {
                                 f.tree.set_doc(doc);
@@ -608,23 +725,25 @@ impl Docs {
         );
     }
 
+    /// Cancel (0.6.0 `oncancel`): closes the tab, not while saving.
     fn cancel_form(&self) {
-        {
-            let st = lock(&self.form);
-            if st.as_ref().is_some_and(|f| f.saving) {
-                return;
-            }
-        }
-        *lock(&self.form) = None;
-        self.b.with_ui(|ui| self.show(ui, ""));
+        let Some(id) = lock(&self.forms).shown().filter(|f| !f.saving).map(|f| f.id) else { return };
+        self.close_document(id);
     }
 
     fn save(self: &Arc<Self>) {
+        if let Some(w) = self.prepare_save() {
+            self.write(w);
+        }
+    }
+
+    /// Validates the shown form and marks it saving; `None` when it cannot save now.
+    pub(super) fn prepare_save(&self) -> Option<Write> {
         let job = {
-            let mut st = lock(&self.form);
-            let Some(f) = st.as_mut() else { return };
+            let mut st = lock(&self.forms);
+            let f = st.shown_mut()?;
             if f.saving || (f.view == View::Tree && !f.tree.valid()) {
-                return;
+                return None;
             }
             f.error = None;
             if f.view == View::Json && Self::sync_from_json(f).is_err() {
@@ -641,18 +760,17 @@ impl Docs {
                     }
                     Ok(id) => {
                         f.saving = true;
-                        Some((f.session.clone(), f.db.clone(), f.coll.clone(), id, f.tree.doc().clone(), f.generation))
+                        Some(Write { session: f.session.clone(), db: f.db.clone(), coll: f.coll.clone(), id, doc: f.tree.doc().clone(), generation: f.generation, store_plaintext: Vec::new() })
                     }
                 }
             }
         };
         self.b.with_ui(|ui| self.push_form(ui));
-        let Some((session, db, coll, id, doc, generation)) = job else { return };
-        self.write(Write { session, db, coll, id, doc, generation, store_plaintext: Vec::new() });
+        job
     }
 
     /// Runs one insert / replace: command-log line,
-    /// undo entry, then closes the form; a replace refused for encrypted fields asks to store them
+    /// undo entry, then closes the tab; a replace refused for encrypted fields asks to store them
     /// as plain text and retries.
     fn write(self: &Arc<Self>, w: Write) {
         let core = self.b.core.clone();
@@ -678,54 +796,72 @@ impl Docs {
                     }
                 }
             },
-            move |ui, (res, took)| {
-                let mut st = lock(&me.form);
-                let Some(f) = st.as_mut().filter(|f| f.generation == w.generation) else { return };
-                f.saving = false;
-                let json = serde_json::to_string(&serde_json::Value::Object(w.doc.clone())).unwrap_or_default();
-                match res {
-                    Ok((new_id, before)) => {
-                        *st = None;
-                        drop(st);
-                        let ms = took.as_millis() as u64;
-                        let kind = match &w.id {
-                            None => {
-                                me.log_write(&w.session, insert_cmd(&w.coll, &json), ms);
-                                let mut doc = w.doc.clone();
-                                if let Some(v) = new_id.as_deref().and_then(|t| serde_json::from_str(t).ok()) {
-                                    doc.insert("_id".into(), v);
-                                }
-                                doc.contains_key("_id").then_some(UndoKind::Insert { doc })
-                            }
-                            Some(id) => {
-                                me.log_write(&w.session, replace_cmd(&w.coll, id, &json), ms);
-                                before.and_then(|b| serde_json::from_str::<Doc>(&b).ok()).map(|before| UndoKind::Replace { before, after: w.doc.clone() })
-                            }
-                        };
-                        me.show(ui, "");
-                        match kind {
-                            // The undo toast ("Inserted document · Undo") says what happened.
-                            Some(kind) => me.record_undo(&w.session, &w.db, &w.coll, kind),
-                            None => {
-                                let ns = format!("{}.{}", w.db, w.coll);
-                                let m = if w.id.is_none() { msg("docs_document_inserted", &[&ns]) } else { msg("docs_document_saved", &[]) };
-                                toasts::push(ui, ToastLevel::Info, m);
-                            }
+            move |ui, (res, took)| me.write_done(ui, w, res, took),
+        );
+    }
+
+    /// The server answered a write. A success is logged, gets its undo entry and makes the collection's next
+    /// view fresh even when the tab was closed meanwhile; only then the tab closes (0.6.0 `onsaved`:
+    /// `bumpCollection` + `closeWork`). A failure is shown in the form, if it is still open.
+    pub(super) fn write_done(self: &Arc<Self>, ui: &AppWindow, w: Write, res: WriteResult, took: std::time::Duration) {
+        let tab = lock(&self.forms).by_gen_mut(w.generation).map(|f| {
+            f.saving = false;
+            f.id
+        });
+        let json = serde_json::to_string(&serde_json::Value::Object(w.doc.clone())).unwrap_or_default();
+        match res {
+            Ok((new_id, before)) => {
+                let ms = took.as_millis() as u64;
+                let kind = match &w.id {
+                    None => {
+                        self.log_write(&w.session, insert_cmd(&w.coll, &json), ms);
+                        let mut doc = w.doc.clone();
+                        if let Some(v) = new_id.as_deref().and_then(|t| serde_json::from_str(t).ok()) {
+                            doc.insert("_id".into(), v);
                         }
-                        me.changed(ui, &w.session, &w.db, &w.coll);
+                        doc.contains_key("_id").then_some(UndoKind::Insert { doc })
                     }
-                    Err(e) => {
-                        f.error = Some((error_msg(&e), String::new()));
-                        let paths = w.id.as_ref().and(plaintext_required_paths(&crate::msg::raw_error_text(&e)));
-                        drop(st);
-                        me.push_form(ui);
-                        if let Some(paths) = paths.filter(|_| w.store_plaintext.is_empty()) {
-                            me.ask_store_plaintext(w, paths);
-                        }
+                    Some(id) => {
+                        self.log_write(&w.session, replace_cmd(&w.coll, id, &json), ms);
+                        before.and_then(|b| serde_json::from_str::<Doc>(&b).ok()).map(|before| UndoKind::Replace { before, after: w.doc.clone() })
+                    }
+                };
+                match kind {
+                    // The undo toast ("Inserted document · Undo") says what happened.
+                    Some(kind) => self.record_undo(&w.session, &w.db, &w.coll, kind),
+                    None => {
+                        let ns = format!("{}.{}", w.db, w.coll);
+                        let m = if w.id.is_none() { msg("docs_document_inserted", &[&ns]) } else { msg("docs_document_saved", &[]) };
+                        toasts::push(ui, ToastLevel::Info, m);
                     }
                 }
-            },
-        );
+                match self.nav() {
+                    Some(nav) => {
+                        nav.bump_collection(&w.session, &w.db, &w.coll);
+                        if let Some(tab) = tab {
+                            nav.close_work(tab);
+                        }
+                    }
+                    None => {
+                        if let Some(tab) = tab {
+                            self.close_form(tab);
+                        }
+                        self.changed(ui, &w.session, &w.db, &w.coll);
+                    }
+                }
+            }
+            Err(e) => {
+                let Some(tab) = tab else { return };
+                if let Some(f) = lock(&self.forms).map.get_mut(&tab) {
+                    f.error = Some((error_msg(&e), String::new()));
+                }
+                let paths = w.id.as_ref().and(plaintext_required_paths(&crate::msg::raw_error_text(&e)));
+                self.push_form(ui);
+                if let Some(paths) = paths.filter(|_| w.store_plaintext.is_empty()) {
+                    self.ask_store_plaintext(w, paths);
+                }
+            }
+        }
     }
 
     /// A changed encrypted field may only be stored as plain text after an explicit (PROD: typed)
@@ -739,8 +875,8 @@ impl Docs {
             req,
             Box::new(move |ui| {
                 {
-                    let mut st = lock(&me.form);
-                    let Some(f) = st.as_mut().filter(|f| f.generation == w.generation) else { return };
+                    let mut st = lock(&me.forms);
+                    let Some(f) = st.by_gen_mut(w.generation) else { return };
                     f.saving = true;
                     f.error = None;
                 }
@@ -751,8 +887,8 @@ impl Docs {
     }
 
     fn push_status(&self, ui: &AppWindow) {
-        let st = lock(&self.form);
-        let Some(f) = st.as_ref() else { return };
+        let st = lock(&self.forms);
+        let Some(f) = st.shown() else { return };
         let g = ui.global::<DocFormUi>();
         g.set_tree_valid(f.tree.valid());
         g.set_json_valid(f.json_valid);
@@ -767,8 +903,8 @@ impl Docs {
     /// Pushes the whole form to the window. UI thread only.
     pub(super) fn push_form(&self, ui: &AppWindow) {
         {
-            let st = lock(&self.form);
-            let Some(f) = st.as_ref() else { return };
+            let st = lock(&self.forms);
+            let Some(f) = st.shown() else { return };
             let g = ui.global::<DocFormUi>();
             g.set_ns(format!("{}.{}", f.db, f.coll).into());
             g.set_insert_mode(f.mode == FormMode::Insert);
@@ -816,8 +952,11 @@ enum ExtraResult {
     Raw(Doc),
 }
 
+/// New `_id` of an insert, or the before-image of a replace.
+type WriteResult = Result<(Option<String>, Option<String>), lumio_core::error::AppError>;
+
 /// One insert (`id: None`) or replace by `_id`.
-struct Write {
+pub(super) struct Write {
     session: String,
     db: String,
     coll: String,
@@ -834,17 +973,28 @@ pub fn field_names_of(docs: &[Doc]) -> Vec<String> {
     top_level_field_names(&paths, &["_id"])
 }
 
-/// Test access to the JSON tab's editor text (what the user sees / types).
+/// Test access to the shown tab's JSON editor text (what the user sees / types).
 #[cfg(test)]
-pub(super) fn editor_text() -> String {
-    EDITOR.with(|e| e.borrow().as_ref().map(|w| w.text())).unwrap_or_default()
+pub(super) fn editor_text(docs: &Docs) -> String {
+    lock(&docs.forms).shown.map(editor::text).unwrap_or_default()
 }
 
-/// Replaces the editor text as if the user typed it.
+/// Replaces the shown tab's editor text as if the user typed it.
 #[cfg(test)]
-pub(super) fn set_editor_text(text: &str) {
-    let w = EDITOR.with(|e| e.borrow().clone());
-    if let Some(w) = w {
-        w.set_text(text);
+pub(super) fn set_editor_text(docs: &Docs, text: &str) {
+    let shown = lock(&docs.forms).shown;
+    if let Some(id) = shown {
+        editor::type_text(id, text);
+    }
+}
+
+impl Docs {
+    /// Test hook: the shown form's Save, answered by the server with success.
+    #[cfg(test)]
+    pub(super) fn save_succeeded(self: &Arc<Self>, ui: &AppWindow) {
+        if let Some(w) = self.prepare_save() {
+            let new_id = Some("{\"$oid\":\"507f1f77bcf86cd799439099\"}".to_string());
+            self.write_done(ui, w, Ok((new_id, None)), std::time::Duration::ZERO);
+        }
     }
 }

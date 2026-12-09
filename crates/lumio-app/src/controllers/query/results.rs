@@ -1,7 +1,7 @@
 //! Row actions of a query tab's results (port of `scriptResultGrid.svelte.ts`): the row / cell menu,
-//! the DocPeek drawer, following references, deletes with undo, cell edits (written at once) and
-//! Expand full depth. Edit / delete / open act only on single-collection results ("provenance");
-//! results without a source collection export the rows in memory (ruling 222).
+//! the DocPeek drawer, following references, deletes with undo, cell edits (in the cell or a dialog,
+//! written at once) and Expand full depth. Edit / delete / open act only on single-collection results
+//! ("provenance"); results without a source collection export the rows in memory (ruling 222).
 
 use std::sync::Arc;
 
@@ -9,6 +9,7 @@ use lumio_core::services::{mutation, query};
 use lumio_core::state::AppState;
 use lumio_domain::doc::Doc;
 use lumio_domain::docid::id_json;
+use lumio_domain::mongosh::update_one_cmd;
 use lumio_domain::ref_target::{followable_value, is_self_id, memory_key, normalize_ref_path, ref_id_text, resolve_ref, RefResolution, RefTarget};
 use lumio_domain::schema::get_by_path;
 use lumio_domain::pending_edits::PendingEdit;
@@ -60,6 +61,9 @@ impl QueryTabs {
             GridAction::DeleteSelected => self.request_delete(id, view, None),
             GridAction::FollowRef { row, path, x, y } => self.follow_ref(id, row, &path, x, y),
             GridAction::EditCell { row, path } => self.begin_edit(id, row, &path),
+            GridAction::CommitEdit { row, path, text, advance } => self.inline_commit(id, row, &path, &text, advance),
+            GridAction::CancelEdit => self.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(Msg::default())),
+            GridAction::EditBlurred { row, path, text } => self.inline_blurred(id, row, path, text),
             GridAction::FocusSearch => self.b.with_ui(|ui| {
                 let g = ui.global::<QueryUi>();
                 g.set_search_focus_seq(g.get_search_focus_seq().wrapping_add(1));
@@ -171,7 +175,7 @@ impl QueryTabs {
         let core = self.b.core.clone();
         let p = prov.clone();
         self.b.run(Self::full_doc(core, Some(p), d), move |ui, res| match res {
-            Ok(full) => docs.open_edit(&prov.0, &prov.1, &prov.2, full),
+            Ok(full) => docs.request_document(&prov.0, &prov.1, &prov.2, crate::controllers::nav::DocMode::Edit, Some(full)),
             Err(m) => toasts::push(ui, ToastLevel::Error, m),
         });
     }
@@ -357,12 +361,12 @@ impl QueryTabs {
             }
             "open-tab" => {
                 if let (Some((docs, _)), Some((s, d, c)), Some(doc)) = (self.links.get().cloned(), self.provenance(id), doc) {
-                    docs.open_edit(&s, &d, &c, doc);
+                    docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Edit, Some(doc));
                 }
             }
             "duplicate" => {
                 if let (Some((docs, _)), Some((s, d, c)), Some(doc)) = (self.links.get().cloned(), self.provenance(id), doc) {
-                    docs.open_duplicate(&s, &d, &c, &doc);
+                    docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Insert, Some(doc));
                 }
             }
             "delete" => {
@@ -481,8 +485,9 @@ impl QueryTabs {
 
     // ── cell edits ────────────────────────────────────────────────────────────────────────────
 
-    /// Edit cell (single-collection results): the shared edit dialog; Save writes the one field at
-    /// once (`$set`, 0.6.0 `commitEditFlow` without staging) and lands on the undo stack.
+    /// Edit cell (single-collection results, 0.6.0 scriptResultGrid): in the cell, or the shared dialog
+    /// for long strings and objects / arrays. The value is written at once (`$set`, 0.6.0
+    /// `commitEditFlow` without staging) and lands on the undo stack.
     fn begin_edit(self: &Arc<Self>, id: u64, r: usize, path: &str) {
         let Some((session, db, coll)) = self.provenance(id) else { return };
         let Some(doc) = grid::doc(id, r) else { return };
@@ -493,36 +498,104 @@ impl QueryTabs {
         let Some((text, kind)) = edit_seed(path, original.as_ref()) else {
             return self.b.with_ui(|ui| ui.set_status(msg("err_inline_unsupported", &[])));
         };
+        if kind != EditKind::Modal {
+            return self.b.with_ui(|ui| {
+                ui.global::<CollUi>().set_edit_error(Msg::default());
+                grid::begin_inline_edit(id, r, path, &text);
+            });
+        }
         let me = self.clone();
         let p = path.to_string();
-        let multiline = kind == EditKind::Modal;
         self.b.with_ui(|ui| {
-            grid_menu::show_edit(ui, path, &text, multiline, move |typed| {
+            grid_menu::show_edit(ui, path, &text, true, move |typed| {
                 let after = match edit_value(original.as_ref(), &kind, typed) {
                     Ok(v) => v,
                     Err(key) => return me.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(msg(key, &[]))),
                 };
                 me.b.with_ui(|ui| ui.global::<CollUi>().set_edit_open(false));
                 let edit = PendingEdit { id_json: doc_id.clone(), path: p.clone(), before: original.clone(), after };
-                me.write_edit(id, session.clone(), db.clone(), coll.clone(), edit);
+                me.write_edit(id, (session.clone(), db.clone(), coll.clone()), edit, None);
             });
         });
     }
 
-    fn write_edit(self: &Arc<Self>, id: u64, session: String, db: String, coll: String, edit: PendingEdit) {
+    /// Inline editor Enter: written at once; `advance` (bare Enter) then edits the next row's cell.
+    fn inline_commit(self: &Arc<Self>, id: u64, r: usize, path: &str, text: &str, advance: bool) {
+        if !grid::inline_edit(id).is_some_and(|e| e.row == r && e.path == path && !e.saving) {
+            return;
+        }
+        let Some(ns) = self.provenance(id) else { return };
+        let Some(doc) = grid::doc(id, r) else { return };
+        let Some(doc_id) = id_json(&doc) else { return };
+        let original = get_by_path(&doc, path).cloned();
+        let Some((_, kind)) = edit_seed(path, original.as_ref()) else { return };
+        let after = match edit_value(original.as_ref(), &kind, text) {
+            Ok(v) => v,
+            Err(key) => return self.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(msg(key, &[]))),
+        };
+        grid::set_inline_edit_saving(id, true);
+        let edit = PendingEdit { id_json: doc_id, path: path.to_string(), before: original, after };
+        self.write_edit(id, ns, edit, Some((r, advance)));
+    }
+
+    /// The inline editor lost focus with a changed value: Save or discard (0.6.0 `cellEditBlur`).
+    fn inline_blurred(self: &Arc<Self>, id: u64, row: usize, path: String, text: String) {
+        let (save, discard) = (self.clone(), self.clone());
+        self.b.with_ui(|ui| {
+            grid_menu::ask_blur(
+                ui,
+                move || save.inline_commit(id, row, &path, &text, false),
+                move || {
+                    grid::end_inline_edit(id);
+                    discard.b.with_ui(|ui| ui.global::<CollUi>().set_edit_error(Msg::default()));
+                },
+            );
+        });
+    }
+
+    /// `inline`: the inline editor's `(row, advance)` (it closes on success, else shows the reason).
+    fn write_edit(self: &Arc<Self>, id: u64, ns: (String, String, String), edit: PendingEdit, inline: Option<(usize, bool)>) {
         let Some((filter, update)) = commit_request(&edit) else { return };
         let core = self.b.core.clone();
         let me = self.clone();
+        let (session, db, coll) = ns;
         let (s, d, c) = (session.clone(), db.clone(), coll.clone());
+        // The command log line (0.6.0 `commandLog.pushTimed(updateOneCmd(…))`).
+        let cmd = update_one_cmd(&coll, &filter, &update);
         self.b.run(
-            async move { mutation::update_one(s, d, c, Some(filter), update, false, None, core.state::<AppState>()).await.map_err(|e| error_msg(&e)) },
-            move |ui, res| match res {
-                Ok(r) if r.matched == 0 => toasts::push(ui, ToastLevel::Error, msg("pending_missing_one", &[])),
-                Ok(_) => {
-                    undo::record(&session, &db, &coll, cell_undo(&edit));
-                    me.patch_row(id, &edit);
+            async move {
+                let started = std::time::Instant::now();
+                let res = mutation::update_one(s, d, c, Some(filter), update, false, None, core.state::<AppState>()).await;
+                res.map(|r| (r.matched, started.elapsed().as_millis() as u64)).map_err(|e| error_msg(&e))
+            },
+            move |ui, res| {
+                if let (Ok((_, ms)), Some((docs, _))) = (&res, me.links.get()) {
+                    docs.log_write(&session, cmd, *ms);
                 }
-                Err(m) => toasts::push(ui, ToastLevel::Error, m),
+                let editing = inline.filter(|(row, _)| grid::inline_edit(id).is_some_and(|e| e.row == *row && e.path == edit.path));
+                let res = match res {
+                    Ok((0, _)) => Err(msg("pending_missing_one", &[])),
+                    Ok(_) => Ok(()),
+                    Err(m) => Err(m),
+                };
+                match (res, editing) {
+                    (Ok(()), _) => {
+                        undo::record(&session, &db, &coll, cell_undo(&edit));
+                        ui.global::<CollUi>().set_edit_error(Msg::default());
+                        // New rows close the editor.
+                        me.patch_row(id, &edit);
+                        if let Some((row, true)) = editing {
+                            if row + 1 < grid::row_count(id) {
+                                me.begin_edit(id, row + 1, &edit.path);
+                            }
+                        }
+                    }
+                    (Err(m), Some(_)) => {
+                        grid::set_inline_edit_saving(id, false);
+                        ui.global::<CollUi>().set_edit_error(m);
+                    }
+                    (Err(m), None) => toasts::push(ui, ToastLevel::Error, m),
+                }
             },
         );
     }

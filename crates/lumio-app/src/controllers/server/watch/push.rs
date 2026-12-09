@@ -23,6 +23,7 @@ impl Watch {
 
     /// Pushes the shown tab. UI thread only.
     pub fn push(&self, ui: &AppWindow) {
+        self.note_live();
         let g = ui.global::<WatchUi>();
         let mut st = lock(&self.st);
         st.dirty = false;

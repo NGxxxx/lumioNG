@@ -35,6 +35,10 @@ pub struct AdminState {
     session: String,
     db: String,
     coll: String,
+    /// "schema" | "indexes" | "info".
+    view: &'static str,
+    /// This pane's load token: results of an earlier pane (another view / collection) are dropped.
+    seq: u64,
     rows: Vec<IndexRow>,
     can_hide: bool,
     fields: Vec<(String, bool)>,
@@ -46,6 +50,8 @@ pub struct AdminState {
     /// The open validator editor.
     validator: Option<ValidatorModel>,
 }
+
+static PANE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn now_ms() -> f64 {
     crate::controllers::now_ms() as f64
@@ -88,12 +94,39 @@ fn pretty(json: &str) -> String {
 }
 
 impl Docs {
-    /// Opens the admin screen of `db.coll` on `tab` ("indexes" | "search" | "schema" | "info").
-    pub fn open_admin(self: &Arc<Self>, session: &str, db: &str, coll: &str, tab: &str) {
+    /// What `Nav` shows of the collection page: `(session, db, coll, view)` with view "schema" |
+    /// "indexes" | "info" (`None`: not on screen; the state is dropped, as 0.6.0 unmounted the panel).
+    /// Each view is its own pane: showing another view (or collection) starts it afresh and loads only
+    /// what it shows.
+    pub fn show_admin(self: &Arc<Self>, target: Option<(String, String, String, &'static str)>) {
+        let Some((s, d, c, view)) = target else {
+            *lock(&self.admin) = None;
+            return;
+        };
+        let search = view == "indexes" && lock(&self.want_admin_tab).take().as_deref() == Some("search");
+        let same = lock(&self.admin).as_ref().is_some_and(|st| st.session == s && st.db == d && st.coll == c && st.view == view);
+        if !same {
+            return self.open_view(&s, &d, &c, view, if search { "search" } else { view });
+        }
+        if search {
+            self.b.with_ui(|ui| {
+                let g = ui.global::<AdminUi>();
+                if g.get_atlas() {
+                    g.set_tab("search".into());
+                }
+            });
+        }
+    }
+
+    /// Starts the `view` pane of `db.coll` on `tab` (the view, or "search" = Indexes on its Search
+    /// indexes tab, kept only on Atlas) and loads its data.
+    fn open_view(self: &Arc<Self>, session: &str, db: &str, coll: &str, view: &'static str, tab: &str) {
         *lock(&self.admin) = Some(AdminState {
             session: session.into(),
             db: db.into(),
             coll: coll.into(),
+            view,
+            seq: PANE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
             rows: Vec::new(),
             can_hide: true,
             fields: vec![(String::new(), false)],
@@ -106,6 +139,7 @@ impl Docs {
             let g = ui.global::<AdminUi>();
             g.set_ns(format!("{db}.{coll}").into());
             g.set_tab(tab.into());
+            g.set_loading(false);
             g.set_error(Msg::default());
             g.set_create_open(false);
             g.set_create_error(Msg::default());
@@ -116,13 +150,24 @@ impl Docs {
             g.set_pending_hide("".into());
             g.set_drop_advice("".into());
             g.set_sampled(-1);
+            g.set_index_rows(ModelRc::default());
+            g.set_search_rows(ModelRc::default());
+            g.set_schema_rows(ModelRc::default());
+            g.set_storage(ModelRc::default());
+            g.set_index_sizes(ModelRc::default());
+            g.set_options(ModelRc::default());
+            g.set_validator_json("".into());
+            g.set_raw_options("".into());
             self.push_fields(ui);
-            self.show(ui, "admin");
         });
-        self.refresh_indexes();
-        self.detect_atlas(session);
-        self.load_schema();
-        self.load_info();
+        match view {
+            "indexes" => {
+                self.refresh_indexes();
+                self.detect_atlas(session);
+            }
+            "schema" => self.load_schema(),
+            _ => self.load_info(),
+        }
     }
 
     /// Shows the Search tab when the session is Atlas (URI, remembered answer, or `atlas_version`).
@@ -137,11 +182,12 @@ impl Docs {
                 self.set_atlas(false);
                 let (core, s) = (self.b.core.clone(), session.to_string());
                 let me = self.clone();
+                let seq = self.pane_seq();
                 self.b.run(async move { search_index::atlas_version(s.clone(), core.state::<AppState>()).await.map(|v| (s, v.is_some())) }, move |_, res| {
                     // A failed probe is transient: not remembered.
                     let Ok((s, atlas)) = res else { return };
-                    lock(&me.atlas).insert(s.clone(), atlas);
-                    if me.target().is_some_and(|(cur, _, _)| cur == s) {
+                    lock(&me.atlas).insert(s, atlas);
+                    if me.is_current(seq) {
                         me.set_atlas(atlas);
                     }
                 });
@@ -326,9 +372,20 @@ impl Docs {
         g.on_validator_save(move || me.validator_save());
         let me = self.clone();
         g.on_close(move || {
-            *lock(&me.admin) = None;
-            me.b.with_ui(|ui| me.show(ui, ""));
+            if let Some(nav) = me.nav() {
+                nav.show_collection_view(crate::controllers::nav::CollectionView::Data);
+            }
         });
+    }
+
+    /// The shown pane's load token.
+    pub(super) fn pane_seq(&self) -> Option<u64> {
+        lock(&self.admin).as_ref().map(|s| s.seq)
+    }
+
+    /// A result loaded for pane `seq` still belongs to the pane on screen.
+    fn is_current(&self, seq: Option<u64>) -> bool {
+        seq.is_some() && self.pane_seq() == seq
     }
 
     fn target(&self) -> Option<(String, String, String)> {
@@ -343,6 +400,7 @@ impl Docs {
 
     fn refresh_indexes(self: &Arc<Self>) {
         let Some((s, d, c)) = self.target() else { return };
+        let seq = self.pane_seq();
         self.b.with_ui(|ui| ui.global::<AdminUi>().set_loading(true));
         let core = self.b.core.clone();
         let me = self.clone();
@@ -366,6 +424,9 @@ impl Docs {
                 (list, usage, cs, traits, shard)
             },
             move |ui, (list, usage, cs, traits, shard)| {
+                if !me.is_current(seq) {
+                    return;
+                }
                 let g = ui.global::<AdminUi>();
                 g.set_loading(false);
                 let infos = match list.map_err(|e| error_msg(&e)).and_then(|l| parse_index_list(&l).map_err(|e| raw(e.to_string()))) {
@@ -555,9 +616,13 @@ impl Docs {
 
     fn load_search(self: &Arc<Self>) {
         let Some((s, d, c)) = self.target() else { return };
+        let seq = self.pane_seq();
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run(async move { search_index::list_search_indexes(s, d, c, core.state::<AppState>()).await }, move |ui, res| {
+            if !me.is_current(seq) {
+                return;
+            }
             let g = ui.global::<AdminUi>();
             g.set_search_loaded(true);
             match res {
@@ -711,6 +776,7 @@ impl Docs {
         let size = g.get_sample_size().trim().parse::<f64>().ok().filter(|n| n.is_finite()).map_or(1, |n| (n.floor() as i64).max(1));
         g.set_sample_size(size.to_string().into());
         g.set_loading(true);
+        let seq = self.pane_seq();
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run_busy(
@@ -720,29 +786,36 @@ impl Docs {
                 let docs: Vec<Doc> = raw.iter().filter_map(|r| serde_json::from_str(r.get()).ok()).collect();
                 Ok::<_, lumio_core::error::AppError>(infer_schema(&docs))
             },
-            move |ui, res| {
-                let g = ui.global::<AdminUi>();
-                g.set_loading(false);
-                match res {
-                    Ok(schema) => {
-                        g.set_sampled(schema.sample_size as i32);
-                        let rows: Vec<SchemaRowData> = schema
-                            .fields
-                            .iter()
-                            .map(|f| SchemaRowData { path: f.path.as_str().into(), r#type: f.ty.as_str().into(), presence: format_percent(Some(f.presence)).into(), mixed: f.mixed })
-                            .collect();
-                        g.set_schema_rows(ModelRc::new(VecModel::from(rows)));
-                    }
-                    Err(e) => me.admin_error(ui, error_msg(&e)),
-                }
-            },
+            move |ui, res| me.schema_loaded(ui, seq, res),
         );
+    }
+
+    /// The sample of pane `seq` arrived (dropped when another pane shows now).
+    pub(super) fn schema_loaded(&self, ui: &AppWindow, seq: Option<u64>, res: Result<lumio_domain::schema::CollectionSchema, lumio_core::error::AppError>) {
+        if !self.is_current(seq) {
+            return;
+        }
+        let g = ui.global::<AdminUi>();
+        g.set_loading(false);
+        match res {
+            Ok(schema) => {
+                g.set_sampled(schema.sample_size as i32);
+                let rows: Vec<SchemaRowData> = schema
+                    .fields
+                    .iter()
+                    .map(|f| SchemaRowData { path: f.path.as_str().into(), r#type: f.ty.as_str().into(), presence: format_percent(Some(f.presence)).into(), mixed: f.mixed })
+                    .collect();
+                g.set_schema_rows(ModelRc::new(VecModel::from(rows)));
+            }
+            Err(e) => self.admin_error(ui, error_msg(&e)),
+        }
     }
 
     // ---- info + validator ---------------------------------------------------------------------
 
     fn load_info(self: &Arc<Self>) {
         let Some((s, d, c)) = self.target() else { return };
+        let seq = self.pane_seq();
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run(
@@ -751,6 +824,9 @@ impl Docs {
                 tokio::join!(stats::coll_stats(s.clone(), d.clone(), c.clone(), st()), stats::coll_options(s, d, c, st()))
             },
             move |ui, (cs, co)| {
+                if !me.is_current(seq) {
+                    return;
+                }
                 let g = ui.global::<AdminUi>();
                 match cs.map_err(|e| error_msg(&e)).and_then(|t| parse_coll_stats(&t).map_err(|e| raw(e.to_string()))) {
                     Ok(i) => {
@@ -915,6 +991,7 @@ impl Docs {
         }
         let core = self.b.core.clone();
         self.b.with_ui(|ui| ui.global::<AdminUi>().set_busy(true));
+        let seq = self.pane_seq();
         let me = self.clone();
         self.b.run(
             async move {
@@ -925,6 +1002,9 @@ impl Docs {
             move |ui, res| {
                 let g = ui.global::<AdminUi>();
                 g.set_busy(false);
+                if !me.is_current(seq) {
+                    return;
+                }
                 match res {
                     Ok(docs) => {
                         let node = lumio_domain::json_schema_model::from_sampled_schema(&infer_schema(&docs), 0.99);
@@ -949,9 +1029,14 @@ impl Docs {
         g.set_busy(true);
         g.set_violators("".into());
         let core = self.b.core.clone();
+        let seq = self.pane_seq();
+        let me = self.clone();
         self.b.run(async move { query::count_documents(s, d, c, Some(filter), Some(SAMPLE_TIMEOUT_MS), core.state::<AppState>()).await }, move |ui, res| {
             let g = ui.global::<AdminUi>();
             g.set_busy(false);
+            if !me.is_current(seq) {
+                return;
+            }
             match res {
                 Ok(n) => {
                     g.set_violators(n.to_string().into());
@@ -963,7 +1048,7 @@ impl Docs {
     }
 
     /// "Open first 20 violators": a Query tab with the `find` of the documents that break the
-    /// validator. The admin screen covers the tabs, so it closes once the tab is opened.
+    /// validator (the work tab covers the pane, whose state is dropped).
     fn open_violators(self: &Arc<Self>) {
         let Some(ui) = self.b.ui.upgrade() else { return };
         if self.validator_value(&ui).is_none() {
@@ -975,7 +1060,6 @@ impl Docs {
             return;
         }
         *lock(&self.admin) = None;
-        self.show(&ui, "");
     }
 
     fn validator_save(self: &Arc<Self>) {

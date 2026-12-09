@@ -1,17 +1,88 @@
 // Host tab (port of HostTab.svelte + overview/*.svelte, CurrentOpsPanel.svelte, TopologyPanel.svelte):
-// a section switcher, then the Overview dashboard (health sentence, four live tiles with sparklines,
+// the Overview dashboard (health sentence, four live tiles with sparklines,
 // slow ops, profiler, details), the current operations with Kill, or the topology.
-import { Button, ScrollView } from "std-widgets.slint";
+// Sizes and colours from the components' `<style>`s (ruling 448).
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
+import { BarButton } from "../../widgets.slint";
 import { HostUi, KeyValue } from "server_ui.slint";
-import { ServerTable, Segmented, ErrorStrip } from "table.slint";
+import { TableLook, ServerTable, ErrorStrip } from "table.slint";
 import { UsersPane, RolesPane } from "users_view.slint";
+
+// 0.6.0 `.sub` / `.hint` texts.
+component Small inherits Text {
+    font-size: 0.75 * Theme.rem;
+    color: Theme.muted;
+    vertical-alignment: center;
+}
+
+// 0.6.0 `.interval` / `.seg`: borderless pills, the chosen one on `--menu-hover`.
+component Pills inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> current;
+    in property <string> hint;
+    in property <bool> framed;
+    in property <length> font-size: 0.75 * Theme.rem;
+    in property <length> pad: 0.5 * Theme.rem;
+    callback choose(int);
+    horizontal-stretch: 0;
+    border-width: root.framed ? 1px : 0;
+    border-color: Theme.surface1;
+    border-radius: Theme.radius;
+    accessible-role: tab-list;
+    accessible-label: root.hint;
+    HorizontalLayout {
+        padding: root.framed ? 0.125 * Theme.rem : 0;
+        spacing: 0.125 * Theme.rem;
+        Text {
+            text: root.hint;
+            color: Theme.muted;
+            font-size: 0.6875 * Theme.rem;
+            vertical-alignment: center;
+        }
+        Rectangle { width: root.framed ? 0.375 * Theme.rem : 0.25 * Theme.rem; }
+        for l[i] in root.labels: Rectangle {
+            width: t.preferred-width + 2 * root.pad;
+            height: t.preferred-height + 0.25 * Theme.rem;
+            border-radius: Theme.radius-sm;
+            background: i == root.current ? Theme.menu-hover : transparent;
+            accessible-role: tab;
+            accessible-label: l;
+            accessible-item-selected: i == root.current;
+            accessible-action-default => { root.choose(i); }
+            t := Text {
+                text: l;
+                font-size: root.font-size;
+                color: i == root.current ? Theme.fg : Theme.muted;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+        }
+    }
+}
+
+// 0.6.0 `.panel` / `.tile`: `--panel`, `--border`, `--radius-lg`, 0.75rem 0.875rem.
+component Card inherits Rectangle {
+    background: Theme.panel;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding-top: 0.75 * Theme.rem;
+        padding-bottom: 0.75 * Theme.rem;
+        padding-left: 0.875 * Theme.rem;
+        padding-right: 0.875 * Theme.rem;
+        spacing: 0.25 * Theme.rem;
+        @children
+    }
+}
 
 component Sparkline inherits Rectangle {
     in property <string> path;
     in property <string> label;
-    height: 2.5 * Theme.rem;
+    height: 2.25 * Theme.rem;
     accessible-role: image;
     accessible-label: root.label;
     if root.path != "": Path {
@@ -21,11 +92,11 @@ component Sparkline inherits Rectangle {
         viewbox-width: 100;
         viewbox-height: 100;
         stroke: Theme.accent;
-        stroke-width: 1.5px;
+        stroke-width: 2px;
     }
 }
 
-component MetricTile inherits Rectangle {
+component MetricTile inherits Card {
     in property <string> label;
     in property <string> value;
     in property <string> sub;
@@ -36,67 +107,78 @@ component MetricTile inherits Rectangle {
     in property <int> samples;
     horizontal-stretch: 1;
     min-width: 9 * Theme.rem;
-    background: Theme.app-bg;
-    border-radius: Theme.radius;
-    border-width: 1px;
-    border-color: Theme.border;
     opacity: root.dim ? 0.55 : 1;
     accessible-role: groupbox;
     accessible-label: root.label;
-    VerticalLayout {
-        padding: 0.75 * Theme.rem;
-        spacing: 0.25 * Theme.rem;
-        Text { text: root.label; color: Theme.muted; }
-        if root.denied: Text { text: @tr("overview_not_permitted" => "Not permitted"); color: Theme.muted; }
-        if !root.denied: Text {
-            text: root.value;
-            color: Theme.fg;
-            font-size: Theme.font-size * 1.6;
-            font-weight: 600;
-            accessible-role: text;
-            accessible-label: root.label + ": " + root.value;
+    Text { text: root.label; color: Theme.muted; font-size: 0.6875 * Theme.rem; }
+    if root.denied: Text { text: @tr("overview_not_permitted" => "Not permitted"); color: Theme.muted; font-size: 0.75 * Theme.rem; }
+    if !root.denied: Text {
+        text: root.value;
+        color: Theme.fg;
+        font-size: 1.375 * Theme.rem;
+        font-weight: 600;
+        overflow: elide;
+        accessible-role: text;
+        accessible-label: root.label + ": " + root.value;
+    }
+    if !root.denied && root.sub != "": Text { text: root.sub; color: Theme.muted; font-size: 0.6875 * Theme.rem; overflow: elide; }
+    if !root.denied && root.meter >= 0: Rectangle {
+        height: 0.25 * Theme.rem;
+        border-radius: 0.125 * Theme.rem;
+        background: (root.meter >= 0.8 ? Theme.warn : Theme.accent).with-alpha(root.meter >= 0.8 ? 0.22 : 0.18);
+        Rectangle {
+            x: 0;
+            width: parent.width * min(1, root.meter);
+            border-radius: parent.border-radius;
+            background: root.meter >= 0.8 ? Theme.warn : Theme.accent;
         }
-        if !root.denied && root.sub != "": Text { text: root.sub; color: Theme.muted; font-size: Theme.font-size * 0.9; overflow: elide; }
-        if !root.denied && root.meter >= 0: Rectangle {
-            height: 0.25 * Theme.rem;
-            border-radius: self.height / 2;
-            background: Theme.border;
-            Rectangle {
-                x: 0;
-                width: parent.width * min(1, root.meter);
-                border-radius: parent.border-radius;
-                background: root.meter >= 0.8 ? Theme.warn-fg : Theme.ok-fg;
-            }
-        }
-        if !root.denied: Sparkline {
-            path: root.path;
-            label: @tr("overview_chart_label" => "{0}, last {1} samples", root.label, root.samples);
-        }
+    }
+    Rectangle { vertical-stretch: 1; }
+    if !root.denied: Sparkline {
+        path: root.path;
+        label: @tr("overview_chart_label" => "{0}, last {1} samples", root.label, root.samples);
     }
 }
 
-component Section inherits Rectangle {
-    in property <string> title;
-    background: Theme.app-bg;
-    border-radius: Theme.radius;
+// 0.6.0 `.kill` / `.snippet button`: small bordered button.
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    in property <color> fg: Theme.fg;
+    in property <length> h: 1.25 * Theme.rem;
+    callback clicked();
+    width: t.preferred-width + 1 * Theme.rem;
+    height: root.h;
     border-width: 1px;
-    border-color: Theme.border;
-    accessible-role: groupbox;
-    accessible-label: root.title;
-    VerticalLayout {
-        padding: 0.75 * Theme.rem;
-        spacing: 0.5 * Theme.rem;
-        @children
-    }
+    border-color: Theme.surface1;
+    border-radius: Theme.radius;
+    background: ta.has-hover ? (root.fg == Theme.error ? Theme.error-bg : Theme.hover) : Theme.panel;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    t := Text { text: root.text; color: root.fg; font-size: 0.6875 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
+// HostTab `.host` tables: 35rem, ruled, key 15rem `--gray-55`, mono value.
 component KvTable inherits VerticalLayout {
     in property <[KeyValue]> rows;
     spacing: 0;
-    for r in root.rows: HorizontalLayout {
-        spacing: Theme.rem;
-        Text { width: 14 * Theme.rem; text: r.k; color: Theme.muted; }
-        Text { text: r.v; color: Theme.fg; horizontal-stretch: 1; overflow: elide; }
+    alignment: start;
+    for r[i] in root.rows: Rectangle {
+        width: 35 * Theme.rem;
+        height: 1.625 * Theme.rem;
+        HorizontalLayout {
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            spacing: 1.25 * Theme.rem;
+            Text { width: 15 * Theme.rem; text: r.k; color: Theme.muted; vertical-alignment: center; overflow: elide; }
+            Text { horizontal-stretch: 1; text: r.v; color: Theme.text-strong; font-family: Theme.mono; vertical-alignment: center; overflow: elide; }
+        }
+        Rectangle { x: 0; width: 1px; background: Theme.cell-border; }
+        Rectangle { x: 16.25 * Theme.rem; width: 1px; background: Theme.cell-border; }
+        Rectangle { x: parent.width - 1px; width: 1px; background: Theme.cell-border; }
+        if i == 0: Rectangle { y: 0; height: 1px; background: Theme.cell-border; }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.cell-border; }
     }
 }
 
@@ -104,7 +186,10 @@ component OverviewPane inherits ScrollView {
     property <bool> details-open;
     property <string> snippet: "db.setProfilingLevel(1, { slowms: 100 })";
     VerticalLayout {
-        padding: Theme.rem;
+        padding-top: 0.875 * Theme.rem;
+        padding-bottom: 0.875 * Theme.rem;
+        padding-left: 1.125 * Theme.rem;
+        padding-right: 1.125 * Theme.rem;
         spacing: 0.75 * Theme.rem;
         alignment: start;
 
@@ -112,52 +197,61 @@ component OverviewPane inherits ScrollView {
             spacing: Theme.rem;
             VerticalLayout {
                 horizontal-stretch: 1;
-                Text { text: HostUi.title; color: Theme.fg; font-weight: 600; font-size: Theme.font-size * 1.15; overflow: elide; }
-                Text { text: HostUi.uri; color: Theme.muted; overflow: elide; }
+                Text { text: HostUi.title; color: Theme.fg; font-weight: 600; font-size: 0.875 * Theme.rem; overflow: elide; }
+                Small { text: HostUi.uri; overflow: elide; }
             }
-            Text { text: @tr("overview_refresh" => "Refresh every"); color: Theme.muted; vertical-alignment: center; }
-            Segmented {
-                accessible-name: @tr("overview_refresh" => "Refresh every");
-                labels: ["2s", "5s", "10s", @tr("overview_pause" => "Pause")];
-                current: HostUi.interval == 2000 ? 0 : HostUi.interval == 5000 ? 1 : HostUi.interval == 10000 ? 2 : 3;
-                choose(i) => { HostUi.set-interval(i == 0 ? 2000 : i == 1 ? 5000 : i == 2 ? 10000 : 0); }
+            VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: start;
+                Pills {
+                    framed: true;
+                    hint: @tr("overview_refresh" => "Refresh every");
+                    labels: ["2s", "5s", "10s", @tr("overview_pause" => "Pause")];
+                    current: HostUi.interval == 2000 ? 0 : HostUi.interval == 5000 ? 1 : HostUi.interval == 10000 ? 2 : 3;
+                    choose(i) => { HostUi.set-interval(i == 0 ? 2000 : i == 1 ? 5000 : i == 2 ? 10000 : 0); }
+                }
             }
         }
 
+        // `.health`: panel card, dot and sentence tinted by tone.
         Rectangle {
-            background: HostUi.tone == 0 ? Theme.ok-bg : HostUi.tone == 1 ? Theme.warn-bg : Theme.error-bg;
-            border-radius: Theme.radius;
+            background: Theme.panel;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.border;
             accessible-role: text;
             accessible-label: health-text.text;
             HorizontalLayout {
-                padding: 0.5 * Theme.rem;
+                padding-top: 0.5 * Theme.rem;
+                padding-bottom: 0.5 * Theme.rem;
+                padding-left: 0.75 * Theme.rem;
+                padding-right: 0.75 * Theme.rem;
                 spacing: 0.5 * Theme.rem;
                 Rectangle {
-                    width: 0.625 * Theme.rem;
+                    width: 0.5 * Theme.rem;
                     height: self.width;
                     y: (parent.height - self.height) / 2;
                     border-radius: self.width / 2;
-                    background: HostUi.tone == 0 ? Theme.ok-fg : HostUi.tone == 1 ? Theme.warn-fg : Theme.error;
+                    background: HostUi.tone == 0 ? Theme.ok-fg : HostUi.tone == 1 ? Theme.warn : Theme.error;
                 }
                 health-text := Text {
                     text: (HostUi.tone == 0 ? "" : "⚠ ") + Messages.text(HostUi.health)
                         + (HostUi.interval == 0 ? " · " + @tr("overview_paused" => "Paused") : "");
-                    color: Theme.fg;
+                    color: HostUi.tone == 0 ? Theme.fg : HostUi.tone == 1 ? Theme.warn-fg : Theme.error;
+                    font-weight: 500;
                     vertical-alignment: center;
                 }
-                Text {
+                Small {
                     horizontal-stretch: 1;
                     horizontal-alignment: right;
                     text: HostUi.facts + (HostUi.uptime == "" ? "" : (HostUi.facts == "" ? "" : " · ") + @tr("overview_uptime" => "up {0}", HostUi.uptime));
-                    color: Theme.muted;
-                    vertical-alignment: center;
                     overflow: elide;
                 }
             }
         }
 
         HorizontalLayout {
-            spacing: 0.75 * Theme.rem;
+            spacing: 0.625 * Theme.rem;
             MetricTile {
                 label: @tr("overview_tile_ops" => "Ops/s");
                 value: HostUi.ops-value;
@@ -195,92 +289,128 @@ component OverviewPane inherits ScrollView {
             }
         }
 
-        Section {
-            title: @tr("overview_slow_title" => "Running slow");
-            HorizontalLayout {
-                spacing: 0.5 * Theme.rem;
-                Text { text: @tr("overview_slow_title" => "Running slow"); color: Theme.fg; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-                Text { text: @tr("overview_slow_threshold" => "Longer than"); color: Theme.muted; vertical-alignment: center; }
-                Segmented {
-                    accessible-name: @tr("overview_slow_threshold" => "Longer than");
-                    labels: ["1s", "5s", "30s"];
-                    current: HostUi.threshold == 1 ? 0 : HostUi.threshold == 5 ? 1 : 2;
-                    choose(i) => { HostUi.set-threshold(i == 0 ? 1 : i == 1 ? 5 : 30); }
-                }
-            }
-            if HostUi.slow.length == 0: Text {
-                text: @tr("overview_slow_empty" => "Nothing running longer than {0}s", HostUi.threshold);
-                color: Theme.muted;
-            }
-            for o[i] in HostUi.slow: HorizontalLayout {
-                spacing: 0.75 * Theme.rem;
-                accessible-role: list-item;
-                accessible-label: o.opid;
-                Text { width: 3.5 * Theme.rem; text: o.secs + "s"; color: Theme.warn-fg; }
-                Text { width: 5 * Theme.rem; text: o.op; color: Theme.fg; }
-                Text { horizontal-stretch: 1; text: o.ns == "" ? "—" : o.ns; color: Theme.fg; overflow: elide; }
-                Text { width: 10 * Theme.rem; text: o.who == "" ? "—" : o.who; color: Theme.muted; overflow: elide; }
-                if !HostUi.read-only: Button {
-                    text: @tr("current_ops_kill" => "Kill");
-                    clicked => { HostUi.kill-slow(i); }
-                }
-            }
-        }
-
-        if HostUi.profiler-shown: Section {
-            title: @tr("overview_profiler_title" => "Recent slow queries (profiler)");
-            Text { text: @tr("overview_profiler_title" => "Recent slow queries (profiler)"); color: Theme.fg; font-weight: 600; }
-            if HostUi.profiler-off: VerticalLayout {
-                spacing: 0.375 * Theme.rem;
-                Text { text: @tr("overview_profiler_off" => "Profiler is off — only running operations are shown."); color: Theme.muted; wrap: word-wrap; }
-                Text { text: @tr("overview_profiler_hint" => "To record finished slow queries, run in the database:"); color: Theme.muted; wrap: word-wrap; }
-                HorizontalLayout {
-                    spacing: 0.5 * Theme.rem;
-                    Text { text: root.snippet; color: Theme.fg; vertical-alignment: center; }
-                    Button {
-                        text: @tr("overview_profiler_copy" => "Copy");
-                        clicked => {
-                            clip.text = root.snippet;
-                            clip.select-all();
-                            clip.copy();
-                            clip.text = "";
+        // `.lists`: slow ops and the profiler side by side, each as tall as its content.
+        HorizontalLayout {
+            spacing: 0.625 * Theme.rem;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                Card {
+                    accessible-role: groupbox;
+                    accessible-label: @tr("overview_slow_title" => "Running slow");
+                    HorizontalLayout {
+                        spacing: 0.5 * Theme.rem;
+                        Text { text: @tr("overview_slow_title" => "Running slow"); color: Theme.fg; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+                        Pills {
+                            hint: @tr("overview_slow_threshold" => "Longer than");
+                            labels: ["1s", "5s", "30s"];
+                            font-size: 0.6875 * Theme.rem;
+                            pad: 0.375 * Theme.rem;
+                            current: HostUi.threshold == 1 ? 0 : HostUi.threshold == 5 ? 1 : 2;
+                            choose(i) => { HostUi.set-threshold(i == 0 ? 1 : i == 1 ? 5 : 30); }
+                        }
+                    }
+                    Rectangle { height: 0.25 * Theme.rem; }
+                    if HostUi.slow.length == 0: Small {
+                        height: 2 * Theme.rem;
+                        text: @tr("overview_slow_empty" => "Nothing running longer than {0}s", HostUi.threshold);
+                    }
+                    for o[i] in HostUi.slow: HorizontalLayout {
+                        height: 1.75 * Theme.rem;
+                        padding-left: 0.375 * Theme.rem;
+                        padding-right: 0.375 * Theme.rem;
+                        spacing: 0.5 * Theme.rem;
+                        accessible-role: list-item;
+                        accessible-label: o.opid;
+                        Small { width: 3 * Theme.rem; text: o.secs + "s"; color: Theme.warn-fg; font-weight: 600; }
+                        Small { width: 4.5 * Theme.rem; text: o.op; }
+                        Small { horizontal-stretch: 1; text: o.ns == "" ? "—" : o.ns; color: Theme.fg; font-family: Theme.mono; overflow: elide; }
+                        Small { width: 8 * Theme.rem; text: o.who == "" ? "—" : o.who; overflow: elide; }
+                        if !HostUi.read-only: VerticalLayout {
+                            alignment: center;
+                            SmallButton {
+                                text: @tr("current_ops_kill" => "Kill");
+                                fg: Theme.error;
+                                clicked => { HostUi.kill-slow(i); }
+                            }
                         }
                     }
                 }
             }
-            if !HostUi.profiler-off && HostUi.profiler.length == 0: Text {
-                text: @tr("overview_profiler_empty" => "No slow queries recorded yet");
-                color: Theme.muted;
-            }
-            for e in HostUi.profiler: HorizontalLayout {
-                spacing: 0.75 * Theme.rem;
-                Text { width: 5 * Theme.rem; text: e.ms + " ms"; color: Theme.warn-fg; }
-                Text { width: 5 * Theme.rem; text: e.op; color: Theme.fg; }
-                Text { horizontal-stretch: 1; text: e.ns; color: Theme.fg; overflow: elide; }
-                Text { width: 10 * Theme.rem; text: e.plan; color: Theme.muted; overflow: elide; }
-                Text { width: 6 * Theme.rem; text: e.at; color: Theme.muted; }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                if HostUi.profiler-shown: Card {
+                    accessible-role: groupbox;
+                    accessible-label: @tr("overview_profiler_title" => "Recent slow queries (profiler)");
+                    Text { text: @tr("overview_profiler_title" => "Recent slow queries (profiler)"); color: Theme.fg; font-weight: 600; }
+                    Rectangle { height: 0.25 * Theme.rem; }
+                    if HostUi.profiler-off: VerticalLayout {
+                        spacing: 0.25 * Theme.rem;
+                        Small { text: @tr("overview_profiler_off" => "Profiler is off — only running operations are shown."); color: Theme.fg; wrap: word-wrap; }
+                        Small { text: @tr("overview_profiler_hint" => "To record finished slow queries, run in the database:"); wrap: word-wrap; }
+                        Rectangle {
+                            background: Theme.bg;
+                            border-radius: Theme.radius;
+                            HorizontalLayout {
+                                padding-top: 0.375 * Theme.rem;
+                                padding-bottom: 0.375 * Theme.rem;
+                                padding-left: 0.5 * Theme.rem;
+                                padding-right: 0.5 * Theme.rem;
+                                spacing: 0.5 * Theme.rem;
+                                Small { horizontal-stretch: 1; text: root.snippet; color: Theme.fg; font-family: Theme.mono; overflow: elide; }
+                                SmallButton {
+                                    text: @tr("overview_profiler_copy" => "Copy");
+                                    h: 1.5 * Theme.rem;
+                                    clicked => {
+                                        clip.text = root.snippet;
+                                        clip.select-all();
+                                        clip.copy();
+                                        clip.text = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !HostUi.profiler-off && HostUi.profiler.length == 0: Small {
+                        text: @tr("overview_profiler_empty" => "No slow queries recorded yet");
+                    }
+                    for e in HostUi.profiler: HorizontalLayout {
+                        height: 1.5 * Theme.rem;
+                        padding-left: 0.375 * Theme.rem;
+                        padding-right: 0.375 * Theme.rem;
+                        spacing: 0.5 * Theme.rem;
+                        Small { width: 4.5 * Theme.rem; text: e.ms + " ms"; color: Theme.warn-fg; font-weight: 600; }
+                        Small { width: 4.5 * Theme.rem; text: e.op; }
+                        Small { horizontal-stretch: 1; text: e.ns; color: Theme.fg; font-family: Theme.mono; overflow: elide; }
+                        Small { width: 7 * Theme.rem; text: e.plan; overflow: elide; }
+                        Small { text: e.at; }
+                    }
+                }
             }
         }
 
-        Section {
-            title: @tr("overview_details" => "Details");
+        // `<details>`: a muted summary line, the serverStatus tables below.
+        VerticalLayout {
+            spacing: 0.5 * Theme.rem;
+            accessible-role: groupbox;
+            accessible-label: @tr("overview_details" => "Details");
             HorizontalLayout {
                 spacing: 0.5 * Theme.rem;
+                alignment: start;
                 Rectangle {
-                    horizontal-stretch: 1;
+                    width: d-text.x + d-text.preferred-width;
+                    height: 1.5 * Theme.rem;
                     accessible-role: button;
                     accessible-label: @tr("overview_details" => "Details");
                     accessible-expandable: true;
                     accessible-expanded: root.details-open;
                     accessible-action-default => { root.details-open = !root.details-open; }
-                    HorizontalLayout {
-                        spacing: 0.375 * Theme.rem;
-                        Text { text: root.details-open ? "▾" : "▸"; color: Theme.muted; }
-                        Text { text: @tr("overview_details" => "Details"); color: Theme.fg; font-weight: 600; horizontal-stretch: 1; }
-                    }
-                    TouchArea { clicked => { root.details-open = !root.details-open; } }
+                    d-arrow := Small { x: 0; width: self.preferred-width; text: root.details-open ? "▾" : "▸"; }
+                    d-text := Small { x: d-arrow.preferred-width + 0.375 * Theme.rem; width: self.preferred-width; text: @tr("overview_details" => "Details"); }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.details-open = !root.details-open; } }
                 }
-                if root.details-open: Button {
+                if root.details-open: BarButton {
                     text: @tr("topology_refresh" => "Refresh");
                     enabled: !HostUi.details-loading;
                     clicked => { HostUi.refresh-details(); }
@@ -289,7 +419,7 @@ component OverviewPane inherits ScrollView {
             if root.details-open && HostUi.details-error.key + HostUi.details-error.arg != "": ErrorStrip { text: Messages.text(HostUi.details-error); }
             if root.details-open && HostUi.details-loading && HostUi.details.length == 0: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
             if root.details-open: KvTable { rows: HostUi.details; }
-            if root.details-open && HostUi.opcounters.length > 0: Text { text: @tr("host_tab_opcounters" => "opcounters"); color: Theme.muted; font-weight: 600; }
+            if root.details-open && HostUi.opcounters.length > 0: Text { text: @tr("host_tab_opcounters" => "opcounters"); color: Theme.subtext1; font-weight: 600; }
             if root.details-open: KvTable { rows: HostUi.opcounters; }
         }
     }
@@ -298,13 +428,20 @@ component OverviewPane inherits ScrollView {
     clip := TextInput { width: 0; height: 0; visible: false; }
 }
 
-component OpsPane inherits VerticalLayout {
-    padding: Theme.rem;
+// 0.6.0 `.currentops` / `.topology`: panel, 0.875rem 1.125rem, `.bar` 1.5rem buttons.
+component PanelPane inherits VerticalLayout {
+    padding-top: 0.875 * Theme.rem;
+    padding-bottom: 0.875 * Theme.rem;
+    padding-left: 1.125 * Theme.rem;
+    padding-right: 1.125 * Theme.rem;
     spacing: 0.625 * Theme.rem;
+}
+
+component OpsPane inherits PanelPane {
     HorizontalLayout {
         spacing: 0.625 * Theme.rem;
         alignment: start;
-        Button {
+        BarButton {
             text: @tr("current_ops_refresh" => "Refresh");
             enabled: !HostUi.ops-loading;
             clicked => { HostUi.refresh-ops(); }
@@ -327,7 +464,10 @@ component OpsPane inherits VerticalLayout {
             @tr("current_ops_col_client" => "client"),
             @tr("current_ops_col_app" => "app"),
         ];
-        widths: [7, 6, 6, 0, 10, 10];
+        look: TableLook.grid;
+        // Column shares of the 0.6.0 auto layout (ref 28b).
+        widths: [6.75, 11, 8.5, 0, 16.5, 5];
+        actions-width: 4.25 * Theme.rem;
         rows: HostUi.ops;
         badge-text: @tr("current_ops_you" => "you");
         badge-column: 5;
@@ -337,13 +477,11 @@ component OpsPane inherits VerticalLayout {
     }
 }
 
-component TopologyPane inherits VerticalLayout {
-    padding: Theme.rem;
-    spacing: 0.625 * Theme.rem;
+component TopologyPane inherits PanelPane {
     HorizontalLayout {
         spacing: 0.625 * Theme.rem;
         alignment: start;
-        Button {
+        BarButton {
             text: @tr("topology_refresh" => "Refresh");
             enabled: !HostUi.topo-loading;
             clicked => { HostUi.refresh-topology(); }
@@ -363,7 +501,7 @@ component TopologyPane inherits VerticalLayout {
     }
     if HostUi.topo-kind == "mongos": Text {
         text: HostUi.topo-balancer == "" ? @tr("topology_balancer_unknown" => "Balancer status unavailable.") : @tr("topology_balancer_mode" => "Balancer: {0}", HostUi.topo-balancer);
-        color: Theme.muted;
+        color: Theme.overlay2;
     }
     if HostUi.topo-kind == "replicaSet": ServerTable {
         vertical-stretch: 1;
@@ -376,7 +514,9 @@ component TopologyPane inherits VerticalLayout {
             @tr("topology_col_optime" => "optime"),
             @tr("topology_col_ping" => "ping (ms)"),
         ];
-        widths: [0, 7, 5, 6, 12, 5];
+        look: TableLook.grid;
+        // Ref 28c.
+        widths: [0, 8, 6.25, 8.75, 22.25, 8.25];
         rows: HostUi.topo-rows;
         badge-text: @tr("topology_self" => "you");
     }
@@ -384,37 +524,21 @@ component TopologyPane inherits VerticalLayout {
         vertical-stretch: 1;
         accessible-name: @tr("host_tab_topology" => "Topology");
         columns: [@tr("topology_col_shard" => "shard"), @tr("topology_col_host" => "host"), @tr("topology_col_draining" => "draining")];
+        look: TableLook.grid;
         widths: [10, 0, 6];
         rows: HostUi.topo-rows;
     }
     if HostUi.topo-kind != "replicaSet" && HostUi.topo-kind != "mongos": Rectangle { vertical-stretch: 1; }
 }
 
+// The section is picked in the panel header (ViewSwitcher, 0.6.0 AppShell).
 export component HostView inherits VerticalLayout {
-    Rectangle {
-        height: 2.5 * Theme.rem;
-        background: Theme.app-bg;
-        HorizontalLayout {
-            padding-left: Theme.rem;
-            padding-top: 0.5 * Theme.rem;
-            padding-bottom: 0.5 * Theme.rem;
-            alignment: start;
-            Segmented {
-                accessible-name: @tr("nav_overview" => "Overview");
-                labels: [
-                    @tr("host_view_overview" => "Overview"),
-                    @tr("host_tab_current_ops" => "Current Operations"),
-                    @tr("host_tab_topology" => "Topology"),
-                    @tr("users_roles_toggle_users" => "Users"),
-                    @tr("users_roles_toggle_roles" => "Roles"),
-                ];
-                current: HostUi.section == "ops" ? 1 : HostUi.section == "topology" ? 2 : HostUi.section == "users" ? 3 : HostUi.section == "roles" ? 4 : 0;
-                choose(i) => { HostUi.set-section(i == 1 ? "ops" : i == 2 ? "topology" : i == 3 ? "users" : i == 4 ? "roles" : "overview"); }
-            }
-        }
-        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    // The overview sits on `--bg`, its cards on the panel.
+    if HostUi.section == "overview": Rectangle {
+        vertical-stretch: 1;
+        background: Theme.bg;
+        OverviewPane { }
     }
-    if HostUi.section == "overview": OverviewPane { vertical-stretch: 1; }
     if HostUi.section == "ops": OpsPane { vertical-stretch: 1; }
     if HostUi.section == "topology": TopologyPane { vertical-stretch: 1; }
     if HostUi.section == "users": UsersPane { vertical-stretch: 1; }

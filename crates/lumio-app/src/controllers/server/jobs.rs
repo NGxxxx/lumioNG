@@ -35,6 +35,7 @@ struct State {
 pub struct Jobs {
     b: Bridge,
     st: Mutex<State>,
+    on_change: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 /// Which finished jobs to drop at `now`.
@@ -44,7 +45,7 @@ pub fn expired(finished: Option<Instant>, now: Instant) -> bool {
 
 impl Jobs {
     pub fn new(b: Bridge) -> Arc<Jobs> {
-        Arc::new(Jobs { b, st: Mutex::new(State::default()) })
+        Arc::new(Jobs { b, st: Mutex::new(State::default()), on_change: std::sync::OnceLock::new() })
     }
 
     pub fn wire(self: &Arc<Self>, ui: &AppWindow) {
@@ -68,6 +69,16 @@ impl Jobs {
             }
             me.b.with_ui(|ui| me.push(ui));
         });
+    }
+
+    /// Called after every push (the jobs list changed); starts / stops the server tick.
+    pub fn set_on_change(&self, f: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_change.set(Box::new(f));
+    }
+
+    /// Listed jobs, running or finished and awaiting expiry.
+    pub fn len(&self) -> usize {
+        lock(&self.st).jobs.len()
     }
 
     /// How many jobs are still running (quit / disconnect confirmations).
@@ -140,6 +151,10 @@ impl Jobs {
             g.set_jobs_open(false);
         }
         g.set_jobs(ModelRc::new(VecModel::from(rows)));
+        drop(st);
+        if let Some(f) = self.on_change.get() {
+            f();
+        }
     }
 }
 

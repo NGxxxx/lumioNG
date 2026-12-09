@@ -1,7 +1,6 @@
-//! Query tabs (port of `QueryTab.svelte` and its stores). They have their own strip (ruling 23): a
-//! shown query tab covers the content; showing a collection or server tab calls
-//! `QueryUi.deactivate`. Each tab is bound to the session it was opened on and has its own database
-//! picker. Per-tab editors and result grids are `Rc` widgets in thread-local registries (`editor`,
+//! Query work tabs (port of `QueryTab.svelte` and its stores). `Nav` owns their ids, order and which
+//! one is shown (`show`); this keeps each tab's state. Each tab is bound to the session it was opened
+//! on and has its own database picker. Per-tab editors and result grids are `Rc` widgets in thread-local registries (`editor`,
 //! `grid`); everything else lives here behind a mutex so async completions can come back through
 //! `Bridge::run`. Submodules: `run`, `results`, `explain_ui`, `library_ui`, `builder`.
 
@@ -35,7 +34,6 @@ use lumio_domain::paging::page_count;
 use lumio_domain::query_statement::{aggregate_template, method_head_at};
 use lumio_domain::query_templates::{query_templates, template_insertion};
 use lumio_domain::query_tree::folder_options;
-use lumio_domain::queryseq::next_query_seq;
 use lumio_domain::script_outcome::{next_result_view, DisplayMode, ResultViewMode};
 use lumio_editor::editor::HostCommand;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -43,12 +41,10 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::bridge::{lock, Bridge};
 use crate::controllers::collection_tabs::DEPTH_KEY;
 use crate::controllers::now_ms;
-use crate::controllers::server::active_after_close;
 use crate::controllers::sessions::{parse_color, Sessions};
-use crate::controllers::shell::SAVED_QUERIES_OPEN_PREF_KEY as SAVED_OPEN_KEY;
 use crate::msg::{msg, raw};
 use crate::prefs::Prefs;
-use crate::{AppWindow, ConsoleRow, Msg, QueryTabItem, QueryUi, ServerUi};
+use crate::{AppWindow, ConsoleRow, Msg, QueryUi};
 
 use outcome::Recipe;
 
@@ -191,6 +187,10 @@ pub struct Tab {
     search_invalid: bool,
     has_selection: bool,
     can_builder: bool,
+    /// The bottom pane shows the Command log tab (else Result), and is collapsed (0.6.0 `bottomTab` /
+    /// `bottomCollapsed`).
+    bottom_log: bool,
+    bottom_collapsed: bool,
     builder: builder::Builder,
     /// The run's own result while a builder preview replaces it.
     preview_stash: Option<ResultSnapshot>,
@@ -204,6 +204,12 @@ impl Tab {
     fn mode(&self) -> DisplayMode {
         self.result.mode.unwrap_or(DisplayMode::None)
     }
+
+    /// Run / Explain bring the Result tab back and expand the pane (0.6.0 `runQuery`).
+    fn show_result(&mut self) {
+        self.bottom_log = false;
+        self.bottom_collapsed = false;
+    }
 }
 
 /// A run waiting for the destructive / critical confirmation.
@@ -213,6 +219,16 @@ struct Pending {
     session: String,
     db: String,
     script: String,
+}
+
+/// A run waiting for "Switch session before running?" (0.6.0 `pendingSessionSwitch`).
+#[derive(Debug, Clone)]
+struct PendingSwitch {
+    tab: u64,
+    to: String,
+    script: String,
+    /// An Explain asked for it (retried as Explain, not as a run of `script`).
+    explain: bool,
 }
 
 /// Which kind of text to run.
@@ -245,14 +261,15 @@ struct LibState {
 #[derive(Default)]
 struct State {
     tabs: Vec<Tab>,
-    active: Option<usize>,
-    next_id: u64,
+    /// The tab on screen (its work tab id).
+    shown: Option<u64>,
     dialog: String,
     dialog_text: String,
     /// Second argument of the dialog message ("" = none).
     dialog_text2: String,
     dialog_prod: bool,
     pending: Option<Pending>,
+    pending_switch: Option<PendingSwitch>,
     /// History "Load" waiting for "Replace?": (tab, script).
     replace_with: Option<(u64, String)>,
     /// The tab the Save dialog saves.
@@ -261,7 +278,6 @@ struct State {
     name_target: Option<(String, Option<u32>)>,
     delete_target: Option<u32>,
     history_open: bool,
-    saved_open: bool,
     history_query: String,
     history_this_tab: bool,
     history_errors: bool,
@@ -292,23 +308,42 @@ pub struct QueryTabs {
     /// Document form / export screens and the collection tabs (delete confirmation, open a tab).
     links: std::sync::OnceLock<(Arc<crate::controllers::docs::Docs>, Arc<crate::controllers::collection_tabs::CollectionTabs>)>,
     log: Mutex<Option<LogHook>>,
+    nav: std::sync::OnceLock<std::sync::Weak<crate::controllers::nav_ctl::Nav>>,
 }
 
 impl QueryTabs {
     pub fn new(b: Bridge, sessions: Arc<Sessions>, prefs: Arc<Prefs>) -> Arc<QueryTabs> {
         let history = history::History::load(&prefs, now_ms());
-        let saved_open = crate::controllers::shell::saved_queries_open(prefs.get(SAVED_OPEN_KEY).as_deref());
         Arc::new(QueryTabs {
             b,
             sessions,
             prefs,
-            st: Mutex::new(State { saved_open, ..State::default() }),
+            st: Mutex::new(State::default()),
             lib: Mutex::new(LibState::default()),
             history,
             fields: Mutex::new(FieldCache::default()),
             links: std::sync::OnceLock::new(),
             log: Mutex::new(None),
+            nav: std::sync::OnceLock::new(),
         })
+    }
+
+    pub fn set_nav(&self, nav: std::sync::Weak<crate::controllers::nav_ctl::Nav>) {
+        let _ = self.nav.set(nav);
+    }
+
+    pub(crate) fn nav(&self) -> Option<Arc<crate::controllers::nav_ctl::Nav>> {
+        self.nav.get().and_then(std::sync::Weak::upgrade)
+    }
+
+    /// A new Query tab through `Nav` (it owns the work tab ids and order).
+    pub(crate) fn open_through_nav(&self, session: &str, db: &str, statement: &str, saved_id: Option<u32>) -> Option<u64> {
+        self.nav()?.open_query(Some(session), Some(db), statement, saved_id)
+    }
+
+    /// The saved query's library name, while it exists.
+    pub fn saved_name(&self, id: u32) -> Option<String> {
+        library::query_name(&lock(&self.lib).nodes, id)
     }
 
     /// Links the document form / export screens and the collection tabs (row menu, drawer, delete).
@@ -336,15 +371,11 @@ impl QueryTabs {
                 g.$setter(move |$($arg),*| $body);
             }};
         }
-        on!(on_select, |me, i| me.select(i.max(0) as usize));
-        on!(on_close, |me, i| me.close(i.max(0) as usize));
-        on!(on_deactivate, |me| me.deactivate());
         on!(on_command, |me, c| me.command(c.as_str()));
         on!(on_sidebar_new, |me, i| me.sidebar_new(i.max(0) as usize));
-        on!(on_set_db, |me, d| me.set_db(d.as_str()));
-        on!(on_run, |me| me.run(RunKind::All));
-        on!(on_run_selection, |me| me.run(RunKind::Selection));
-        on!(on_run_statement, |me| me.run(RunKind::Statement));
+        on!(on_run, |me| me.run_shown(RunKind::All));
+        on!(on_run_selection, |me| me.run_shown(RunKind::Selection));
+        on!(on_run_statement, |me| me.run_shown(RunKind::Statement));
         on!(on_cancel, |me| me.cancel());
         on!(on_explain, |me| me.explain());
         on!(on_save, |me| me.save());
@@ -353,6 +384,7 @@ impl QueryTabs {
         on!(on_set_mode, |me, m| me.set_mode(m.as_str()));
         on!(on_editor_height_changed, |me, h| me.prefs.set(EDITOR_H_KEY, &if h > 0.0 { format!("{}", h.round() as i64) } else { String::new() }));
         on!(on_set_view, |me, v| me.set_view(v.as_str()));
+        on!(on_set_bottom, |me, v| me.with_active(|t| t.bottom_log = v.as_str() == "log"));
         on!(on_preview_back, |me| me.clear_preview());
         on!(on_page_to, |me, p| me.page_to(p.max(1) as usize));
         on!(on_search_changed, |me, t| me.set_search(t.as_str()));
@@ -398,10 +430,6 @@ impl QueryTabs {
         on!(on_saved_click, |me, id| me.saved_click(id.max(0) as u32));
         on!(on_saved_action, |me, id, a| me.saved_action(u32::try_from(id).ok(), a.as_str()));
         on!(on_saved_move, |me, id, row| me.saved_move(id.max(0) as u32, row));
-        on!(on_saved_close, |me| {
-            me.set_saved_open(false);
-            me.refresh();
-        });
         self.wire_builder(ui);
         self.push_settings(ui);
         self.load_library();
@@ -457,14 +485,11 @@ impl QueryTabs {
 
     // ---- tabs ------------------------------------------------------------------------------
 
-    /// Opens a new query tab on `session` with `statement`. UI thread only. Returns its id.
-    pub fn open(self: &Arc<Self>, session: &str, db: &str, statement: &str, saved_id: Option<u32>) -> u64 {
-        let id = {
+    /// Creates the state of work tab `id` (`seq` = its "Query #n") on `session` with `statement` and
+    /// shows it. Called by `Nav::open_query`. UI thread only.
+    pub fn open(self: &Arc<Self>, id: u64, seq: u32, session: &str, db: &str, statement: &str, saved_id: Option<u32>) {
+        {
             let mut st = lock(&self.st);
-            st.next_id += 1;
-            let id = st.next_id;
-            let used: Vec<u32> = st.tabs.iter().map(|t| t.seq).collect();
-            let seq = next_query_seq(&used);
             st.tabs.push(Tab {
                 id,
                 seq,
@@ -486,21 +511,22 @@ impl QueryTabs {
                 search_invalid: false,
                 has_selection: false,
                 can_builder: is_aggregate(statement),
+                bottom_log: false,
+                bottom_collapsed: false,
                 builder: builder::Builder::default(),
                 preview_stash: None,
                 preview: None,
                 peek: crate::controllers::peek::PeekState::default(),
             });
-            st.active = Some(st.tabs.len() - 1);
-            id
-        };
+            st.shown = Some(id);
+        }
         if let Some(ui) = self.b.ui.upgrade() {
             let me = self.clone();
             let on_change = move |text_changed: bool| me.editor_changed(id, text_changed);
             let me = self.clone();
             let on_host = move |c: HostCommand| match c {
-                HostCommand::Run => me.run(RunKind::All),
-                HostCommand::RunSelection => me.run(RunKind::Selection),
+                HostCommand::Run => me.run_shown(RunKind::All),
+                HostCommand::RunSelection => me.run_shown(RunKind::Selection),
                 HostCommand::Explain => me.explain(),
                 HostCommand::Format => me.format(id),
             };
@@ -510,10 +536,43 @@ impl QueryTabs {
             editor::create(&ui, id, statement, on_change, on_host, src);
             let me = self.clone();
             grid::create(&ui, id, self.depth(), move |v, a| me.grid_action(id, v, a));
-            ui.global::<ServerUi>().invoke_deactivate();
         }
         self.refresh();
-        id
+    }
+
+    /// The work tab on screen (`None`: no query tab shown).
+    pub fn show(self: &Arc<Self>, id: Option<u64>) {
+        let changed = {
+            let mut st = lock(&self.st);
+            let changed = st.shown != id;
+            st.shown = id;
+            changed
+        };
+        if changed {
+            self.refresh();
+        } else if let Some(id) = id {
+            // Unchanged tab: only its database label can have moved (focused session / selection).
+            let db = self.current_db(id);
+            self.b.with_ui(|ui| ui.global::<QueryUi>().set_db_label(db.into()));
+        }
+    }
+
+    /// Releases work tab `id` (its editor and result grids).
+    pub fn close_id(self: &Arc<Self>, id: u64) {
+        let found = {
+            let mut st = lock(&self.st);
+            let before = st.tabs.len();
+            st.tabs.retain(|t| t.id != id);
+            if st.shown == Some(id) {
+                st.shown = None;
+            }
+            before != st.tabs.len()
+        };
+        if found {
+            editor::remove(id);
+            grid::remove(id);
+            self.refresh();
+        }
     }
 
     /// The open tabs in strip order with the shown one (workspace snapshot). UI thread only (the
@@ -521,37 +580,26 @@ impl QueryTabs {
     pub fn open_tabs(&self) -> (Vec<OpenQueryTab>, Option<usize>) {
         let (tabs, active): (Vec<(u64, String, String)>, Option<usize>) = {
             let st = lock(&self.st);
-            (st.tabs.iter().map(|t| (t.id, t.session.clone(), t.db.clone())).collect(), st.active)
+            (st.tabs.iter().map(|t| (t.id, t.session.clone(), t.db.clone())).collect(), st.shown.and_then(|id| st.tabs.iter().position(|t| t.id == id)))
         };
         (tabs.into_iter().map(|(id, session, db)| (session, db, editor::text(id))).collect(), active)
     }
 
-    /// Workspace restore: reopens a query tab with its script (not run). A missing database takes
-    /// the session's first user database, like a new tab.
-    pub fn restore(self: &Arc<Self>, session: &str, db: Option<&str>, script: &str) -> u64 {
-        let db = db.filter(|d| !d.is_empty()).map_or_else(|| self.default_db(session), String::from);
-        self.open(session, &db, script, None)
-    }
-
-    /// Shows the last open tab of `session` holding `script` (0.6.0 `activate` of a restored tab).
-    pub fn show_restored(self: &Arc<Self>, session: &str, script: &str) {
-        let ids: Vec<(usize, u64)> = {
-            let st = lock(&self.st);
-            st.tabs.iter().enumerate().filter(|(_, t)| t.session == session).map(|(i, t)| (i, t.id)).collect()
-        };
-        if let Some((i, _)) = ids.into_iter().rev().find(|(_, id)| editor::text(*id) == script) {
-            self.select(i);
-        }
+    /// The last open tab of `session` holding `script` (workspace restore finds the tab it reopened).
+    /// UI thread only.
+    pub fn find_by_script(&self, session: &str, script: &str) -> Option<u64> {
+        let ids: Vec<u64> = lock(&self.st).tabs.iter().filter(|t| t.session == session).map(|t| t.id).collect();
+        ids.into_iter().rev().find(|id| editor::text(*id) == script)
     }
 
     /// "New aggregate…" / "New aggregate query": `db.getCollection("<coll>").aggregate([...])`.
-    pub fn open_new(self: &Arc<Self>, session: &str, db: &str, coll: &str) -> u64 {
+    pub fn open_new(self: &Arc<Self>, session: &str, db: &str, coll: &str) -> Option<u64> {
         let db = if db.is_empty() { self.default_db(session) } else { db.to_string() };
-        self.open(session, &db, &aggregate_template(coll), None)
+        self.open_through_nav(session, &db, &aggregate_template(coll), None)
     }
 
     /// The first user database of `session` (system databases last), "" when none is known.
-    fn default_db(&self, session: &str) -> String {
+    pub fn default_db(&self, session: &str) -> String {
         let dbs = self.sessions.databases(session);
         dbs.iter().find(|d| !matches!(d.as_str(), "admin" | "local" | "config")).or(dbs.first()).cloned().unwrap_or_default()
     }
@@ -565,16 +613,15 @@ impl QueryTabs {
     /// Menu bar / palette entries.
     pub fn command(self: &Arc<Self>, cmd: &str) {
         match cmd {
-            "new" => match self.sessions.active_session() {
-                Some(s) => {
-                    self.open_new(&s.id, "", "");
+            "new" => {
+                if let Some(nav) = self.nav() {
+                    nav.new_query();
                 }
-                None => self.b.with_ui(|ui| ui.global::<crate::ConnUi>().set_manager_open(true)),
-            },
+            }
             "compat" => {
                 self.set_dialog("compat", "", false);
             }
-            "history" | "saved" => {
+            "history" => {
                 let opened = self.active_id().is_none();
                 if opened {
                     match self.sessions.active_session() {
@@ -584,58 +631,22 @@ impl QueryTabs {
                         None => return self.b.with_ui(|ui| ui.global::<crate::ConnUi>().set_manager_open(true)),
                     }
                 }
-                if cmd == "history" {
+                {
                     let mut st = lock(&self.st);
                     st.history_open = !st.history_open;
-                } else {
-                    // A tab opened just for the panel shows it (the saved state may already be open).
-                    let open = opened || !lock(&self.st).saved_open;
-                    self.set_saved_open(open);
                 }
                 self.refresh();
             }
             "save" => self.save(),
+            // View > toggle log while a query tab is shown (0.6.0 `toggleLog`): its bottom pane.
+            "toggle-log" => self.with_active(|t| t.bottom_collapsed = !t.bottom_collapsed),
             _ => {}
-        }
-    }
-
-    fn select(self: &Arc<Self>, i: usize) {
-        {
-            let mut st = lock(&self.st);
-            if i >= st.tabs.len() {
-                return;
-            }
-            st.active = Some(i);
-        }
-        self.b.with_ui(|ui| ui.global::<ServerUi>().invoke_deactivate());
-        self.refresh();
-    }
-
-    pub fn close(self: &Arc<Self>, i: usize) {
-        let closed = {
-            let mut st = lock(&self.st);
-            if i >= st.tabs.len() {
-                return;
-            }
-            let t = st.tabs.remove(i);
-            st.active = active_after_close(st.active, i, st.tabs.len());
-            t
-        };
-        editor::remove(closed.id);
-        grid::remove(closed.id);
-        self.refresh();
-    }
-
-    fn deactivate(self: &Arc<Self>) {
-        let changed = lock(&self.st).active.take().is_some();
-        if changed {
-            self.refresh();
         }
     }
 
     fn active_id(&self) -> Option<u64> {
         let st = lock(&self.st);
-        st.active.and_then(|i| st.tabs.get(i)).map(|t| t.id)
+        st.shown.filter(|id| st.tabs.iter().any(|t| t.id == *id))
     }
 
     /// Runs `f` on tab `id` (if still open).
@@ -710,8 +721,37 @@ impl QueryTabs {
         }
     }
 
-    fn set_db(self: &Arc<Self>, db: &str) {
-        self.with_active(|t| t.db = db.to_string());
+    /// The session the strip shows for tab `id` (the focused one): where its runs are meant to go.
+    fn intended_session(&self, id: u64) -> Option<String> {
+        self.nav()?.work_session(id)
+    }
+
+    /// The database runs go to: the selected one of the session the strip shows (0.6.0 `currentDb`);
+    /// "" when none is selected (r425). Only without `Nav` (unit tests) the tab's own.
+    fn current_db(&self, id: u64) -> String {
+        let nav_db = self.nav().map(|n| n.work_db(id));
+        pick_db(nav_db, || self.with_tab(id, |t| t.db.clone()).unwrap_or_default())
+    }
+
+    /// The switch gate (0.6.0 `guardSessionSwitch`): when `intended` is not the tab's own session, stash the
+    /// retry, ask, and return true (the caller stops).
+    fn gate_switch(self: &Arc<Self>, id: u64, intended: Option<String>, script: String, explain: bool) -> bool {
+        let Some(session) = self.with_tab(id, |t| t.session.clone()) else { return false };
+        let Some(to) = intended.filter(|to| *to != session) else { return false };
+        let labels = (self.session_label(&session), self.session_label(&to));
+        lock(&self.st).pending_switch = Some(PendingSwitch { tab: id, to, script, explain });
+        self.set_dialog2("switch-session", &labels.0, &labels.1, false);
+        true
+    }
+
+    fn session_label(&self, session: &str) -> String {
+        self.sessions.session_info(session).map(|i| i.label).unwrap_or_else(|| session.to_string())
+    }
+
+    /// 0.6.0 `rebindSession`: the tab's runs go to `session` from now on.
+    pub fn rebind_session(self: &Arc<Self>, id: u64, session: &str) {
+        self.with_tab(id, |t| t.session = session.to_string());
+        self.refresh();
     }
 
     fn set_mode(self: &Arc<Self>, mode: &str) {
@@ -795,6 +835,9 @@ impl QueryTabs {
     }
 
     fn dialog_cancel(self: &Arc<Self>) {
+        if lock(&self.st).dialog == "switch-session" {
+            return self.cancel_switch();
+        }
         {
             let mut st = lock(&self.st);
             st.dialog.clear();
@@ -836,6 +879,7 @@ impl QueryTabs {
                     }
                 }
             }
+            "switch-session" => return self.confirm_switch(),
             "replace" => {
                 let r = {
                     let mut st = lock(&self.st);
@@ -883,30 +927,16 @@ impl QueryTabs {
 
     fn push(&self, ui: &AppWindow) {
         let g = ui.global::<QueryUi>();
+        // Nav's lock is taken before ours is held.
+        let shown = lock(&self.st).shown;
+        let nav_db = self.nav().map(|n| shown.and_then(|id| n.work_db(id)));
         let st = lock(&self.st);
-        let items: Vec<QueryTabItem> = st
-            .tabs
-            .iter()
-            .map(|t| {
-                let info = self.sessions.session_info(&t.session);
-                let lib = lock(&self.lib);
-                let saved = t.saved_id.and_then(|s| library::query_name(&lib.nodes, s));
-                let mut title = info.as_ref().map(|i| i.label.clone()).unwrap_or_default();
-                if let Some(n) = saved {
-                    title = if title.is_empty() { n } else { format!("{title} · {n}") };
-                }
-                QueryTabItem { seq: t.seq as i32, title: title.into(), color: info.and_then(|i| parse_color(&i.color)).unwrap_or_default(), running: t.running }
-            })
-            .collect();
-        g.set_tabs(ModelRc::new(VecModel::from(items)));
-        g.set_active(st.active.map_or(-1, |i| i as i32));
         g.set_dialog(st.dialog.as_str().into());
         g.set_dialog_text(st.dialog_text.as_str().into());
         g.set_dialog_text2(st.dialog_text2.as_str().into());
         g.set_dialog_prod(st.dialog_prod);
         g.set_name_mode(st.name_target.as_ref().map(|t| t.0.clone()).unwrap_or_default().into());
         g.set_history_open(st.history_open);
-        g.set_saved_open(st.saved_open);
         // Library panel + save dialog folders.
         {
             let lib = lock(&self.lib);
@@ -922,7 +952,7 @@ impl QueryTabs {
                 g.set_folder_labels(ModelRc::new(VecModel::from(labels)));
             }
         }
-        let tab = st.active.and_then(|i| st.tabs.get(i));
+        let tab = st.shown.and_then(|id| st.tabs.iter().find(|t| t.id == id));
         if st.history_open {
             let list = self.history.entries();
             g.set_history_any(!list.is_empty());
@@ -939,17 +969,14 @@ impl QueryTabs {
         g.set_session_color(info.as_ref().and_then(|i| parse_color(&i.color)).unwrap_or_default());
         g.set_read_only(info.as_ref().is_some_and(|i| i.read_only));
         g.set_session_live(info.as_ref().is_some_and(|i| i.live));
-        let mut dbs = self.sessions.databases(&t.session);
-        if !t.db.is_empty() && !dbs.contains(&t.db) {
-            dbs.insert(0, t.db.clone());
-        }
-        g.set_dbs(ModelRc::new(VecModel::from(dbs.into_iter().map(Into::into).collect::<Vec<slint::SharedString>>())));
-        g.set_db(t.db.as_str().into());
+        g.set_db_label(pick_db(nav_db, || t.db.clone()).into());
         g.set_running(t.running);
         g.set_has_selection(t.has_selection);
         g.set_can_builder(t.can_builder);
         g.set_mode(if t.builder_mode { "builder" } else { "script" }.into());
         g.set_view(t.view.key().into());
+        g.set_bottom_log(t.bottom_log);
+        g.set_bottom_collapsed(t.bottom_collapsed);
         let display = match t.mode() {
             DisplayMode::GridEditable | DisplayMode::GridReadonly => "docs",
             DisplayMode::Value => "value",
@@ -1027,6 +1054,15 @@ pub(crate) fn apply_format(id: u64, src: &str, formatted: &str) -> bool {
     editor::set_text(id, formatted);
     editor::focus(id);
     true
+}
+
+/// The database of a run: with `Nav` its selected one ("" when none, never the tab's own: it may name
+/// a database of another server); without `Nav` the tab's own.
+fn pick_db(nav_db: Option<Option<String>>, own: impl FnOnce() -> String) -> String {
+    match nav_db {
+        Some(db) => db.unwrap_or_default(),
+        None => own(),
+    }
 }
 
 fn is_aggregate(text: &str) -> bool {

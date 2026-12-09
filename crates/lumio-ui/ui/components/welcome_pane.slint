@@ -5,7 +5,8 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi, SavedRow } from "../conn_ui.slint";
 import { EnvBadge, LinkButton, ErrorText } from "../widgets.slint";
-import { ShellUi } from "shell_dialogs.slint";
+import { ShellUi, Kbd } from "shell_dialogs.slint";
+import { AtlasUi, AtlasView } from "../screens/server/tools_view.slint";
 
 component RecentRow inherits Rectangle {
     in property <SavedRow> entry;
@@ -97,11 +98,17 @@ export component WelcomePane inherits VerticalLayout {
 
     HorizontalLayout {
         alignment: start;
+        spacing: Theme.rem;
         LinkButton {
             text: @tr("welcome_new_connection" => "New connection…");
             clicked => { root.new-connection(); }
         }
+        LinkButton {
+            text: @tr("atlas_browser_toggle" => "Browse Atlas clusters…");
+            clicked => { AtlasUi.open = !AtlasUi.open; }
+        }
     }
+    if AtlasUi.open: AtlasView { height: 20 * Theme.rem; }
 
     // "Shortcuts worth knowing".
     VerticalLayout {
@@ -121,17 +128,30 @@ export component WelcomePane inherits VerticalLayout {
         ]: HorizontalLayout {
             spacing: Theme.rem;
             Text { text: tip.label; color: Theme.muted; min-width: 14 * Theme.rem; }
-            Text { text: tip.keys; color: Theme.fg; font-family: "monospace"; }
+            Text { text: tip.keys; color: Theme.fg; font-family: Theme.mono; }
         }
     }
 }
 
 // Nothing shown while a session is open: a hint and the palette button.
+// 0.6.0 AppShell `.empty-state`: database glyph, hint, palette button with its shortcut.
 export component EmptyState inherits Rectangle {
     callback open-palette();
     VerticalLayout {
         alignment: center;
         spacing: 0.75 * Theme.rem;
+        HorizontalLayout {
+            alignment: center;
+            Path {
+                width: 40px;
+                height: 40px;
+                viewbox-width: 24;
+                viewbox-height: 24;
+                commands: "M5 5.6a7 3.6 0 1 0 14 0a7 3.6 0 1 0-14 0M5 5.6v12.8C5 20.4 8 22 12 22s7-1.6 7-3.6V5.6M5 12c0 2 3 3.6 7 3.6s7-1.6 7-3.6";
+                stroke: Theme.overlay1;
+                stroke-width: 1.2px;
+            }
+        }
         Text {
             text: @tr("page_empty_state" => "Select a database or collection to get started");
             color: Theme.muted;
@@ -144,7 +164,7 @@ export component EmptyState inherits Rectangle {
                 height: 2 * Theme.rem;
                 border-radius: Theme.radius;
                 border-width: 1px;
-                border-color: btn-area.has-hover ? Theme.muted : Theme.border;
+                border-color: btn-area.has-hover ? Theme.surface1 : Theme.border;
                 background: Theme.bg;
                 accessible-role: button;
                 accessible-label: @tr("palette_open" => "Search or run command");
@@ -152,8 +172,8 @@ export component EmptyState inherits Rectangle {
                 btn-row := HorizontalLayout {
                     x: 0.75 * Theme.rem;
                     spacing: 0.625 * Theme.rem;
-                    Text { text: @tr("palette_open" => "Search or run command"); color: btn-area.has-hover ? Theme.fg : Theme.muted; vertical-alignment: center; }
-                    Text { text: ShellUi.palette-combo; color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+                    Text { text: @tr("palette_open" => "Search or run command"); color: btn-area.has-hover ? Theme.fg : Theme.subtext1; vertical-alignment: center; }
+                    if ShellUi.palette-combo != "": Kbd { text: ShellUi.palette-combo; y: (parent.height - self.height) / 2; }
                 }
                 btn-area := TouchArea { clicked => { root.open-palette(); } }
             }

@@ -22,7 +22,6 @@ use super::{menu_heading, menu_row, now_ms, CollectionTabs, MenuCtx};
 use crate::bridge::lock;
 use crate::controllers::grid_bridge::{self as gb, View};
 use crate::controllers::peek::{self, Next, Source};
-use crate::controllers::sessions::parse_color;
 use crate::controllers::{ref_memory, undo};
 use crate::msg::{error_msg, msg, raw};
 use crate::{CollUi, GridMenuRow, Msg};
@@ -166,7 +165,7 @@ impl CollectionTabs {
 
     /// An undo wrote to `(session, db, coll)`: a clean drawer showing it reloads, a dirty one is flagged.
     pub(super) fn peek_undo_changed(self: &Arc<Self>, session: &str, db: &str, coll: &str) {
-        let ids: Vec<u64> = lock(&self.st).tabs.iter().filter(|t| t.session == session).map(|t| t.id).collect();
+        let ids: Vec<u64> = lock(&self.st).views.iter().filter(|t| t.session == session).map(|t| t.id).collect();
         for id in ids {
             let reload = lock(&self.st).tab(id).and_then(|t| t.peek.refresh_if_showing(db, coll));
             if let Some((row, src)) = reload {
@@ -294,12 +293,12 @@ impl CollectionTabs {
             }
             "open-tab" => {
                 if let (Some(docs), Some((s, d, c)), Some(doc)) = (self.docs(), self.tab_target(id), doc) {
-                    docs.open_edit(&s, &d, &c, doc);
+                    docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Edit, Some(doc));
                 }
             }
             "duplicate" => {
                 if let (Some(docs), Some((s, d, c)), Some(doc)) = (self.docs(), self.tab_target(id), doc) {
-                    docs.open_duplicate(&s, &d, &c, &doc);
+                    docs.request_document(&s, &d, &c, crate::controllers::nav::DocMode::Insert, Some(doc));
                 }
             }
             "delete" => {
@@ -697,19 +696,12 @@ impl CollectionTabs {
         self.ref_jump(id, &src.db, &src.coll, &path, &v, x, y);
     }
 
-    /// Opens (or shows) the referenced collection's tab filtered to its `_id` (0.6.0 `openRefTab`:
-    /// an `_id` chip).
+    /// Shows the referenced collection filtered to its `_id` (0.6.0 `openRefTab`: a pending `_id` chip
+    /// filter, then `selectCollection`).
     pub(crate) fn open_ref(&self, session: String, target: RefTarget, id_text: &str) {
-        let Some(me) = self.me.upgrade() else { return };
-        let color = self.session_info(&session, &target.db).and_then(|(_, c, _)| parse_color(&c));
-        me.open(session.clone(), color, target.db.clone(), target.coll.clone());
-        let id = {
-            let mut st = lock(&self.st);
-            let Some(t) = st.tabs.iter_mut().find(|t| t.session == session && t.db == target.db && t.coll == target.coll) else { return };
-            t.drafts.filter = Self::id_chip_filter(id_text);
-            t.id
-        };
-        me.run(id);
+        if let Some(nav) = self.nav() {
+            nav.open_filter(&session, &target.db, &target.coll, Self::id_chip_filter(id_text));
+        }
     }
 }
 

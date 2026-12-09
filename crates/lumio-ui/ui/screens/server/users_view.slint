@@ -1,10 +1,12 @@
 // Users and Roles sections of the Host tab (port of UsersRolesPanel / UserList / RoleList /
-// EntityCrudList / EntityEditModal). JSON fields are plain multi-line text fields.
-import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+// EntityCrudList / EntityEditModal). JSON fields are lumio-editor CodeEditors (UsersJsonUi).
+import { Button } from "std-widgets.slint";
+import { CodeEditor } from "@lumio-editor/code_editor.slint";
 import { Theme } from "../../theme.slint";
 import { Messages, Msg } from "../../messages.slint";
-import { Modal } from "../../components/modal.slint";
-import { TableRow, ServerTable, ErrorStrip } from "table.slint";
+import { BarButton, MiniInput } from "../../widgets.slint";
+import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
+import { TableRow, TableLook, ServerTable, ErrorStrip } from "table.slint";
 
 export global UsersUi {
     in property <bool> read-only;
@@ -30,93 +32,238 @@ export global UsersUi {
     in-out property <string> form-db;
     in-out property <string> form-name;
     in-out property <string> form-password;
-    // Roles (users) or privileges (roles).
-    in-out property <string> form-json1;
-    // Inherited roles (roles).
-    in-out property <string> form-json2;
     in property <Msg> form-error;
     in property <bool> form-busy;
     callback submit-form();
     callback cancel-form();
 }
 
-component Toolbar inherits HorizontalLayout {
-    spacing: 0.625 * Theme.rem;
-    alignment: start;
+// The form's JSON fields: two lumio-editor widgets (controllers/server/users_json.rs), slot 0 =
+// roles (users) or privileges (roles), slot 1 = inherited roles. Same anonymous struct types as
+// the widget's interface (DocEditorUi).
+export global UsersJsonUi {
+    in property <[{
+        number: int,
+        runs: [{text: string, col: int, color: color}],
+        marks: [{col: int, len: int, current: bool}],
+        sel-start: int,
+        sel-end: int,
+        caret: int,
+        bracket-a: int,
+        bracket-b: int,
+    }]> lines0;
+    in property <[{
+        number: int,
+        runs: [{text: string, col: int, color: color}],
+        marks: [{col: int, len: int, current: bool}],
+        sel-start: int,
+        sel-end: int,
+        caret: int,
+        bracket-a: int,
+        bracket-b: int,
+    }]> lines1;
+    in property <{
+        caret-line: int,
+        caret-col: int,
+        line-count: int,
+        max-line-len: int,
+        has-selection: bool,
+        read-only: bool,
+    }> view0: { line-count: 1 };
+    in property <{
+        caret-line: int,
+        caret-col: int,
+        line-count: int,
+        max-line-len: int,
+        has-selection: bool,
+        read-only: bool,
+    }> view1: { line-count: 1 };
+    in property <{
+        bg: color,
+        fg: color,
+        gutter-fg: color,
+        gutter-border: color,
+        selection: color,
+        bracket: color,
+        match: color,
+        match-current: color,
+    }> colors;
+    in property <{
+        panel: color,
+        border: color,
+        menu-hover: color,
+        field-bg: color,
+        field-border: color,
+        accent: color,
+        muted: color,
+    }> chrome;
+    // Written by the fields.
+    in-out property <int> visible-lines0: 4;
+    in-out property <int> visible-lines1: 4;
+    // Requests to a field (a global cannot call into an element): bump the slot's counter.
+    in property <int> focus-seq0;
+    in property <int> focus-seq1;
+    in property <int> copy-seq0;
+    in property <int> copy-seq1;
+    in property <string> copy-text;
+    in property <int> paste-seq0;
+    in property <int> paste-seq1;
+    in property <int> scroll-seq0;
+    in property <int> scroll-seq1;
+
+    // (slot, …) as CodeEditor's callbacks.
+    callback key(int, string, bool, bool, bool, bool) -> bool;
+    callback text-committed(int, string);
+    callback pointer(int, int, int, int, bool);
+    callback command(int, string, int);
+}
+
+// 0.6.0 EntityCrudList `.toolbar`: 0.375rem 0.5rem, `--bg` rule below, 1.5rem buttons.
+component Toolbar inherits Rectangle {
+    height: 0.75 * Theme.rem + 1.5 * Theme.rem + 1px;
+    HorizontalLayout {
+        padding-left: 0.5 * Theme.rem;
+        padding-right: 0.5 * Theme.rem;
+        padding-top: 0.375 * Theme.rem;
+        padding-bottom: 0.375 * Theme.rem + 1px;
+        spacing: 0.625 * Theme.rem;
+        alignment: start;
+        @children
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.bg; }
+}
+
+component Loading inherits Text {
+    text: @tr("common_loading" => "Loading…");
+    color: Theme.muted;
+    vertical-alignment: center;
 }
 
 export component UsersPane inherits VerticalLayout {
-    padding: Theme.rem;
-    spacing: 0.625 * Theme.rem;
     Toolbar {
-        Button {
+        BarButton {
             text: @tr("user_list_create" => "＋ Create user");
             enabled: !UsersUi.read-only;
             clicked => { UsersUi.create-user(); }
         }
-        if UsersUi.users-loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+        if UsersUi.users-loading: Loading { }
     }
     if UsersUi.users-error.key + UsersUi.users-error.arg != "": ErrorStrip { text: Messages.text(UsersUi.users-error); }
+    // Column shares of the 0.6.0 auto layout (ref 28d).
     ServerTable {
         vertical-stretch: 1;
+        look: TableLook.crud;
         accessible-name: @tr("users_roles_toggle_users" => "Users");
         columns: [@tr("user_list_col_username" => "Username"), @tr("user_list_col_db" => "Auth DB"), @tr("user_list_col_roles" => "Roles")];
-        widths: [12, 8, 0];
+        widths: [7.5, 7.25, 0];
+        mono: [false, false, true];
         rows: UsersUi.users;
         actions: [@tr("user_list_change_password" => "Change password"), @tr("user_list_edit_roles" => "Edit roles"), @tr("user_list_drop" => "Drop")];
         danger-action: 2;
-        actions-width: 20 * Theme.rem;
+        actions-width: 24.5 * Theme.rem;
         action(r, k) => { UsersUi.user-action(r, k); }
     }
 }
 
 export component RolesPane inherits VerticalLayout {
-    padding: Theme.rem;
-    spacing: 0.625 * Theme.rem;
     Toolbar {
-        Text { text: @tr("role_list_db_label" => "Database"); color: Theme.muted; vertical-alignment: center; }
-        LineEdit {
-            width: 10 * Theme.rem;
+        Text { text: @tr("role_list_db_label" => "Database"); color: Theme.fg; vertical-alignment: center; }
+        MiniInput {
+            width: 8 * Theme.rem;
             text <=> UsersUi.roles-db;
-            accessible-label: @tr("role_list_db_label" => "Database");
+            label: @tr("role_list_db_label" => "Database");
             accepted => { UsersUi.load-roles(UsersUi.roles-db); }
         }
-        Button {
+        BarButton {
             text: @tr("role_list_refresh" => "Refresh");
             clicked => { UsersUi.load-roles(UsersUi.roles-db); }
         }
-        Button {
+        BarButton {
             text: @tr("role_list_create" => "＋ Create role");
             enabled: !UsersUi.read-only;
             clicked => { UsersUi.create-role(); }
         }
-        if UsersUi.roles-loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; vertical-alignment: center; }
+        if UsersUi.roles-loading: Loading { }
     }
     if UsersUi.roles-error.key + UsersUi.roles-error.arg != "": ErrorStrip { text: Messages.text(UsersUi.roles-error); }
     ServerTable {
         vertical-stretch: 1;
+        look: TableLook.crud;
         accessible-name: @tr("users_roles_toggle_roles" => "Roles");
         columns: [@tr("role_list_col_role" => "Role"), @tr("role_list_col_db" => "Database"), @tr("role_list_col_builtin" => "Built-in"), @tr("role_list_col_privileges" => "Privileges")];
-        widths: [0, 10, 6, 6];
+        widths: [0, 11.75, 9.5, 12.25];
         rows: UsersUi.roles;
         actions: [@tr("role_list_edit" => "Edit"), @tr("role_list_drop" => "Drop")];
         danger-action: 1;
-        actions-width: 9 * Theme.rem;
+        actions-width: 16.5 * Theme.rem;
         action(r, k) => { UsersUi.role-action(r, k); }
     }
 }
 
+// `label` blocks of the 0.6.0 form: the label, then the control 0.375rem below.
 component Field inherits VerticalLayout {
     in property <string> label;
-    spacing: 0.25 * Theme.rem;
-    Text { text: root.label; color: Theme.muted; }
+    spacing: 0.375 * Theme.rem;
+    Text { text: root.label; color: Theme.fg; }
     @children
 }
 
-// The create / edit modal.
+// 0.6.0 Modal input: 2rem, `--bg`.
+component FormInput inherits MiniInput {
+    height: 2 * Theme.rem;
+    fill: Theme.bg;
+}
+
+// One JSON field (0.6.0 `.jsoneditor`: 6rem, `--border`, `--radius`): a CodeEditor bound to
+// UsersJsonUi slot `slot`.
+component JsonField inherits Rectangle {
+    in property <int> slot;
+    in property <string> label;
+    height: 6 * Theme.rem;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    editor := CodeEditor {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        lines: root.slot == 0 ? UsersJsonUi.lines0 : UsersJsonUi.lines1;
+        view: root.slot == 0 ? UsersJsonUi.view0 : UsersJsonUi.view1;
+        colors: UsersJsonUi.colors;
+        chrome: UsersJsonUi.chrome;
+        font-family: Theme.mono;
+        key(t, c, s, a, m) => { return UsersJsonUi.key(root.slot, t, c, s, a, m); }
+        text-committed(t) => { UsersJsonUi.text-committed(root.slot, t); }
+        pointer(l, c, k, s) => { UsersJsonUi.pointer(root.slot, l, c, k, s); }
+        command(n, a) => { UsersJsonUi.command(root.slot, n, a); }
+    }
+    property <int> shown-lines: editor.visible-lines;
+    changed shown-lines => { root.push-lines(); }
+    property <int> focus-seq: root.slot == 0 ? UsersJsonUi.focus-seq0 : UsersJsonUi.focus-seq1;
+    changed focus-seq => { editor.focus-editor(); }
+    property <int> copy-seq: root.slot == 0 ? UsersJsonUi.copy-seq0 : UsersJsonUi.copy-seq1;
+    changed copy-seq => { editor.copy-text(UsersJsonUi.copy-text); }
+    property <int> paste-seq: root.slot == 0 ? UsersJsonUi.paste-seq0 : UsersJsonUi.paste-seq1;
+    changed paste-seq => { editor.paste-text(); }
+    property <int> scroll-seq: root.slot == 0 ? UsersJsonUi.scroll-seq0 : UsersJsonUi.scroll-seq1;
+    changed scroll-seq => { editor.scroll-to-caret(); }
+    function push-lines() {
+        if root.slot == 0 {
+            UsersJsonUi.visible-lines0 = editor.visible-lines;
+        } else {
+            UsersJsonUi.visible-lines1 = editor.visible-lines;
+        }
+    }
+    init => { root.push-lines(); }
+}
+
+// The create / edit modal (0.6.0 EntityEditModal; Enter is not Save: the JSON fields take it).
 export component UserForm inherits Modal {
     property <string> mode: UsersUi.form-mode;
-    card-width: 32 * Theme.rem;
     title: mode == "create-user" ? @tr("user_list_create" => "＋ Create user")
         : mode == "edit-roles" ? @tr("user_list_edit_roles" => "Edit roles") + " — " + UsersUi.form-target
         : mode == "password" ? @tr("user_password_modal_title" => "Change password") + " — " + UsersUi.form-target
@@ -126,45 +273,47 @@ export component UserForm inherits Modal {
 
     if mode == "create-user" || mode == "create-role": Field {
         label: @tr("user_create_db_label" => "Database");
-        LineEdit { text <=> UsersUi.form-db; accessible-label: @tr("user_create_db_label" => "Database"); }
+        FormInput { text <=> UsersUi.form-db; label: @tr("user_create_db_label" => "Database"); }
     }
     if mode == "create-user": Field {
         label: @tr("user_create_username_label" => "Username");
-        LineEdit { text <=> UsersUi.form-name; accessible-label: @tr("user_create_username_label" => "Username"); }
+        FormInput { text <=> UsersUi.form-name; label: @tr("user_create_username_label" => "Username"); }
     }
     if mode == "create-role": Field {
         label: @tr("role_create_name_label" => "Role name");
-        LineEdit { text <=> UsersUi.form-name; accessible-label: @tr("role_create_name_label" => "Role name"); }
+        FormInput { text <=> UsersUi.form-name; label: @tr("role_create_name_label" => "Role name"); }
     }
     if mode == "create-user": Field {
         label: @tr("user_create_password_label" => "Password");
-        LineEdit { input-type: password; text <=> UsersUi.form-password; accessible-label: @tr("user_create_password_label" => "Password"); }
+        FormInput { input-type: password; text <=> UsersUi.form-password; label: @tr("user_create_password_label" => "Password"); }
     }
     if mode == "password": Field {
         label: @tr("user_password_modal_label" => "New password");
-        LineEdit { input-type: password; text <=> UsersUi.form-password; accessible-label: @tr("user_password_modal_label" => "New password"); }
+        FormInput { input-type: password; text <=> UsersUi.form-password; label: @tr("user_password_modal_label" => "New password"); }
     }
     if mode == "create-user" || mode == "edit-roles": Field {
         label: @tr("user_create_roles_label" => "Roles (JSON array)");
-        TextEdit { height: 6 * Theme.rem; text <=> UsersUi.form-json1; accessible-label: @tr("user_create_roles_label" => "Roles (JSON array)"); }
+        JsonField { slot: 0; label: @tr("user_create_roles_label" => "Roles (JSON array)"); }
     }
     if mode == "create-role" || mode == "edit-role": Field {
         label: @tr("role_create_privileges_label" => "Privileges (JSON array)");
-        TextEdit { height: 7 * Theme.rem; text <=> UsersUi.form-json1; accessible-label: @tr("role_create_privileges_label" => "Privileges (JSON array)"); }
+        JsonField { slot: 0; label: @tr("role_create_privileges_label" => "Privileges (JSON array)"); }
     }
     if mode == "create-role" || mode == "edit-role": Field {
         label: @tr("role_create_roles_label" => "Inherited roles (JSON array)");
-        TextEdit { height: 5 * Theme.rem; text <=> UsersUi.form-json2; accessible-label: @tr("role_create_roles_label" => "Inherited roles (JSON array)"); }
+        JsonField { slot: 1; label: @tr("role_create_roles_label" => "Inherited roles (JSON array)"); }
     }
-    if UsersUi.form-error.key + UsersUi.form-error.arg != "": ErrorStrip { text: Messages.text(UsersUi.form-error); }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    if UsersUi.form-error.key + UsersUi.form-error.arg != "": Text {
+        text: Messages.text(UsersUi.form-error);
+        color: Theme.error;
+        wrap: word-wrap;
+    }
+    ModalFooter {
+        DialogButton {
             text: @tr("common_cancel" => "Cancel");
             clicked => { UsersUi.cancel-form(); }
         }
-        Button {
+        DialogButton {
             text: mode == "create-user" || mode == "create-role" ? @tr("common_create" => "Create") : @tr("common_save" => "Save");
             primary: true;
             enabled: !UsersUi.form-busy;

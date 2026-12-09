@@ -1,12 +1,14 @@
-// Modal base: a backdrop over the whole window and a centred card with a title. Put the body as
-// children (they land at @children). Escape and a click on the backdrop call `dismiss`; Enter calls
-// `enter`. Keys typed in a field inside the card bubble up to the FocusScope wrapping the card.
-// Usage: if open: Modal { width: parent.width; height: parent.height; title: …; dismiss => {…} Body {} }
+// Modal base (0.6.0 Modal.svelte): a backdrop over the whole window and a centred card with a
+// header (title, rule below) and a body; the last body child is usually a ModalFooter (buttons on
+// the right, rule above). Escape and a click on the backdrop call `dismiss`; Enter calls `enter`.
+// Keys typed in a field inside the card bubble up to the FocusScope wrapping the card.
+// Usage: if open: Modal { width: parent.width; height: parent.height; title: …; dismiss => {…} Body {} ModalFooter {…} }
 import { Theme } from "../theme.slint";
 
 export component Modal inherits Rectangle {
     in property <string> title;
-    in property <length> card-width: 26 * Theme.rem;
+    // 0.6.0 default width 26.25rem.
+    in property <length> card-width: 26.25 * Theme.rem;
     callback dismiss();
     callback enter();
 
@@ -29,38 +31,115 @@ export component Modal inherits Rectangle {
             clicked => { root.dismiss(); }
         }
 
+        // `.modal`: popover, `--c-surface1` border, 0.75rem corners, `--shadow-lg`.
         card := Rectangle {
             width: min(root.card-width, root.width - 2 * Theme.rem);
             height: min(body.preferred-height, root.height - 2 * Theme.rem);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
             background: Theme.popover;
-            border-radius: Theme.radius-lg;
+            border-radius: 0.75 * Theme.rem;
             border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000059;
+            border-color: Theme.surface1;
+            drop-shadow-blur: 48px;
+            drop-shadow-offset-y: 16px;
+            drop-shadow-color: #0000008c;
 
             // Clicks inside the card must not reach the backdrop.
             TouchArea { }
 
             body := VerticalLayout {
-                padding: Theme.rem;
-                spacing: 0.75 * Theme.rem;
-
-                Text {
-                    text: root.title;
-                    font-size: Theme.font-size * 1.15;
-                    font-weight: 600;
-                    color: Theme.fg;
-                    wrap: word-wrap;
-                    accessible-role: text;
+                // `header`: 0.875rem 1.125rem, 600 at 0.875rem, `--border` rule.
+                Rectangle {
+                    height: head.preferred-height + 1.75 * Theme.rem;
+                    head := Text {
+                        x: 1.125 * Theme.rem;
+                        width: parent.width - 2.25 * Theme.rem;
+                        text: root.title;
+                        font-size: 0.875 * Theme.rem;
+                        font-weight: 600;
+                        color: Theme.fg;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        accessible-role: text;
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                 }
-
-                @children
+                // `.body`: 1rem 1.125rem.
+                VerticalLayout {
+                    padding-top: Theme.rem;
+                    // The last child is a ModalFooter, which brings its own bottom spacing.
+                    padding-bottom: 0;
+                    padding-left: 1.125 * Theme.rem;
+                    padding-right: 1.125 * Theme.rem;
+                    spacing: 0.625 * Theme.rem;
+                    @children
+                }
             }
         }
     }
 
     init => { keys.focus(); }
+}
+
+// 0.6.0 Modal `footer`: buttons on the right, 0.75rem 1.125rem, a `--border` rule across the card.
+// The last child of a Modal body (the body's bottom padding becomes the gap above the rule).
+export component ModalFooter inherits Rectangle {
+    height: 0.375 * Theme.rem + 1px + 1.5 * Theme.rem + 1.875 * Theme.rem;
+    Rectangle {
+        x: -1.125 * Theme.rem;
+        y: 0.375 * Theme.rem;
+        width: parent.width + 2.25 * Theme.rem;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        y: 0.375 * Theme.rem + 1px + 0.75 * Theme.rem;
+        height: 1.875 * Theme.rem;
+        alignment: end;
+        spacing: 0.5 * Theme.rem;
+        @children
+    }
+}
+
+// 0.6.0 footer `button`: 1.875rem, 0 0.875rem, `--c-surface1` border, `--hover`, 500; `.primary` on
+// `--run`, `.danger` red outline. `flat` / `fade`: the session manager's Cancel and disabled look.
+export component DialogButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> flat;
+    in property <bool> fade;
+    in property <length> pad: 0.875 * Theme.rem;
+    callback clicked();
+    min-width: t.preferred-width + 2 * root.pad;
+    horizontal-stretch: 0;
+    height: 1.875 * Theme.rem;
+    border-width: 1px;
+    border-radius: Theme.radius;
+    border-color: root.primary || root.flat ? transparent : root.danger ? Theme.error.mix(Theme.surface1, 0.35) : Theme.surface1;
+    background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run)
+        : root.danger || root.flat ? (ta.has-hover && root.enabled ? (root.danger ? Theme.error-bg : Theme.hover) : transparent)
+        : ta.has-hover && root.enabled ? Theme.menu-hover : Theme.hover;
+    opacity: root.fade && !root.enabled ? 0.45 : 1;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    t := Text {
+        text: root.text;
+        color: !root.enabled && !root.fade ? Theme.surface1
+            : root.primary ? Theme.on-accent
+            : root.danger ? Theme.error
+            : root.flat && !ta.has-hover ? Theme.muted : Theme.fg;
+        font-weight: root.primary ? 600 : 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
 }

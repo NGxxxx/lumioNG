@@ -40,8 +40,8 @@ component Chip inherits Rectangle {
     border-radius: Theme.radius-sm;
     background: Theme.menu-hover;
     border-width: 1px;
-    border-color: root.zero ? Theme.warn-fg : Theme.border;
-    height: 1.5 * Theme.rem;
+    border-color: root.zero ? Theme.warn.with-alpha(0.6) : Theme.surface1;
+    height: 1.375 * Theme.rem;
     min-width: row.preferred-width;
     row := HorizontalLayout {
         Rectangle {
@@ -61,13 +61,14 @@ component Chip inherits Rectangle {
                     border-radius: self.width / 2;
                     background: Theme.warn-fg;
                 }
-                Text { text: root.chip.field; color: Theme.fg; vertical-alignment: center; font-size: Theme.font-size * 0.92; }
-                Text { text: Messages.text(root.chip.op); color: Theme.muted; vertical-alignment: center; font-size: Theme.font-size * 0.92; }
+                Text { text: root.chip.field; color: Theme.fg; vertical-alignment: center; font-size: Theme.font-size * 12 / 13; font-family: Theme.mono; }
+                Text { text: Messages.text(root.chip.op); color: Theme.muted; vertical-alignment: center; font-size: Theme.font-size * 12 / 13; }
                 if root.chip.value != "": Text {
                     text: root.chip.value;
-                    color: Theme.fg;
+                    color: Theme.ok-fg;
                     vertical-alignment: center;
-                    font-size: Theme.font-size * 0.92;
+                    font-size: Theme.font-size * 12 / 13;
+                    font-family: Theme.mono;
                     overflow: elide;
                     max-width: 14 * Theme.rem;
                 }
@@ -75,7 +76,7 @@ component Chip inherits Rectangle {
             TouchArea { mouse-cursor: pointer; clicked => { root.edit(); } }
         }
         Rectangle {
-            width: 1.1 * Theme.rem;
+            width: 1.125 * Theme.rem;
             accessible-role: button;
             accessible-label: @tr("chips_remove" => "Remove condition");
             accessible-action-default => { root.remove(); }
@@ -88,7 +89,7 @@ component Chip inherits Rectangle {
 // Chips mode: the chips, "or" joins, the quick input, the zero-match note and the history button.
 export component FilterChips inherits Rectangle {
     border-width: 1px;
-    border-color: quick.has-focus ? Theme.accent : Theme.border;
+    border-color: quick.has-focus ? Theme.accent : Theme.surface1;
     border-radius: Theme.radius;
     background: Theme.bg;
     min-height: 1.875 * Theme.rem;
@@ -130,14 +131,27 @@ export component FilterChips inherits Rectangle {
                 }
                 reject
             }
-            quick := LineEdit {
+            // `.quick`: a bare mono input inside the chips box.
+            if CollUi.quick-text == "" && !quick.has-focus: Text {
+                width: parent.width;
+                text: CollUi.chips.length > 0 ? @tr("chips_add" => "+ Condition") : @tr("chips_add" => "+ Condition") + " — " + @tr("chips_add_hint" => "field, or status:shipped · total>100");
+                color: Theme.placeholder;
+                font-family: Theme.mono;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            quick := TextInput {
                 width: parent.width;
                 text <=> CollUi.quick-text;
-                placeholder-text: CollUi.chips.length > 0 ? @tr("chips_add" => "+ Condition") : @tr("chips_add" => "+ Condition") + " — " + @tr("chips_add_hint" => "field, or status:shipped · total>100");
+                single-line: true;
+                color: CollUi.quick-error ? Theme.error : Theme.fg;
+                font-family: Theme.mono;
+                vertical-alignment: center;
+                selection-background-color: Theme.text-selection;
                 accessible-label: @tr("chips_add" => "+ Condition");
                 accessible-description: CollUi.quick-error ? @tr("chips_quick_invalid" => "Couldn't read that — try status:shipped or total>100") : @tr("chips_add_hint" => "field, or status:shipped · total>100");
-                edited(t) => { CollUi.quick-edited(t); }
-                accepted(t) => { CollUi.quick-accepted(t); }
+                edited => { CollUi.quick-edited(self.text); }
+                accepted => { CollUi.quick-accepted(self.text); }
             }
         }
         if CollUi.quick-error: Text {
@@ -160,7 +174,17 @@ export component FilterChips inherits Rectangle {
             accessible-role: button;
             accessible-label: @tr("chips_history" => "Recent filters");
             accessible-action-default => { CollUi.open-history(self.absolute-position.x, self.absolute-position.y + self.height); }
-            Text { text: "🕘"; color: hist-ta.has-hover ? Theme.fg : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+            Path {
+                width: 13px;
+                height: 13px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                viewbox-width: 16;
+                viewbox-height: 16;
+                commands: "M8 2.5 A5.5 5.5 0 1 0 8 13.5 A5.5 5.5 0 1 0 8 2.5 Z M8 5 V8 L10 9.5";
+                stroke: hist-ta.has-hover ? Theme.fg : Theme.muted;
+                stroke-width: 1.3px;
+            }
             hist-ta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { CollUi.open-history(parent.absolute-position.x, parent.absolute-position.y + parent.height); }

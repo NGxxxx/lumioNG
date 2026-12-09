@@ -3,26 +3,61 @@
 // tasks, the MCP indicator and the command-log button with its "unseen" dot.
 import { Theme } from "../theme.slint";
 import { Messages, Msg } from "../messages.slint";
-import { HostStatusText, JobsIndicator } from "../screens/server/server_view.slint";
+import { JobsIndicator } from "../screens/server/server_view.slint";
 import { ServerUi, ToolsUi, CmdLogUi } from "../screens/server/server_ui.slint";
 import { ShellUi } from "shell_dialogs.slint";
 import { Tooltip } from "tooltip.slint";
 
+// 0.6.0 `.dot` / `.dot.on` (connected: green with a soft ring).
+component LiveDot inherits Rectangle {
+    in property <bool> on;
+    width: 0.4375 * Theme.rem + 4px;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: root.on ? Theme.ok-fg.with-alpha(0.22) : transparent;
+    Rectangle {
+        width: 0.4375 * Theme.rem;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.on ? Theme.ok-fg : Theme.overlay0;
+    }
+}
+
+// 0.6.0 `.log-btn`: icon + label on the chrome, the hover tint also while `on`.
 component BarButton inherits Rectangle {
     in property <string> text;
     in property <string> tip;
+    in property <string> icon;
     in property <bool> dot;
+    in property <bool> on;
+    // Leading status dot (MCP running).
+    in property <bool> live;
+    in property <string> description;
     callback clicked();
-    width: row.preferred-width + 0.75 * Theme.rem;
+    width: row.preferred-width + 1 * Theme.rem;
+    height: 1.25 * Theme.rem;
     border-radius: Theme.radius-sm;
-    background: area.has-hover ? Theme.hover : transparent;
+    background: area.has-hover || root.on ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.tip != "" ? root.tip : root.text;
+    accessible-description: root.description;
     accessible-action-default => { root.clicked(); }
+    property <color> ink: area.has-hover || root.on ? Theme.fg : Theme.muted;
     row := HorizontalLayout {
-        x: 0.375 * Theme.rem;
-        spacing: 0.25 * Theme.rem;
-        Text { text: root.text; color: Theme.muted; vertical-alignment: center; }
+        x: 0.5 * Theme.rem;
+        spacing: 0.3125 * Theme.rem;
+        if root.live: LiveDot { y: (parent.height - self.height) / 2; on: true; }
+        if root.icon != "": Path {
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: root.icon;
+            stroke: root.ink;
+            stroke-width: 1.4px;
+        }
+        Text { text: root.text; color: root.ink; font-size: 0.6875 * Theme.rem; vertical-alignment: center; }
         if root.dot: Rectangle {
             width: 0.375 * Theme.rem;
             height: self.width;
@@ -35,84 +70,89 @@ component BarButton inherits Rectangle {
     if root.tip != "": Tooltip { text: root.tip; shown: area.has-hover; align-end: true; host-width: root.width; host-height: root.height; }
 }
 
+// A `.seg` after the first: "·" (overlay0), then the text, 0.5rem apart.
+component Seg inherits HorizontalLayout {
+    in property <string> text;
+    horizontal-stretch: 0;
+    padding-right: 0.5 * Theme.rem;
+    spacing: 0.5 * Theme.rem;
+    Text { text: "·"; color: Theme.overlay0; font-size: 0.6875 * Theme.rem; vertical-alignment: center; horizontal-stretch: 0; }
+    Text { text: root.text; color: Theme.muted; font-size: 0.6875 * Theme.rem; vertical-alignment: center; horizontal-stretch: 0; }
+}
+
+// 0.6.0 StatusBar: quiet 11px text on the window chrome, no rule.
 export component StatusBar inherits Rectangle {
     in property <Msg> status;
     in property <bool> busy;
     in property <bool> connected;
 
-    height: 1.75 * Theme.rem;
+    height: 1.625 * Theme.rem;
     background: Theme.app-bg;
 
-    Rectangle {
-        y: 0;
-        height: 1px;
-        background: Theme.border;
-    }
-
     HorizontalLayout {
-        padding-left: 0.75 * Theme.rem;
-        padding-right: 0.75 * Theme.rem;
-        spacing: Theme.rem;
+        padding-left: 0.375 * Theme.rem;
+        padding-right: 0.375 * Theme.rem;
 
         // Connection dot + "<db or session> · N collections".
         HorizontalLayout {
+            horizontal-stretch: 0;
+            padding-left: 0.5 * Theme.rem;
+            padding-right: 0.5 * Theme.rem;
             spacing: 0.375 * Theme.rem;
-            Rectangle {
-                width: 0.5 * Theme.rem;
-                height: self.width;
-                y: (parent.height - self.height) / 2;
-                border-radius: self.width / 2;
-                background: root.connected ? Theme.ok-fg : Theme.muted;
-            }
+            LiveDot { y: (parent.height - self.height) / 2; on: root.connected; }
             Text {
                 text: ShellUi.status-label != ""
                     ? @tr("status_bar_collections" => "{0} · {1} collections", ShellUi.status-label, ShellUi.status-colls)
                     : root.connected ? @tr("namespace_panel_status_connected" => "Connected") : @tr("status_bar_disconnected" => "Disconnected");
-                color: root.connected ? Theme.fg : Theme.muted;
+                color: Theme.muted;
+                font-size: 0.6875 * Theme.rem;
                 vertical-alignment: center;
+                horizontal-stretch: 0;
             }
         }
-        if ShellUi.status-label != "": Text {
-            text: @tr("status_bar_connected_time" => "Connected: {0}", ShellUi.status-connected);
-            color: Theme.muted;
-            vertical-alignment: center;
-        }
-
-        Text {
-            text: Messages.text(root.status);
-            color: Theme.muted;
-            overflow: elide;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-        }
-
-        HostStatusText { }
+        Seg { text: @tr("status_bar_connected_time" => "Connected: {0}", ShellUi.status-connected != "" ? ShellUi.status-connected : "—"); }
+        Seg { text: @tr("status_bar_mongodb_version" => "MongoDB {0}", ServerUi.status-version != "" ? ServerUi.status-version : "—"); }
+        Seg { text: @tr("status_bar_uptime" => "Uptime: {0}", ServerUi.status-uptime != "" ? ServerUi.status-uptime : "—"); }
+        Seg { text: @tr("status_bar_server_time" => "Server time: {0}", ServerUi.status-time != "" ? ServerUi.status-time : "—"); }
+        // The last status message (no 0.6.0 segment; it used toasts).
+        if Messages.text(root.status) != "": Seg { text: Messages.text(root.status); }
+        Rectangle { horizontal-stretch: 1; }
 
         // Live activity or idle.
-        Text {
-            text: ShellUi.activity == "common_running" ? @tr("common_running" => "Running…")
-                : root.busy || ShellUi.activity != "" ? @tr("status_bar_loading" => "Loading…") : @tr("status_bar_idle" => "Idle.");
-            color: root.busy || ShellUi.activity != "" ? Theme.accent : Theme.muted;
-            vertical-alignment: center;
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            padding-left: 0.5 * Theme.rem;
+            padding-right: 0.5 * Theme.rem;
+            Text {
+                text: ShellUi.activity == "common_running" ? @tr("common_running" => "Running…")
+                    : root.busy || ShellUi.activity != "" ? @tr("status_bar_loading" => "Loading…") : @tr("status_bar_idle" => "Idle.");
+                color: root.busy || ShellUi.activity != "" ? Theme.accent : Theme.muted;
+                font-size: 0.6875 * Theme.rem;
+                vertical-alignment: center;
+            }
         }
 
         JobsIndicator { }
 
         if ToolsUi.mcp-state == "running": BarButton {
-            text: "● MCP";
+            y: (parent.height - self.height) / 2;
+            text: "MCP";
+            live: true;
             tip: @tr("statusbar_mcp_title" => "MCP server running on port {0} — {1} tool calls", ToolsUi.mcp-port, ToolsUi.mcp-activity.length);
             clicked => { ServerUi.command("mcp"); }
         }
 
-        // Command log (an app-wide tab here, ruling 34): the dot marks entries logged since it was last opened.
+        // Command log: the dot (and the count in its description) marks entries logged while it was off screen.
+        Rectangle { width: 0.25 * Theme.rem; }
         BarButton {
+            y: (parent.height - self.height) / 2;
             text: @tr("status_bar_log" => "Log");
+            icon: "M3 4h10M3 8h10M3 12h6";
+            on: ShellUi.log-open;
             tip: @tr("toolbar_command_log" => "Command log");
-            dot: CmdLogUi.total > ShellUi.log-seen;
-            clicked => {
-                ShellUi.log-seen = CmdLogUi.total;
-                ServerUi.command("cmdlog");
-            }
+            dot: CmdLogUi.unseen > 0;
+            description: CmdLogUi.unseen > 0 ? "" + CmdLogUi.unseen : "";
+            clicked => { ShellUi.run("view.toggleLog"); }
         }
     }
 }

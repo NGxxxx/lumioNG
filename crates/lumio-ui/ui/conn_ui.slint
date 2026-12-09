@@ -143,7 +143,7 @@ export global ConnUi {
 // One row of the sidebar: a session header, a database, a collection, an error or a footer.
 export struct NsRow {
     // 0 session, 1 database, 2 collection, 3 error line, 4 footer ("N databases · M collections"),
-    // 5 "Overview" (the session's Host tab).
+    // 5 "Overview" (the session's host page). `active`: the focused session (0), else the selected row.
     kind: int,
     // Index of the session in the controller's list.
     session: int,

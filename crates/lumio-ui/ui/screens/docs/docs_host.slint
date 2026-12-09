@@ -1,26 +1,22 @@
-// Host of the documents & collection-admin screens: placed once over the whole window by
-// app.slint. Shows the screen named by DocsUi.screen, and the destructive-confirmation dialog above
-// it. Covers nothing (and takes no input) while no screen is open.
+// Host of the document screens: placed once over the whole window by app.slint. Shows the screen named
+// by DocsUi.screen, and the destructive-confirmation dialog above it. Covers nothing (and takes no input)
+// while no screen is open. The collection Schema / Indexes / Info and database panes are exported for app.slint.
 import { Theme } from "../../theme.slint";
 import { DocsUi, GateUi, BulkUi } from "docs_ui.slint";
-import { DocumentFormScreen } from "document_form.slint";
+import { DocumentFormPane } from "document_form.slint";
 import { DestructiveDialog, BulkDialog } from "docs_dialogs.slint";
 import { ImportDialog, ExportWizard } from "transfer.slint";
-import { CollectionAdminScreen } from "admin.slint";
+import { SchemaPane, IndexesPane, InfoPane } from "admin.slint";
 import { DatabaseScreen, NameDialog } from "db.slint";
 import { NameUi } from "db_ui.slint";
 
-export { DocsUi, GateUi, BulkUi }
+export { DocsUi, GateUi, BulkUi, SchemaPane, IndexesPane, InfoPane, DatabaseScreen, DocumentFormPane }
 export { DocFormUi, DocEditorUi, TreeRowData } from "docs_ui.slint";
 export { DbUi, NameUi, DbCollRow, DbIndexRow, DiagramNodeData, DiagramEdgeData } from "db_ui.slint";
 export { AdminUi, IndexRowData, IndexFieldRow, SearchRowData, SchemaRowData, InfoRow } from "admin_ui.slint";
 export { ImportUi, ExportUi, CsvColumnRow, SqlTableRow, BatchRow, ImportResultRow, PickRow, ExportRow } from "transfer_ui.slint";
 
 export component DocsHost inherits Rectangle {
-    if DocsUi.screen == "doc-form": DocumentFormScreen {
-        width: root.width;
-        height: root.height;
-    }
     if DocsUi.screen == "bulk": BulkDialog {
         width: root.width;
         height: root.height;
@@ -30,14 +26,6 @@ export component DocsHost inherits Rectangle {
         height: root.height;
     }
     if DocsUi.screen == "export": ExportWizard {
-        width: root.width;
-        height: root.height;
-    }
-    if DocsUi.screen == "admin": CollectionAdminScreen {
-        width: root.width;
-        height: root.height;
-    }
-    if DocsUi.screen == "database": DatabaseScreen {
         width: root.width;
         height: root.height;
     }

@@ -1,7 +1,8 @@
 //! The window's one grid context menu (`grid-menu` popup in `app.slint`, rows in `CollUi.menu`) shared
 //! by the collection tabs and the query tabs. A screen other than the collection tabs shows it with
 //! [`show`] and a handler; the collection tabs' menu-action callback asks [`dispatch`] first. The cell
-//! edit dialog (`CollUi.edit-*`) is shared the same way ([`show_edit`] / [`dispatch_edit`]). UI thread.
+//! edit dialog (`CollUi.edit-*`) is shared the same way ([`show_edit`] / [`dispatch_edit`]), and so is
+//! the inline editor's "Save changes?" question ([`ask_blur`]). UI thread.
 
 use std::cell::RefCell;
 
@@ -24,6 +25,32 @@ pub fn menu_heading(label: crate::Msg) -> GridMenuRow {
 thread_local! {
     static HANDLER: RefCell<Option<std::rc::Rc<Handler>>> = const { RefCell::new(None) };
     static EDIT_HANDLER: RefCell<Option<std::rc::Rc<Handler>>> = const { RefCell::new(None) };
+    static BLUR: RefCell<Option<BlurAnswers>> = const { RefCell::new(None) };
+}
+
+type BlurAnswers = (Box<dyn Fn()>, Box<dyn Fn()>);
+
+/// An inline editor lost focus with a changed value (0.6.0 `cellEditBlur`): asks "Save changes?";
+/// Save runs `save`, Cancel runs `discard`.
+pub fn ask_blur(ui: &AppWindow, save: impl Fn() + 'static, discard: impl Fn() + 'static) {
+    BLUR.with(|b| *b.borrow_mut() = Some((Box::new(save), Box::new(discard))));
+    ui.global::<CollUi>().set_edit_blur_pending(true);
+}
+
+/// The question was answered (`CollUi.edit-blur-save` / `edit-blur-discard`).
+pub fn answer_blur(save: bool) {
+    if let Some((s, d)) = BLUR.with(|b| b.borrow_mut().take()) {
+        if save {
+            s();
+        } else {
+            d();
+        }
+    }
+}
+
+/// The editor it asked about is gone.
+pub fn forget_blur() {
+    BLUR.with(|b| *b.borrow_mut() = None);
 }
 
 /// Where the menu was last opened: follow-up popups (column chooser, reference menu) open there.

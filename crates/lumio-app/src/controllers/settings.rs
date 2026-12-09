@@ -1,8 +1,8 @@
 //! App-wide settings of the View and Tools menus (port of `settings.svelte.ts`,
 //! `collectionSort.svelte.ts` and the reset / export / import actions). Same prefs keys and values as
 //! 0.6.0. There is no settings screen: the View menu holds Appearance (theme, UI size,
-//! density, language, window frame), Navigator (sort collections, system databases), Editing (wrap
-//! long lines) and Reset to default; Tools holds Export / Import settings.
+//! density, language, window frame), Navigator (sort collections, system databases), Editing (review
+//! cell edits, wrap long lines) and Reset to default; Tools holds Export / Import settings.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -24,6 +24,13 @@ pub const DENSITY_KEY: &str = "grid-density";
 pub const WRAP_KEY: &str = "wrap-long-lines";
 pub const SYSTEM_DBS_KEY: &str = "show-system-databases";
 pub const SORT_KEY: &str = "collection-sort";
+pub const STAGE_EDITS_KEY: &str = "stage-cell-edits";
+
+/// 0.6.0 `stageCellEdits`: cell edits are staged (pending edits bar) only when "true"; by default
+/// they are written at once.
+pub fn stage_cell_edits(saved: Option<&str>) -> bool {
+    saved == Some("true")
+}
 
 /// Grid row density (0.6.0 `Density`); `Comfortable` is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +55,8 @@ impl Density {
             Density::Spacious => "spacious",
         }
     }
-    /// Row height relative to the default: 0.6.0 used 24 / 28 / 32 px (`DENSITY_ROW_H`); the Slint grid
-    /// derives its comfortable height from the UI size (ruling 54), the others keep 0.6.0's ratios.
+    /// Row height relative to the default: 0.6.0 used 24 / 28 / 32 px (`DENSITY_ROW_H`); the grid scales
+    /// the comfortable 28 px with the UI size (r445).
     pub fn factor(self) -> f32 {
         match self {
             Density::Compact => 24.0 / 28.0,
@@ -116,6 +123,7 @@ impl Settings {
         g.set_density(density.key().into());
         g.set_wrap_long_lines(read_bool(&self.prefs, WRAP_KEY));
         g.set_show_system_dbs(read_bool(&self.prefs, SYSTEM_DBS_KEY));
+        g.set_stage_cell_edits(stage_cell_edits(self.prefs.get(STAGE_EDITS_KEY).as_deref()));
         g.set_collection_sort(parse_sort(self.prefs.get(SORT_KEY).as_deref()).as_str().into());
         self.push_view_options(ui);
 
@@ -126,6 +134,8 @@ impl Settings {
             me.prefs.set(WRAP_KEY, bool_str(v));
             me.b.with_ui(|ui| ui.global::<ShellUi>().set_wrap_long_lines(v));
         });
+        let me = self.clone();
+        g.on_set_stage_cell_edits(move |v| me.set_stage_cell_edits(v));
         let me = self.clone();
         g.on_set_show_system_dbs(move |v| {
             me.prefs.set(SYSTEM_DBS_KEY, bool_str(v));
@@ -159,6 +169,17 @@ impl Settings {
             ui.global::<ShellUi>().set_density(d.key().into());
             super::grid_bridge::set_row_height(super::collection_tabs::row_height(ui.global::<Theme>().get_font_size()));
         });
+    }
+
+    /// View › Review cell edits before saving.
+    pub fn set_stage_cell_edits(&self, v: bool) {
+        self.prefs.set(STAGE_EDITS_KEY, bool_str(v));
+        self.b.with_ui(|ui| ui.global::<ShellUi>().set_stage_cell_edits(v));
+    }
+
+    pub fn toggle_stage_cell_edits(&self) {
+        let v = stage_cell_edits(self.prefs.get(STAGE_EDITS_KEY).as_deref());
+        self.set_stage_cell_edits(!v);
     }
 
     pub fn toggle_wrap(&self) {
@@ -238,12 +259,9 @@ mod tests {
 
     #[test]
     fn density_keeps_the_0_6_0_row_height_ratios() {
-        // 24 / 28 / 32 px in 0.6.0; the comfortable height is the UI-size based one (24 px at 13 px text).
-        let h = |d: Density| (13.0f32 * 1.85 * d.factor()).round();
-        assert_eq!(h(Density::Comfortable), 24.0);
-        assert!(h(Density::Compact) < h(Density::Comfortable) && h(Density::Comfortable) < h(Density::Spacious));
-        assert_eq!(h(Density::Compact), 21.0);
-        assert_eq!(h(Density::Spacious), 27.0);
+        // 24 / 28 / 32 px in 0.6.0, at the default 13 px text.
+        let h = |d: Density| (13.0f32 * 28.0 / 13.0 * d.factor()).round();
+        assert_eq!([h(Density::Compact), h(Density::Comfortable), h(Density::Spacious)], [24.0, 28.0, 32.0]);
     }
 
     #[test]
@@ -253,6 +271,17 @@ mod tests {
         assert_eq!(parse_sort(Some("default")), CollectionSortMode::Default);
         assert_eq!(parse_sort(Some("zzz")), CollectionSortMode::Default);
         assert_eq!(parse_sort(None), CollectionSortMode::Default);
+    }
+
+    // settings.test.ts "defaults stageCellEdits to false (edits save at once) and persists it"; the
+    // persisted round trip through prefs is in the headless `shell_commands_flow`.
+    #[test]
+    fn defaults_stage_cell_edits_to_false_and_persists_it() {
+        assert!(!stage_cell_edits(None));
+        assert!(!stage_cell_edits(Some("false")));
+        assert!(!stage_cell_edits(Some("1")), "only \"true\" is true (0.6.0 readBool)");
+        assert!(stage_cell_edits(Some(bool_str(true))));
+        assert_eq!(STAGE_EDITS_KEY, "stage-cell-edits");
     }
 
     #[test]

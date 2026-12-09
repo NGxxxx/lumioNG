@@ -1,10 +1,10 @@
 // Window-level overlays of the shell: command palette (port of CommandPalette.svelte), keyboard
 // shortcut sheet (ShortcutsDialog.svelte) and the title bar (TitleBar.svelte, ruling 361). State:
 // ShellUi, set by controllers/shell.rs and controllers/palette.rs.
-import { Button, LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { Messages, Msg } from "../messages.slint";
-import { Modal } from "modal.slint";
+import { Modal, ModalFooter, DialogButton } from "modal.slint";
 import { EnvBadge } from "../widgets.slint";
 
 export struct LabelPart {
@@ -40,7 +40,7 @@ export struct ShortcutRow {
 }
 
 export global ShellUi {
-    // The window-level modal on top: "" | "about" | "shortcuts" | "palette" (one at a time).
+    // The window-level modal on top: "" | "about" | "shortcuts" | "palette" | "audit" (one at a time).
     in-out property <string> modal;
     in property <[PaletteRow]> palette-rows;
     in property <int> palette-count;
@@ -77,10 +77,13 @@ export global ShellUi {
     in property <string> collection-sort: "default";
     in property <bool> show-system-dbs;
     in property <bool> wrap-long-lines;
+    // View › Review cell edits before saving (`stage-cell-edits`; off = cell edits are written at once).
+    in property <bool> stage-cell-edits;
     callback set-density(string);
     callback set-collection-sort(string);
     callback set-show-system-dbs(bool);
     callback set-wrap(bool);
+    callback set-stage-cell-edits(bool);
 
     // ---- About (build facts) and status bar ----
     in property <string> about-build;
@@ -93,8 +96,17 @@ export global ShellUi {
     in property <string> status-connected: "—";
     // Ctrl+K / ⌘K as shown on this platform (Welcome tips).
     in property <string> palette-combo: "Ctrl+K";
-    // Command-log entries already seen (status-bar "unseen" dot).
-    in-out property <int> log-seen;
+    // The Command log is docked under the main panel (View > toggle log, status-bar Log).
+    in-out property <bool> log-open;
+    // Saved-queries panel under the namespace tree (prefs saved-queries-open / saved-queries-height-px).
+    in-out property <bool> saved-queries-open: true;
+    in-out property <length> saved-queries-height: 180px;
+    callback toggle-saved-queries();
+    callback saved-queries-resized(length);
+    pure callback clamp-saved-queries-height(length) -> length;
+    // Height of the docked log in px (60–500, default 140; not persisted like 0.6.0).
+    in-out property <length> log-height: 140px;
+    pure callback clamp-log-height(length) -> length;
     // App-wide activity (controllers/activity.rs): message key of the latest foreground operation
     // still running ("" = idle). Background polls never set it.
     in property <string> activity;
@@ -110,8 +122,23 @@ export global ShellUi {
     // Breadcrumb of the focused session, lumio_domain::breadcrumb ("" = not connected), and its environment.
     in property <string> title-crumb;
     in property <string> focus-env;
+    // Menu bar state from controllers/commands.rs: enabled per `MENU_IDS`, Go to check marks per `GOTO_IDS`.
+    in property <[bool]> menu-enabled;
+    in property <[bool]> goto-checked;
     // The shown tab / session count changed: Rust refreshes the header and the status bar at once.
     callback context-changed();
+}
+
+// A shortcut chip (0.6.0 `kbd`: mono 11px on the hover tint).
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    width: k.preferred-width + 0.625 * Theme.rem;
+    height: k.preferred-height + 0.125 * Theme.rem + 2px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.hover;
+    k := Text { text: root.text; color: Theme.muted; font-family: Theme.mono; font-size: 0.6875 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
 }
 
 export component CommandPalette inherits Rectangle {
@@ -119,8 +146,9 @@ export component CommandPalette inherits Rectangle {
     callback close();
     background: Theme.backdrop;
 
+    // Capture pass: the focused input would take Up / Down / Return first.
     keys := FocusScope {
-        key-pressed(event) => {
+        capture-key-pressed(event) => {
             if event.text == Key.Escape { root.close(); return accept; }
             if event.text == Key.DownArrow {
                 if ShellUi.palette-count > 0 { ShellUi.palette-active = Math.mod(ShellUi.palette-active + 1, ShellUi.palette-count); }
@@ -136,90 +164,146 @@ export component CommandPalette inherits Rectangle {
 
         TouchArea { clicked => { root.close(); } }
 
+        // 0.6.0 `.palette`: 40rem at 12vh, up to 70vh, popover, `--c-surface1`, 0.75rem corners.
         Rectangle {
+            property <int> headers: ShellUi.palette-rows.length - ShellUi.palette-count;
+            property <length> list-h: self.headers * 1.5625 * Theme.rem + ShellUi.palette-count * 2.25 * Theme.rem + 0.875 * Theme.rem;
+            property <length> chrome-h: (ShellUi.palette-context.length > 0 ? 2.25 : 0.25) * Theme.rem + 3.25 * Theme.rem + 2.25 * Theme.rem;
             width: min(40 * Theme.rem, root.width - 2 * Theme.rem);
-            height: min(28 * Theme.rem, root.height - 4 * Theme.rem);
+            height: min(self.chrome-h + (ShellUi.palette-count == 0 ? 3.75 * Theme.rem : self.list-h), root.height * 0.7);
             x: (root.width - self.width) / 2;
-            y: 4 * Theme.rem;
+            y: root.height * 0.12;
             background: Theme.popover;
-            border-radius: Theme.radius-lg;
+            border-radius: 0.75 * Theme.rem;
             border-width: 1px;
-            border-color: Theme.border;
-            drop-shadow-blur: 24px;
-            drop-shadow-color: #00000059;
+            border-color: Theme.surface1;
+            drop-shadow-blur: 48px;
+            drop-shadow-offset-y: 16px;
+            drop-shadow-color: #0000008c;
+            clip: true;
             accessible-role: groupbox;
             accessible-label: @tr("palette_title" => "Command palette");
             TouchArea { }
 
             VerticalLayout {
-                padding: 0.5 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
+                // `.context`: chips 0.75rem `--c-subtext1` on `--hover`.
                 if ShellUi.palette-context.length > 0: HorizontalLayout {
+                    padding-top: 0.75 * Theme.rem;
+                    padding-left: 0.875 * Theme.rem;
                     spacing: 0.375 * Theme.rem;
                     alignment: start;
                     for c in ShellUi.palette-context: Rectangle {
                         background: Theme.hover;
                         border-radius: Theme.radius-sm;
-                        width: chip.preferred-width + 0.75 * Theme.rem;
+                        width: chip.preferred-width + 1 * Theme.rem;
                         height: chip.preferred-height + 0.25 * Theme.rem;
-                        chip := Text { text: c; color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                        chip := Text { text: c; color: Theme.subtext1; font-size: 0.75 * Theme.rem; }
                     }
                 }
-                input := LineEdit {
-                    text <=> root.query;
-                    placeholder-text: @tr("palette_placeholder" => "Type a command, or jump to a database or collection…");
+                // Borderless 1rem input over a `--border` rule.
+                Rectangle {
+                    height: 3.25 * Theme.rem;
+                    accessible-role: text-input;
                     accessible-label: @tr("palette_placeholder" => "Type a command, or jump to a database or collection…");
-                    edited(t) => { ShellUi.palette-active = 0; ShellUi.palette-query(t); }
+                    accessible-value: root.query;
+                    accessible-action-set-value(v) => {
+                        root.query = v;
+                        ShellUi.palette-active = 0;
+                        ShellUi.palette-query(v);
+                    }
+                    if root.query == "": Text {
+                        x: 1.125 * Theme.rem;
+                        text: @tr("palette_placeholder" => "Type a command, or jump to a database or collection…");
+                        color: Theme.muted;
+                        font-size: Theme.rem;
+                        vertical-alignment: center;
+                    }
+                    input := TextInput {
+                        x: 1.125 * Theme.rem;
+                        width: parent.width - 2.25 * Theme.rem;
+                        text <=> root.query;
+                        single-line: true;
+                        color: Theme.fg;
+                        font-size: Theme.rem;
+                        vertical-alignment: center;
+                        selection-background-color: Theme.text-selection;
+                        accessible-role: none;
+                        edited => { ShellUi.palette-active = 0; ShellUi.palette-query(self.text); }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
                 }
-                if ShellUi.palette-count == 0: Text {
-                    text: @tr("palette_empty" => "No matching commands or collections");
-                    color: Theme.muted;
-                    horizontal-alignment: center;
+                if ShellUi.palette-count == 0: HorizontalLayout {
+                    height: 3.75 * Theme.rem;
+                    padding-left: 1.125 * Theme.rem;
+                    Text {
+                        text: @tr("palette_empty" => "No matching commands or collections");
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
                 }
                 ListView {
                     vertical-stretch: 1;
                     for row in ShellUi.palette-rows: Rectangle {
-                        height: row.header ? 1.5 * Theme.rem : 2 * Theme.rem;
-                        border-radius: Theme.radius-sm;
-                        background: !row.header && row.index == ShellUi.palette-active ? Theme.selected : transparent;
+                        height: row.header ? 1.5625 * Theme.rem : 2.25 * Theme.rem;
                         accessible-role: list-item;
                         accessible-item-selected: !row.header && row.index == ShellUi.palette-active;
                         accessible-action-default => { if !row.header { ShellUi.palette-run(row.index); } }
+                        // `.group`: 0.625rem 1.125rem 0.25rem, 0.71875rem 500 muted.
                         if row.header: Text {
-                            x: 0.5 * Theme.rem;
+                            x: 1.125 * Theme.rem;
+                            y: parent.height - self.height - 0.25 * Theme.rem;
+                            height: self.preferred-height;
                             text: Messages.text(row.group);
-                            color: Theme.th-fg;
-                            font-size: Theme.font-size * 0.85;
-                            font-weight: 600;
-                            vertical-alignment: center;
+                            color: Theme.muted;
+                            font-size: 0.71875 * Theme.rem;
+                            font-weight: 500;
+                        }
+                        // `.item`: 2.25rem, 0.375rem inset, 0 0.75rem, `--menu-hover` when active.
+                        if !row.header: Rectangle {
+                            x: 0.375 * Theme.rem;
+                            width: parent.width - 0.75 * Theme.rem;
+                            border-radius: Theme.radius;
+                            background: row.index == ShellUi.palette-active ? Theme.menu-hover : transparent;
+                            HorizontalLayout {
+                                padding-left: 0.75 * Theme.rem;
+                                padding-right: 0.75 * Theme.rem;
+                                spacing: 0;
+                                for p in row.parts: Text {
+                                    text: p.text;
+                                    color: p.hit ? Theme.accent : row.index == ShellUi.palette-active ? Theme.fg : Theme.subtext1;
+                                    font-size: 0.84375 * Theme.rem;
+                                    font-weight: p.hit ? 600 : Theme.fw;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle { width: 0.75 * Theme.rem; }
+                                Text { text: row.detail; color: Theme.muted; font-size: 0.75 * Theme.rem; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                if row.shortcut != "": VerticalLayout { alignment: center; Kbd { text: row.shortcut; } }
+                            }
                         }
                         if !row.header: TouchArea {
                             moved => { ShellUi.palette-active = row.index; }
                             clicked => { ShellUi.palette-run(row.index); }
                         }
-                        if !row.header: HorizontalLayout {
-                            padding-left: 0.5 * Theme.rem;
-                            padding-right: 0.5 * Theme.rem;
-                            spacing: 0;
-                            for p in row.parts: Text {
-                                text: p.text;
-                                color: p.hit ? Theme.accent : Theme.fg;
-                                font-weight: p.hit ? 600 : 400;
-                                vertical-alignment: center;
-                            }
-                            Rectangle { width: 0.75 * Theme.rem; }
-                            Text { text: row.detail; color: Theme.muted; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                            Text { text: row.shortcut; color: Theme.muted; vertical-alignment: center; }
-                        }
                     }
                 }
-                // Key hints.
-                HorizontalLayout {
-                    spacing: Theme.rem;
-                    Text { text: "↑↓ " + @tr("palette_hint_navigate" => "navigate"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
-                    Text { text: "↵ " + @tr("palette_hint_run" => "run"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
-                    Rectangle { horizontal-stretch: 1; }
-                    Text { text: "esc " + @tr("palette_hint_close" => "close"); color: Theme.muted; font-size: Theme.font-size * 0.85; }
+                // `.footer`: key hints as `kbd` chips over a `--border` rule.
+                Rectangle {
+                    height: 2.25 * Theme.rem;
+                    Rectangle { y: 0; height: 1px; background: Theme.border; }
+                    HorizontalLayout {
+                        padding-left: Theme.rem;
+                        padding-right: Theme.rem;
+                        spacing: 0.25 * Theme.rem;
+                        VerticalLayout { alignment: center; Kbd { text: "↑"; } }
+                        VerticalLayout { alignment: center; Kbd { text: "↓"; } }
+                        Text { text: @tr("palette_hint_navigate" => "navigate"); color: Theme.muted; font-size: 0.75 * Theme.rem; vertical-alignment: center; }
+                        Rectangle { width: 0.75 * Theme.rem; }
+                        VerticalLayout { alignment: center; Kbd { text: "↵"; } }
+                        Text { text: @tr("palette_hint_run" => "run"); color: Theme.muted; font-size: 0.75 * Theme.rem; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Kbd { text: "esc"; } }
+                        Text { text: @tr("palette_hint_close" => "close"); color: Theme.muted; font-size: 0.75 * Theme.rem; vertical-alignment: center; }
+                    }
                 }
             }
         }
@@ -239,14 +323,12 @@ export component QuitDialog inherits Modal {
         color: Theme.fg;
         wrap: word-wrap;
     }
-    HorizontalLayout {
-        alignment: end;
-        spacing: 0.5 * Theme.rem;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("page_quit_cancel" => "Cancel");
             clicked => { ShellUi.modal = ""; }
         }
-        Button {
+        DialogButton {
             text: @tr("page_quit_confirm" => "Quit");
             primary: true;
             clicked => { ShellUi.confirm-quit(); }
@@ -259,26 +341,42 @@ export component ShortcutsDialog inherits Modal {
     card-width: 44 * Theme.rem;
 
     sv := ScrollView {
-        height: min(30 * Theme.rem, list.preferred-height);
+        height: min(36 * Theme.rem, list.preferred-height);
         content-height: list.preferred-height;
         list := VerticalLayout {
             width: sv.visible-width;
-            spacing: 0.25 * Theme.rem;
-            for r in ShellUi.shortcut-rows: HorizontalLayout {
-                padding-top: r.keys == "" ? 0.5 * Theme.rem : 0;
-                Text {
+            spacing: 0;
+            // 0.6.0: `h3` 0.71875rem 500 muted; rows 0.78125rem `--c-subtext1` over a `--row-divider` rule,
+            // the keys as `kbd` chips.
+            for r in ShellUi.shortcut-rows: Rectangle {
+                height: r.keys == "" ? 2 * Theme.rem : 1.84375 * Theme.rem;
+                if r.keys == "": Text {
+                    x: 0;
+                    y: parent.height - self.height - 0.375 * Theme.rem;
+                    height: self.preferred-height;
                     text: Messages.text(r.label);
-                    color: r.keys == "" ? Theme.th-fg : Theme.fg;
-                    font-weight: r.keys == "" ? 600 : 400;
-                    horizontal-stretch: 1;
+                    color: Theme.muted;
+                    font-size: 0.71875 * Theme.rem;
+                    font-weight: 500;
                 }
-                Text { text: r.keys; color: Theme.muted; font-family: "monospace"; }
+                // Clear of the scroll bar.
+                if r.keys != "": HorizontalLayout {
+                    padding-right: 0.75 * Theme.rem;
+                    Text {
+                        text: Messages.text(r.label);
+                        color: Theme.subtext1;
+                        font-size: 0.78125 * Theme.rem;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout { alignment: center; Kbd { text: r.keys; } }
+                }
+                if r.keys != "": Rectangle { y: parent.height - 1px; height: 1px; background: Theme.row-divider; }
             }
         }
     }
-    HorizontalLayout {
-        alignment: end;
-        Button {
+    ModalFooter {
+        DialogButton {
             text: @tr("common_close" => "Close");
             primary: true;
             clicked => { root.dismiss(); }
@@ -322,41 +420,67 @@ export component TitleBar inherits Rectangle {
         padding-left: root.menus-width;
         WindowMoveArea {
             TouchArea { double-clicked => { ShellUi.toggle-maximize(); } }
+            // 0.6.0 TitleBar: logo + menus | env chip | centered breadcrumb | search pill. Slint draws the
+            // menus from x 0 (ruling 361), so the logo follows them (ruling 441).
             HorizontalLayout {
-                padding-left: 0.75 * Theme.rem;
-                padding-right: 0.5 * Theme.rem;
-                spacing: 0.5 * Theme.rem;
-                if root.menu-titles.length == 0: Image {
+                padding-left: root.menu-titles.length > 0 ? 0.25 * Theme.rem : 0.75 * Theme.rem;
+                padding-right: root.window-buttons ? 0.5 * Theme.rem : 1 * Theme.rem;
+                spacing: 0.25 * Theme.rem;
+                logo := Image {
                     source: @image-url("../../../../assets/icons/32x32.png");
-                    width: 1 * Theme.rem;
-                    height: self.width;
+                    width: 16px;
+                    height: 16px;
                     y: (parent.height - self.height) / 2;
                     accessible-role: none;
                 }
-                EnvBadge { env: ShellUi.focus-env; y: (parent.height - self.height) / 2; }
+                Rectangle { width: 0.25 * Theme.rem; }
+                EnvBadge { md: true; env: ShellUi.focus-env; y: (parent.height - self.height) / 2; }
                 Text {
                     text: (ShellUi.title-crumb != "" ? ShellUi.title-crumb : root.title) + (root.version != "" ? " — v" + root.version : "");
                     color: Theme.muted;
+                    font-size: 0.75 * Theme.rem;
+                    horizontal-alignment: center;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
                 search := Rectangle {
-                    width: search-row.preferred-width + 1.25 * Theme.rem;
-                    height: 1.5 * Theme.rem;
+                    min-width: 8 * Theme.rem;
+                    preferred-width: 17.5 * Theme.rem;
+                    max-width: 17.5 * Theme.rem;
+                    horizontal-stretch: 0;
+                    height: 1.625 * Theme.rem;
                     y: (parent.height - self.height) / 2;
                     border-radius: Theme.radius;
                     border-width: 1px;
-                    border-color: Theme.border;
-                    background: search-area.has-hover ? Theme.hover : Theme.bg;
+                    border-color: search-area.has-hover ? Theme.surface1 : Theme.border;
+                    background: Theme.panel;
                     accessible-role: button;
                     accessible-label: @tr("palette_open" => "Search or run command");
                     accessible-action-default => { root.palette(); }
-                    search-row := HorizontalLayout {
-                        x: 0.625 * Theme.rem;
+                    HorizontalLayout {
+                        padding-left: 0.625 * Theme.rem;
+                        padding-right: 0.5 * Theme.rem;
                         spacing: 0.5 * Theme.rem;
-                        Text { text: @tr("palette_open" => "Search or run command"); color: Theme.muted; vertical-alignment: center; }
-                        Text { text: ShellUi.palette-combo; color: Theme.muted; font-size: Theme.font-size * 0.85; vertical-alignment: center; }
+                        Path {
+                            width: 13px;
+                            height: 13px;
+                            y: (parent.height - self.height) / 2;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: "M2.5 7a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0M10.5 10.5L14 14";
+                            stroke: search-area.has-hover ? Theme.fg : Theme.muted;
+                            stroke-width: 1.5px;
+                        }
+                        Text {
+                            text: @tr("palette_open" => "Search or run command");
+                            color: search-area.has-hover ? Theme.fg : Theme.muted;
+                            font-size: 0.75 * Theme.rem;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        if ShellUi.palette-combo != "": Kbd { text: ShellUi.palette-combo; y: (parent.height - self.height) / 2; }
                     }
                     search-area := TouchArea { clicked => { root.palette(); } }
                 }
@@ -373,7 +497,7 @@ export component TitleBar inherits Rectangle {
                 { icon: "M 1 1 L 10 10 M 10 1 L 1 10", label: @tr("title_bar_close" => "Close") },
             ]: Rectangle {
                 width: 2.75 * Theme.rem;
-                background: area.has-hover ? (i == 2 ? #e81123 : Theme.hover) : transparent;
+                background: area.has-hover ? (i == 2 ? Theme.danger : Theme.hover) : transparent;
                 accessible-role: button;
                 accessible-label: b.label;
                 accessible-action-default => { root.press(i); }
@@ -383,7 +507,7 @@ export component TitleBar inherits Rectangle {
                     viewbox-width: 11;
                     viewbox-height: 11;
                     commands: b.icon;
-                    stroke: area.has-hover && i == 2 ? white : Theme.fg;
+                    stroke: area.has-hover ? (i == 2 ? #ffffff : Theme.fg) : Theme.muted;
                     stroke-width: 1px;
                 }
                 area := TouchArea { clicked => { root.press(i); } }

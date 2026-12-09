@@ -1,22 +1,14 @@
 // State + callbacks of the server / admin screens (controllers/server). Rust pushes the state of the
-// shown server tab only; every global here is written by Rust and read by the screens.
+// shown pane or work tab only; every global here is written by Rust and read by the screens.
 import { Msg } from "../../messages.slint";
 import { TableRow } from "table.slint";
-import { UsersUi } from "users_view.slint";
+import { UsersUi, UsersJsonUi } from "users_view.slint";
 import { GridfsUi } from "gridfs_view.slint";
 import { WatchUi } from "watch_view.slint";
 import { CompareUi } from "compare_view.slint";
 import { ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow } from "tools_view.slint";
 
-export { TableRow, UsersUi, GridfsUi, WatchUi, CompareUi, ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow }
-
-// One server tab in the strip. `kind`: "host" | "gridfs".
-export struct ServerTab {
-    kind: string,
-    // Session label (plus a detail such as db.bucket); the kind's name is translated by the strip.
-    title: string,
-    color: color,
-}
+export { TableRow, UsersUi, UsersJsonUi, GridfsUi, WatchUi, CompareUi, ToolsUi, CmdLogUi, AuditUi, AtlasUi, CsfleUi, JobRow }
 
 export struct KeyValue {
     k: string,
@@ -24,16 +16,6 @@ export struct KeyValue {
 }
 
 export global ServerUi {
-    in property <[ServerTab]> tabs;
-    // Index of the shown server tab; -1 = a collection / Welcome tab is shown.
-    in property <int> active: -1;
-    // Kind of the shown server tab ("" when none).
-    in property <string> kind;
-    callback select(int);
-    callback close(int);
-    // A collection / Welcome tab was shown.
-    callback deactivate();
-
     // ---- status bar: the focused session's server ----
     in property <string> status-version;
     in property <string> status-uptime;
@@ -87,7 +69,6 @@ export struct ProfRow {
 export global HostUi {
     // "overview" | "ops" | "topology" | "users" | "roles".
     in property <string> section: "overview";
-    callback set-section(string);
     in property <string> title;
     in property <string> uri;
     in property <bool> read-only;
