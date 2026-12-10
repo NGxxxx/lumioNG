@@ -15,9 +15,9 @@ component IconButton inherits Rectangle {
     height: 1.125 * Theme.rem;
     border-radius: Theme.radius-sm;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: Theme.surface1;
     background: ta.has-hover && root.enabled ? (root.danger ? Theme.error-bg : Theme.tab-inactive-bg) : Theme.bg;
-    opacity: root.enabled ? 1 : 0.35;
+    opacity: root.enabled ? 1 : 0.55;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;

@@ -156,7 +156,7 @@ impl Watch {
                     c.seq += 1;
                     batch.push(to_change_event(doc, c.seq, at, sizes.get(i).copied().unwrap_or(0), &mut c.known));
                 }
-                c.dropped += append_bounded(&mut c.events, batch, |e| e.size);
+                c.dropped += append_bounded(&mut c.events, batch, MAX_CHANGE_MEM, |e| e.mem);
                 if let (Some(sel), Some(first)) = (c.selected, c.events.first()) {
                     if sel < first.seq {
                         c.selected = None;
@@ -297,7 +297,7 @@ impl Watch {
                     q.seq += 1;
                     batch.push(to_query_entry(doc, q.seq, at, sizes.get(i).copied().unwrap_or(0)));
                 }
-                q.dropped += append_bounded(&mut q.entries, batch, |e| e.size);
+                q.dropped += append_bounded(&mut q.entries, batch, MAX_CHARS, |e| e.size);
                 if let (Some(sel), Some(first)) = (q.selected, q.entries.first()) {
                     if sel < first.seq {
                         q.selected = None;

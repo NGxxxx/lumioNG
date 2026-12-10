@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lumio_domain::filter::parse_filter;
+use lumio_domain::filter::{add_condition, parse_filter, FilterOp};
 use lumio_domain::filter_history::push_filter;
 use lumio_domain::search::compile_search;
 use lumio_domain::view_presets::{upsert_preset, ViewMode, ViewPreset};
@@ -132,6 +132,42 @@ impl CollectionTabs {
             self.prefs.set(PRESETS_KEY, &tb::save_presets(stored.as_deref(), &ns, &list));
         }
         self.push_views(id);
+    }
+
+    /// 0.6.0 `filterBy` (cell menu "Filter by this value" / "Exclude this value" / "Filter: field
+    /// exists" / "is empty", header menu "field exists" / "missing"): merges `path op value` into the
+    /// applied filter (never an unapplied draft) and re-applies the filter only (0.6.0 `applyFilter`):
+    /// the applied sort and fields and the Sort / Fields drafts stay. An applied filter that no longer
+    /// parses is reported, not overwritten.
+    pub(super) fn filter_by(self: &Arc<Self>, id: u64, path: &str, op: FilterOp, value: Option<&serde_json::Value>) {
+        let ns = {
+            let mut st = lock(&self.st);
+            let Some(t) = st.tab(id) else { return };
+            match add_condition(&t.filter, path, op, value) {
+                Ok(text) => {
+                    t.toolbar_error = "";
+                    t.filter = if text == "{}" { String::new() } else { text.clone() };
+                    t.drafts.filter = text;
+                    t.page = 1;
+                    t.loaded = None;
+                    t.all_shown = false;
+                    Some((t.ns(), t.drafts.filter.clone()))
+                }
+                Err(key) => {
+                    t.toolbar_error = key;
+                    None
+                }
+            }
+        };
+        let Some((ns, typed)) = ns else {
+            self.b.with_ui(|ui| self.push(ui));
+            return;
+        };
+        let history = tb::load_history(self.prefs.get(HISTORY_KEY).as_deref(), &ns);
+        if let Some(next) = push_filter(&history, &typed, now_ms()) {
+            self.prefs.set(HISTORY_KEY, &tb::save_history(self.prefs.get(HISTORY_KEY).as_deref(), &ns, &next));
+        }
+        self.load(id, true);
     }
 
     pub(super) fn apply_history(self: &Arc<Self>, id: u64, index: usize) {

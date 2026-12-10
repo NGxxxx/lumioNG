@@ -1,6 +1,7 @@
 //! Change-stream events: turn raw events into display rows, rebuild before/after states, filter.
 //! Port of `changeEvents.ts`.
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -44,11 +45,14 @@ pub struct ChangeEvent {
     pub id: Option<Value>,
     /// Field paths an update set or removed.
     pub changed: Vec<String>,
-    pub before: Option<Doc>,
-    pub after: Option<Doc>,
+    /// Shared with [`KnownDocs`] (one copy per document state, not one per holder).
+    pub before: Option<Arc<Doc>>,
+    pub after: Option<Arc<Doc>>,
     pub before_source: BeforeSource,
     pub raw: Doc,
     pub size: usize,
+    /// Memory weight for the recording's budget: `size` plus the [`doc_weight`] of `before` and `after`.
+    pub mem: usize,
 }
 
 /// Identifies one document across a database- or deployment-wide recording.
@@ -192,47 +196,90 @@ fn changed_paths(ud: Option<&Value>) -> Vec<String> {
     set.chain(removed).chain(truncated).filter(|p| seen.insert(p.clone())).collect()
 }
 
-/// Latest known state per document (see [`doc_key`]); bounded, evicting the least recently written.
+/// Approximate serialized size of a value (bytes of compact JSON), for memory budgets.
+pub fn value_weight(v: &Value) -> usize {
+    match v {
+        Value::Null | Value::Bool(_) | Value::Number(_) => 8,
+        Value::String(s) => s.len() + 2,
+        Value::Array(a) => 2 + a.iter().map(|x| value_weight(x) + 1).sum::<usize>(),
+        Value::Object(o) => doc_weight(o),
+    }
+}
+
+/// [`value_weight`] of a document.
+pub fn doc_weight(d: &Doc) -> usize {
+    2 + d.iter().map(|(k, v)| k.len() + 4 + value_weight(v)).sum::<usize>()
+}
+
+/// Default bounds of [`KnownDocs`]: documents, and their total [`doc_weight`].
+pub const KNOWN_DOCS_CAP: usize = 20_000;
+pub const KNOWN_DOCS_MAX_BYTES: usize = 8_000_000;
+
+/// Latest known state per document (see [`doc_key`]); bounded by count and by weight, evicting the
+/// least recently written (the newest is always kept).
 #[derive(Debug, Clone)]
 pub struct KnownDocs {
     cap: usize,
+    max_bytes: usize,
+    bytes: usize,
     next: u64,
-    map: HashMap<String, (u64, Doc)>,
+    map: HashMap<String, (u64, Arc<Doc>, usize)>,
     order: BTreeMap<u64, String>,
 }
 
 impl Default for KnownDocs {
     fn default() -> Self {
-        Self::new(20_000)
+        Self::with_budget(KNOWN_DOCS_CAP, KNOWN_DOCS_MAX_BYTES)
     }
 }
 
 impl KnownDocs {
+    #[cfg(test)]
     pub fn new(cap: usize) -> Self {
-        KnownDocs { cap, next: 0, map: HashMap::new(), order: BTreeMap::new() }
+        Self::with_budget(cap, KNOWN_DOCS_MAX_BYTES)
+    }
+    pub fn with_budget(cap: usize, max_bytes: usize) -> Self {
+        KnownDocs { cap, max_bytes, bytes: 0, next: 0, map: HashMap::new(), order: BTreeMap::new() }
     }
     pub fn get(&self, k: &str) -> Option<&Doc> {
-        self.map.get(k).map(|(_, d)| d)
+        self.map.get(k).map(|(_, d, _)| &**d)
     }
-    pub fn set(&mut self, k: &str, d: Doc) {
+    fn get_shared(&self, k: &str) -> Option<Arc<Doc>> {
+        self.map.get(k).map(|(_, d, _)| d.clone())
+    }
+    pub fn set(&mut self, k: &str, d: impl Into<Arc<Doc>>) {
+        let d = d.into();
+        let w = doc_weight(&d);
+        self.set_weighed(k, d, w);
+    }
+    fn set_weighed(&mut self, k: &str, d: Arc<Doc>, w: usize) {
         self.delete(k);
         self.next += 1;
-        self.map.insert(k.to_string(), (self.next, d));
+        self.map.insert(k.to_string(), (self.next, d, w));
         self.order.insert(self.next, k.to_string());
-        if self.map.len() > self.cap {
-            if let Some((_, oldest)) = self.order.pop_first() {
-                self.map.remove(&oldest);
+        self.bytes += w;
+        while self.map.len() > 1 && (self.map.len() > self.cap || self.bytes > self.max_bytes) {
+            let Some((_, oldest)) = self.order.pop_first() else { break };
+            if let Some((_, _, w)) = self.map.remove(&oldest) {
+                self.bytes -= w;
             }
         }
     }
     pub fn delete(&mut self, k: &str) {
-        if let Some((seq, _)) = self.map.remove(k) {
+        if let Some((seq, _, w)) = self.map.remove(k) {
             self.order.remove(&seq);
+            self.bytes -= w;
         }
     }
     pub fn clear(&mut self) {
         self.map.clear();
         self.order.clear();
+        self.bytes = 0;
+    }
+    /// Total [`doc_weight`] of the documents kept.
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.bytes
     }
     pub fn len(&self) -> usize {
         self.map.len()
@@ -251,8 +298,8 @@ pub fn to_change_event(raw: Doc, seq: u64, received_at: f64, size: usize, known:
     let id_text = id.as_ref().map(stringify);
     let key = id_text.as_deref().map(|t| doc_key(&ns, t));
 
-    let pre = as_doc(raw.get("fullDocumentBeforeChange")).cloned();
-    let prev = key.as_deref().and_then(|k| known.get(k)).cloned();
+    let pre = as_doc(raw.get("fullDocumentBeforeChange")).cloned().map(Arc::new);
+    let prev = key.as_deref().and_then(|k| known.get_shared(k));
     let (before, before_source) = match (op, pre, prev) {
         (ChangeOp::Insert, ..) => (None, BeforeSource::None),
         (_, Some(p), _) => (Some(p), BeforeSource::PreImage),
@@ -260,14 +307,14 @@ pub fn to_change_event(raw: Doc, seq: u64, received_at: f64, size: usize, known:
         _ => (None, BeforeSource::None),
     };
 
-    let full = || as_doc(raw.get("fullDocument")).cloned();
+    let full = || as_doc(raw.get("fullDocument")).cloned().map(Arc::new);
     let mut changed = vec![];
     let after = match op {
         ChangeOp::Insert | ChangeOp::Replace => full(),
         ChangeOp::Update => {
             changed = changed_paths(raw.get("updateDescription"));
             match &before {
-                Some(b) => Some(apply_update_description(b, raw.get("updateDescription"))),
+                Some(b) => Some(Arc::new(apply_update_description(b, raw.get("updateDescription")))),
                 None => full(),
             }
         }
@@ -278,11 +325,13 @@ pub fn to_change_event(raw: Doc, seq: u64, received_at: f64, size: usize, known:
             changed = diff_docs(b, a).into_iter().map(|c| c.path).collect();
         }
     }
+    let after_w = after.as_deref().map_or(0, doc_weight);
+    let mem = size + before.as_deref().map_or(0, doc_weight) + after_w;
     if let Some(k) = &key {
         if op == ChangeOp::Delete {
             known.delete(k);
         } else if let Some(a) = &after {
-            known.set(k, a.clone());
+            known.set_weighed(k, a.clone(), after_w);
         }
     }
     ChangeEvent {
@@ -299,6 +348,7 @@ pub fn to_change_event(raw: Doc, seq: u64, received_at: f64, size: usize, known:
         before_source,
         raw,
         size,
+        mem,
     }
 }
 
@@ -462,8 +512,8 @@ mod tests {
             &mut known,
         );
         assert_eq!(up.before_source, BeforeSource::Session);
-        assert_eq!(up.before, Some(doc(json!({ "_id": int(1), "status": "new", "n": int(1) }))));
-        assert_eq!(up.after, Some(doc(json!({ "_id": int(1), "status": "paid", "n": int(1) }))));
+        assert_eq!(up.before.as_deref(), Some(&doc(json!({ "_id": int(1), "status": "new", "n": int(1) }))));
+        assert_eq!(up.after.as_deref(), Some(&doc(json!({ "_id": int(1), "status": "paid", "n": int(1) }))));
         assert_eq!(up.changed, ["status"]);
         assert_eq!(event_changes(&up), vec![ch("status", ChangeKind::Changed, Some(json!("new")), Some(json!("paid")))]);
 
@@ -497,7 +547,7 @@ mod tests {
             &mut KnownDocs::default(),
         );
         assert_eq!(e.before_source, BeforeSource::None);
-        assert_eq!(e.after, Some(doc(json!({ "_id": int(3), "n": int(3) }))));
+        assert_eq!(e.after.as_deref(), Some(&doc(json!({ "_id": int(3), "n": int(3) }))));
         assert_eq!(event_changes(&e), vec![ch("n", ChangeKind::Changed, None, Some(int(3)))]);
     }
 
@@ -550,6 +600,43 @@ mod tests {
         k.set("c", Doc::new());
         assert_eq!(k.get("b"), None);
         assert_eq!(k.get("a"), Some(&doc(json!({ "x": 1 }))));
+    }
+
+    #[test]
+    fn known_docs_evicts_past_byte_budget_and_keeps_newest() {
+        let big = |n: usize| doc(json!({ "s": "x".repeat(n) }));
+        let w = doc_weight(&big(100));
+        let mut k = KnownDocs::with_budget(100, w * 2);
+        k.set("a", big(100));
+        k.set("b", big(100));
+        assert_eq!((k.len(), k.bytes()), (2, w * 2));
+        k.set("c", big(100));
+        assert_eq!((k.get("a"), k.len(), k.bytes()), (None, 2, w * 2));
+        k.set("huge", big(10_000));
+        assert_eq!(k.len(), 1, "a document over the budget is still kept alone");
+        k.delete("huge");
+        assert_eq!(k.bytes(), 0);
+    }
+
+    #[test]
+    fn event_shares_after_with_known_and_weighs_its_copies() {
+        let mut known = KnownDocs::default();
+        let ins = to_change_event(insert(1, json!({ "status": "new" })), 1, 0.0, 10, &mut known);
+        let after = ins.after.clone().unwrap();
+        assert_eq!(Arc::strong_count(&after), 3, "the event, the known map and this test hold one copy");
+        assert_eq!(ins.mem, 10 + doc_weight(&after));
+        assert_eq!(known.bytes(), doc_weight(&after));
+        let up = to_change_event(update(1, json!({ "status": "paid" }), json!({})), 2, 0.0, 10, &mut known);
+        assert!(Arc::ptr_eq(up.before.as_ref().unwrap(), &after), "before is the known copy");
+        assert_eq!(up.mem, 10 + doc_weight(&after) + doc_weight(up.after.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn weight_is_close_to_compact_json_length() {
+        let d = doc(json!({ "a": "hello", "b": [1, 2, { "c": true }], "d": null }));
+        let text = serde_json::to_string(&d).unwrap().len();
+        let w = doc_weight(&d);
+        assert!(w >= text && w <= text * 2, "{w} vs {text}");
     }
 
     fn events() -> Vec<ChangeEvent> {

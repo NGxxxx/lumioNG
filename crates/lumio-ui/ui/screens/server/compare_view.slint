@@ -1,7 +1,8 @@
 // Compare / sync tab (port of CompareTab + compareView store): pick two collections (any open
 // sessions), compare them in Rust with progress, browse the differences (paged) with a field diff,
 // dry-run then apply a sync (destructive confirm, typed name on PROD). State: controllers/server/compare.rs.
-import { Button, LineEdit, CheckBox, ComboBox, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ComboBox } from "std-widgets.slint";
+import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages, Msg } from "../../messages.slint";
 import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";

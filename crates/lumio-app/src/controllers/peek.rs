@@ -396,15 +396,21 @@ impl PeekState {
         }
     }
 
-    /// The host's rows changed (reload, page change, edit): a vanished document closes a clean
-    /// drawer and is flagged stale on a dirty one; a changed row is reloaded when clean and flagged
-    /// when dirty. Returns the row to reload.
-    pub fn sync(&mut self, rows: &[Doc]) -> Option<Doc> {
+    /// `_id` (canonical ExtJSON) of the host row a [`Self::sync_row`] needs; `None`: nothing to sync.
+    pub fn sync_target(&self) -> Option<String> {
         if !self.open || self.ref_mode {
             return None;
         }
-        let target = self.target_id.clone()?;
-        let Some(row) = rows.iter().find(|r| id_json(r).as_deref() == Some(target.as_str())) else {
+        self.target_id.clone()
+    }
+
+    /// The host's rows changed (reload, page change, edit); `row` is the one with
+    /// [`Self::sync_target`]'s `_id`, if still loaded. A vanished document closes a clean drawer and
+    /// is flagged stale on a dirty one; a changed row is reloaded when clean and flagged when dirty.
+    /// Returns the row to reload.
+    pub fn sync_row(&mut self, row: Option<Doc>) -> Option<Doc> {
+        self.sync_target()?;
+        let Some(row) = row else {
             if self.dirty() {
                 self.stale = true;
             } else {
@@ -412,14 +418,14 @@ impl PeekState {
             }
             return None;
         };
-        if Some(row) == self.last_row.as_ref() {
+        if Some(&row) == self.last_row.as_ref() {
             return None;
         }
         if self.dirty() {
             self.stale = true;
             return None;
         }
-        Some(row.clone())
+        Some(row)
     }
 
     /// An undo wrote to `(db, coll)`: a clean drawer showing it reloads (returns the row), a dirty
@@ -662,15 +668,16 @@ mod tests {
         let row = doc(r#"{"_id":1,"a":1}"#);
         let seq = p.begin_load(row.clone(), src(), false);
         p.finish_load(seq, Ok(row.clone()));
-        assert_eq!(p.sync(std::slice::from_ref(&row)), None, "unchanged row");
+        assert_eq!(p.sync_target().as_deref(), Some("1"));
+        assert_eq!(p.sync_row(Some(row.clone())), None, "unchanged row");
         let changed = doc(r#"{"_id":1,"a":2}"#);
-        assert_eq!(p.sync(std::slice::from_ref(&changed)), Some(changed.clone()));
+        assert_eq!(p.sync_row(Some(changed.clone())), Some(changed.clone()));
         p.start_edit();
         p.set_draft_text(r#"{"_id":1,"a":3}"#);
-        assert_eq!(p.sync(&[]), None);
+        assert_eq!(p.sync_row(None), None);
         assert!(p.stale && p.open, "a dirty drawer stays, flagged");
         p.discard();
-        p.sync(&[]);
+        p.sync_row(None);
         assert!(!p.open, "a clean drawer closes when its document is gone");
     }
 

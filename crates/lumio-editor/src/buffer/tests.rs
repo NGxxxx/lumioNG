@@ -414,6 +414,48 @@ fn set_text_is_one_undo_step() {
 }
 
 #[test]
+fn set_text_records_only_the_changed_span() {
+    let mut b = buf("{ \"a\": 1, \"b\": 2 }|");
+    b.set_text("{ \"a\": 10, \"b\": 2 }");
+    assert_eq!(b.undo_bytes, 1, "only the inserted \"0\" is recorded");
+    assert_eq!(b.selection(), Selection::caret(b.len_chars()), "caret at the end");
+    let e = b.take_edits();
+    assert_eq!((e.len(), e[0].start_char, e[0].old_end_char, e[0].new_end_char), (1, 8, 8, 9));
+    b.undo();
+    assert_eq!(b.text(), "{ \"a\": 1, \"b\": 2 }");
+    b.redo();
+    assert_eq!(b.text(), "{ \"a\": 10, \"b\": 2 }");
+    // Overlapping prefix and suffix ("aa" -> "aaa"), multi-byte chars, and an identical text.
+    for (old, new) in [("aa", "aaa"), ("aaa", "aa"), ("héé", "hé"), ("xé", "xéé"), ("same", "same"), ("", "abc"), ("abc", "")] {
+        let mut b = Buffer::new(old);
+        b.set_text(new);
+        assert_eq!(b.text(), new, "{old} -> {new}");
+        b.undo();
+        assert_eq!(b.text(), old, "{old} -> {new} undone");
+    }
+}
+
+#[test]
+fn undo_history_is_bounded_by_groups_and_bytes() {
+    let mut b = buf("|");
+    for i in 0..UNDO_MAX_GROUPS + 20 {
+        b.replace(0, 0, if i % 2 == 0 { "a" } else { "b" }, EditKind::Other);
+    }
+    assert_eq!(b.undo.len(), UNDO_MAX_GROUPS);
+    assert_eq!(b.undo_bytes, UNDO_MAX_GROUPS);
+    let big = "x".repeat(UNDO_MAX_BYTES / 2 + 1);
+    b.set_text(&big);
+    b.set_text("");
+    assert_eq!(b.undo.len(), 1, "older groups drop past the byte budget; the newest stays");
+    assert_eq!(b.undo_bytes, big.len());
+    assert!(b.undo());
+    assert_eq!(b.text(), big);
+    assert_eq!((b.undo_bytes, b.can_undo()), (0, false));
+    assert!(b.redo());
+    assert_eq!(b.undo_bytes, big.len());
+}
+
+#[test]
 fn undo_redo_emit_edits_for_highlighter() {
     let mut b = buf("|");
     b.insert_text("abc");

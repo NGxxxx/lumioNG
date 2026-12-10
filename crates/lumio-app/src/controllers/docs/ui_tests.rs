@@ -27,6 +27,7 @@ pub(crate) struct Harness {
     pub docs: Arc<Docs>,
     pub nav: Arc<Nav>,
     pub sessions: Arc<Sessions>,
+    pub tabs: Arc<CollectionTabs>,
     root: std::path::PathBuf,
     _rt: tokio::runtime::Runtime,
 }
@@ -63,9 +64,9 @@ pub(crate) fn harness(name: &str) -> Harness {
     query.wire(&ui);
     query.set_links(docs.clone(), tabs.clone());
     let nav = Nav::new(b, sessions.clone());
-    nav.set_links(NavLinks { tabs, query, server, docs: docs.clone() });
+    nav.set_links(NavLinks { tabs: tabs.clone(), query, server, docs: docs.clone() });
     nav.wire(&ui);
-    Harness { ui, docs, nav, sessions, root, _rt: rt }
+    Harness { ui, docs, nav, sessions, tabs, root, _rt: rt }
 }
 
 pub(crate) fn find(ui: &AppWindow, label: &str, role: AccessibleRole) -> ElementHandle {
@@ -799,4 +800,134 @@ fn validator_tree_and_open_violators_headless() {
     assert_eq!((got[0].0.as_str(), got[0].1.as_str()), ("s1", "shop"));
     assert_eq!(got[0].2, r#"db.getCollection("orders").find({"$nor":[{"$jsonSchema":{"bsonType":"object"},"p":{"$gt":1}}]}).limit(20)"#);
     assert!(crate::bridge::lock(&docs.admin).is_none(), "the query work tab covers the pane: its state is dropped");
+}
+
+/// The collection tab's "All matching filter…" items (Update / Delete / Export ▸) act on every
+/// matching document, not on the loaded page: 120 documents, 100 matching the tab's filter, a page of
+/// 50. Writes only to `lumio_test_many.all_matching_scope` (dropped at the end).
+/// `LUMIO_TEST_MONGO_URI=mongodb://localhost:27017 cargo test -p lumio-app all_matching -- --ignored`
+#[test]
+#[ignore = "needs a MongoDB server (LUMIO_TEST_MONGO_URI, default mongodb://localhost:27017)"]
+fn all_matching_items_act_on_every_matching_document() {
+    use crate::controllers::collection_query::PageResult;
+    use crate::controllers::grid_bridge::View;
+    use crate::{CollUi, ExportUi};
+    use lumio_core::state::{AppState, Session};
+    use lumio_grid::GridAction;
+    use mongodb::bson::{doc, Document};
+
+    const DB: &str = "lumio_test_many";
+    const COLL: &str = "all_matching_scope";
+    let uri = std::env::var("LUMIO_TEST_MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".into());
+    let h = harness("allmatch");
+    let ui = &h.ui;
+    let core = h.docs.b.core.clone();
+    let sid = connected(&h, 31, &[(DB, &[COLL])]);
+    let client = h._rt.block_on(mongodb::Client::with_uri_str(&uri)).unwrap();
+    let coll = client.database(DB).collection::<Document>(COLL);
+    h._rt.block_on(async {
+        let _ = coll.drop().await;
+        let docs: Vec<Document> = (0..120).map(|i| doc! { "_id": i, "grp": if i < 100 { "a" } else { "b" } }).collect();
+        coll.insert_many(docs).await.unwrap();
+        core.state::<AppState>().insert_session(sid.clone(), Session::new(client.clone(), false, "S31".into(), String::new())).await;
+    });
+    let count = |f: Document| h._rt.block_on(async { coll.count_documents(f).await }).unwrap();
+
+    // The tab with filter {"grp":"a"} (100 matching) and its first page of 50.
+    let filter = r#"{"grp":"a"}"#;
+    h.nav.select_collection(&sid, DB, COLL);
+    let id = h.tabs.shown_id().expect("collection tab");
+    let c = ui.global::<CollUi>();
+    c.invoke_draft_changed("filter".into(), filter.into());
+    c.invoke_run();
+    let st = core.state::<AppState>();
+    let (total, page) = h._rt.block_on(async {
+        let n = lumio_core::services::query::count_documents(sid.clone(), DB.into(), COLL.into(), Some(filter.into()), None, core.state::<AppState>()).await.unwrap();
+        let p = lumio_core::services::query::query_page(sid.clone(), DB.into(), COLL.into(), 0, 50, Some(filter.into()), None, None, None, core.clone(), st).await.unwrap();
+        (n, p)
+    });
+    assert_eq!((total, page.len()), (100, 50));
+    h.tabs.apply(ui, id, 2, Some(Ok(total as usize)), Ok(PageResult { docs: page, used_skip: 0, loaded: None }), 1);
+    assert_eq!((c.get_total(), c.get_table_rows().row_count()), (100, 50), "the tab shows the filter applied");
+
+    // Menu labels: "All matching filter…" carries no page count; "Selected (n)" is the selection.
+    h.tabs.grid_action(id, View::Table, GridAction::ContextMenu { row: 0, path: Some("grp".into()), x: 10.0, y: 10.0 });
+    let rows = crate::controllers::grid_menu::rows_with_children(ui);
+    let label = |action: &str| rows.iter().find(|r| r.id == action).map(|r| (r.label.key.to_string(), r.label.arg.to_string())).expect(action);
+    assert_eq!(label("update_filter"), ("context_menu_update_all_filter".into(), String::new()));
+    assert_eq!(label("delete_filter"), ("context_menu_delete_all_filter".into(), String::new()));
+    assert_eq!(label("export_filter"), ("context_menu_export_all_filter".into(), String::new()));
+    assert_eq!(label("update_sel").1, "1", "the clicked row only");
+
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let t0 = std::time::Instant::now();
+        while !done() {
+            assert!(t0.elapsed() < std::time::Duration::from_secs(20), "timed out: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+
+    // Export ▸ All matching filter…: the summary counts every match; the file gets all 100.
+    c.invoke_menu_action("export_filter".into());
+    let e = ui.global::<ExportUi>();
+    assert!(e.get_summary().contains("100"), "{}", e.get_summary());
+    let file = h.root.join("all_matching.json");
+    e.set_format("json".into());
+    e.set_include_metadata(false);
+    e.set_file(file.to_string_lossy().as_ref().into());
+    e.invoke_start();
+    let exported = || std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(&t).ok()).map(|v| v.len());
+    wait("export", &|| exported().is_some());
+    assert_eq!(exported(), Some(100), "every matching document, not the page");
+
+    // Update ▸ All matching filter…: the dialog runs on the tab's filter; 100 documents change.
+    h.tabs.grid_action(id, View::Table, GridAction::ContextMenu { row: 0, path: Some("grp".into()), x: 10.0, y: 10.0 });
+    c.invoke_menu_action("update_filter".into());
+    let b = ui.global::<BulkUi>();
+    let same = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap() == serde_json::from_str::<serde_json::Value>(filter).unwrap();
+    assert!(b.get_scope() == "filter" && same(&b.get_filter()), "{}", b.get_filter());
+    b.set_update_text(r#"{"$set":{"touched":true}}"#.into());
+    b.invoke_run();
+    // Without a count (it arrives on the event loop, absent here) the gate asks; confirm it.
+    if ui.global::<GateUi>().get_open() {
+        ui.global::<GateUi>().invoke_confirm();
+    }
+    wait("update_many", &|| count(doc! { "touched": true }) == 100);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(count(doc! { "touched": true }), 100);
+    assert_eq!(count(doc! { "grp": "b", "touched": true }), 0, "outside the filter untouched");
+    b.invoke_close();
+
+    // Delete ▸ All matching filter…: all 100 matching go, the other 20 stay.
+    h.tabs.grid_action(id, View::Table, GridAction::ContextMenu { row: 0, path: Some("grp".into()), x: 10.0, y: 10.0 });
+    c.invoke_menu_action("delete_filter".into());
+    assert!(b.get_scope() == "filter" && b.get_mode() == "delete" && same(&b.get_filter()), "{}", b.get_filter());
+    b.invoke_run();
+    // Without a count (it arrives on the event loop, absent here) the gate asks; confirm it.
+    if ui.global::<GateUi>().get_open() {
+        ui.global::<GateUi>().invoke_confirm();
+    }
+    wait("delete_many", &|| count(doc! {}) == 20);
+    assert_eq!(count(doc! { "grp": "b" }), 20);
+
+    h._rt.block_on(async { coll.drop().await }).unwrap();
+}
+
+/// The long-string editor keeps what was typed across a form push (a refused save, extras arriving):
+/// the re-created editor reads `long-edit-text`, which follows the edits.
+#[test]
+fn long_string_edits_survive_a_form_push_headless() {
+    let h = harness("longedit");
+    let (ui, docs) = (&h.ui, &h.docs);
+    let f = ui.global::<DocFormUi>();
+    let doc = json!({ "_id": {"$oid": "507f1f77bcf86cd799439011"}, "note": "line one\nline two" });
+    let sid = connected(&h, 32, &[("shop", &["orders"])]);
+    h.nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc.as_object().unwrap().clone()));
+    find(ui, "note", AccessibleRole::TextInput).invoke_accessible_default_action();
+    assert_eq!(f.get_long_edit(), row_index(ui, "note") as i32, "the editor is open");
+    find(ui, "note", AccessibleRole::TextInput).set_accessible_value("typed");
+    assert_eq!(f.get_long_edit_text(), "typed");
+    docs.push_form(ui);
+    assert_eq!(find(ui, "note", AccessibleRole::TextInput).accessible_value().as_deref(), Some("typed"), "not the opened text");
+    assert_eq!(f.get_rows().row_data(row_index(ui, "note")).unwrap().text, "typed");
 }

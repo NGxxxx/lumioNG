@@ -2,7 +2,8 @@
 // field search, expand/collapse all, one row per visible field with a typed input, remove buttons
 // and an "add field / add item" row at the end of every open container. Rows come from Rust
 // (controllers/docs/tree.rs); every edit goes back through DocFormUi callbacks.
-import { LineEdit, CheckBox, ComboBox, Button, ListView, TextEdit } from "std-widgets.slint";
+import { LineEdit, CheckBox, ComboBox, Button, TextEdit } from "std-widgets.slint";
+import { ListView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Msg } from "../../messages.slint";
 import { ErrorText, MiniInput } from "../../widgets.slint";
@@ -86,6 +87,15 @@ component TreeAdder inherits HorizontalLayout {
 component TreeRowView inherits Rectangle {
     in property <TreeRowData> entry;
     in property <int> index;
+    // Opens this row's long string for editing, with the whole value.
+    function edit-long() {
+        DocFormUi.long-edit-text = DocFormUi.long-text(root.index);
+        DocFormUi.long-edit = root.index;
+    }
+    function close-long() {
+        DocFormUi.long-edit = -1;
+        DocFormUi.long-edit-text = "";
+    }
     property <bool> has-error: entry.error.key != "" || entry.error.arg != "";
     background: entry.hit ? Theme.selected : transparent;
     accessible-role: list-item;
@@ -160,14 +170,80 @@ component TreeRowView inherits Rectangle {
                 label: entry.key;
                 edited(t) => { DocFormUi.leaf-edited(root.index, t); }
             }
-            if entry.kind == 0 && entry.input == 3: TextEdit {
+            // Long or multi-line string (0.6.0 textarea): a capped preview (Rust cuts it) until clicked,
+            // then a TextEdit with the whole value; leaving it (focus, Escape) shows the preview again.
+            // A TextEdit per long string shaped megabytes on every show (r456).
+            if entry.kind == 0 && entry.input == 3 && DocFormUi.long-edit != root.index: Rectangle {
                 horizontal-stretch: 1;
                 height: 4.5 * Theme.rem;
-                text: entry.text;
-                // View › Wrap long lines (prefs wrap-long-lines).
-                wrap: ShellUi.wrap-long-lines ? word-wrap : no-wrap;
+                border-width: 1px;
+                border-color: preview-keys.has-focus ? Theme.accent : Theme.surface1;
+                border-radius: Theme.radius;
+                accessible-role: text-input;
                 accessible-label: entry.key;
-                edited(t) => { DocFormUi.leaf-edited(root.index, t); }
+                accessible-value: entry.text;
+                accessible-action-default => { root.edit-long(); }
+                // A square clip (a rounded one renders into a layer).
+                Rectangle {
+                    x: 0.375 * Theme.rem;
+                    y: 0.25 * Theme.rem;
+                    width: parent.width - 0.75 * Theme.rem;
+                    height: parent.height - 0.5 * Theme.rem;
+                    clip: true;
+                    Text {
+                        y: 0;
+                        width: parent.width;
+                        text: entry.text;
+                        wrap: word-wrap;
+                        color: Theme.fg;
+                        font-family: Theme.mono;
+                    }
+                }
+                // Tab reaches the preview; Return / Space open the editor (under the TouchArea: clicks go there).
+                preview-keys := FocusScope {
+                    key-pressed(e) => {
+                        if e.text == Key.Return || e.text == " " {
+                            root.edit-long();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: text;
+                    clicked => { root.edit-long(); }
+                }
+            }
+            if entry.kind == 0 && entry.input == 3 && DocFormUi.long-edit == root.index: FocusScope {
+                horizontal-stretch: 1;
+                height: 4.5 * Theme.rem;
+                focus-on-click: false;
+                capture-key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        root.close-long();
+                        return accept;
+                    }
+                    return reject;
+                }
+                init => { long-input.focus(); }
+                long-input := TextEdit {
+                    width: parent.width;
+                    height: parent.height;
+                    text: DocFormUi.long-edit-text;
+                    // View › Wrap long lines (prefs wrap-long-lines).
+                    wrap: ShellUi.wrap-long-lines ? word-wrap : no-wrap;
+                    accessible-label: entry.key;
+                    // Kept in step: a form push re-creates this row and reads the text back from here.
+                    edited(t) => {
+                        DocFormUi.long-edit-text = t;
+                        DocFormUi.leaf-edited(root.index, t);
+                    }
+                    changed has-focus => {
+                        if !self.has-focus && DocFormUi.long-edit == root.index {
+                            root.close-long();
+                        }
+                    }
+                }
             }
             if entry.kind == 0 && entry.input == 2: HorizontalLayout {
                 horizontal-stretch: 1;
@@ -262,7 +338,7 @@ export component TreeEditor inherits VerticalLayout {
         Rectangle {
             width: exp-t.preferred-width + 1 * Theme.rem;
             border-width: 1px;
-            border-color: Theme.border;
+            border-color: Theme.surface1;
             border-radius: Theme.radius-sm;
             background: exp-ta.has-hover ? Theme.cell-border : Theme.bg;
             accessible-role: button;

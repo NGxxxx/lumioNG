@@ -298,3 +298,14 @@ fn atlas_secret_is_sealed_by_the_vault_and_refused_when_it_cannot_seal() {
     atlas_secret_forget(&store, &ctx, "id");
     assert!(!atlas_path(&ctx).exists());
 }
+
+#[test]
+fn store_calls_leave_the_tokio_runtime() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+    // On a runtime thread a nested block_on (the zbus Secret Service backend) would panic.
+    let nested = rt.block_on(async {
+        off_runtime(|| tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async { 7 }))
+    });
+    assert_eq!(nested, 7);
+    assert_eq!(off_runtime(|| 3), 3, "outside a runtime it runs in place");
+}

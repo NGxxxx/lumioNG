@@ -26,6 +26,7 @@ use std::ops::Deref;
 use std::rc::Rc;
 
 use lumio_domain::doc::Doc;
+use lumio_domain::docid::id_json;
 use lumio_domain::schema::flatten_paths;
 
 /// Parsed documents kept per store (≥ the rows a view shows at once, with headroom).
@@ -196,6 +197,12 @@ impl DocStore {
                 self.raw(i).map(|r| DocRef::Shared(Rc::new(parse_doc(r))))
             }
         }
+    }
+
+    /// The first document whose `_id` (canonical ExtJSON, `lumio_domain::docid::id_json`) is
+    /// `id_text`; documents are parsed one at a time, never the whole page at once.
+    pub fn find_by_id(&self, id_text: &str) -> Option<Doc> {
+        (0..self.len()).find_map(|i| self.load(i).filter(|d| id_json(d).as_deref() == Some(id_text)).map(|d| (*d).clone()))
     }
 
     /// Run `f` on the first `n` documents as one slice (parsed temporarily for a raw store).
@@ -457,6 +464,15 @@ mod tests {
     fn both(texts: &[&str]) -> (Vec<String>, Vec<String>) {
         let parsed: Vec<Doc> = texts.iter().map(|t| serde_json::from_str(t).unwrap()).collect();
         (DocStore::from_raw(texts.iter()).leaf_paths(), flatten_paths(&parsed))
+    }
+
+    #[test]
+    fn find_by_id_parses_one_at_a_time_and_skips_the_cache() {
+        let s = DocStore::from_raw(["{\"_id\":1,\"a\":1}", "{\"_id\":{\"$oid\":\"64b000000000000000000001\"},\"a\":2}"]);
+        assert_eq!(s.find_by_id("{\"$oid\":\"64b000000000000000000001\"}").map(|d| d["a"].clone()), Some(json!(2)));
+        assert_eq!(s.find_by_id("1").map(|d| d["a"].clone()), Some(json!(1)));
+        assert_eq!(s.find_by_id("3"), None);
+        assert_eq!(s.cached(), 0);
     }
 
     #[test]

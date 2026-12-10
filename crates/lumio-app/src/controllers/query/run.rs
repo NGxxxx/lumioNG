@@ -112,6 +112,11 @@ impl QueryTabs {
             st.pending_switch.take()
         };
         let Some(p) = p else { return self.refresh() };
+        // Explain works on the tab on screen: refused if the asking tab is no longer shown.
+        if p.explain && self.active_id() != Some(p.tab) {
+            self.with_tab(p.tab, |t| t.explain.after_run = false);
+            return self.refresh();
+        }
         self.rebind_session(p.tab, &p.to);
         if p.explain {
             self.explain();
@@ -228,8 +233,7 @@ impl QueryTabs {
                     match r.shown {
                         Shown::Rows(rows) => {
                             t.result.total = rows.len();
-                            rows_for_grid = Some((rows.clone(), 0));
-                            t.result.rows = rows;
+                            rows_for_grid = Some((rows, 0));
                         }
                         Shown::Paged(recipe) => {
                             t.result.page = 1;
@@ -237,8 +241,7 @@ impl QueryTabs {
                                 Some(Ok(page)) => {
                                     let rows: Vec<String> = page.iter().map(|d| d.get().to_string()).collect();
                                     t.result.total = rows.len();
-                                    rows_for_grid = Some((rows.clone(), recipe.base_skip.max(0) as usize));
-                                    t.result.rows = rows;
+                                    rows_for_grid = Some((rows, recipe.base_skip.max(0) as usize));
                                 }
                                 Some(Err(e)) => t.error = Some(e),
                                 None => {}
@@ -344,8 +347,7 @@ impl QueryTabs {
                 match res {
                     Ok(docs) => {
                         let rows: Vec<String> = docs.iter().map(|d| d.get().to_string()).collect();
-                        rows_for_grid = Some((rows.clone(), recipe.base_skip.max(0) as usize + skip_for(page, PAGE_SIZE)));
-                        t.result.rows = rows;
+                        rows_for_grid = Some((rows, recipe.base_skip.max(0) as usize + skip_for(page, PAGE_SIZE)));
                         t.result.page = page;
                     }
                     Err(e) => t.error = Some(e),

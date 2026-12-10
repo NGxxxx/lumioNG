@@ -117,9 +117,52 @@ pub fn describe_undo(entry: &UndoEntry) -> UndoDescription {
     }
 }
 
+/// Approximate text bytes an entry keeps (see [`crate::change_events::doc_weight`]).
+pub fn undo_weight(e: &UndoEntry) -> usize {
+    use crate::change_events::{doc_weight, value_weight};
+    match &e.kind {
+        UndoKind::Replace { before, after } => doc_weight(before) + doc_weight(after),
+        UndoKind::Cell(c) => c.id_json.len() + c.path.len() + [&c.before, &c.after].iter().map(|v| v.as_ref().map_or(0, value_weight)).sum::<usize>(),
+        UndoKind::Insert { doc } => doc_weight(doc),
+        UndoKind::Delete { docs } => docs.iter().map(doc_weight).sum(),
+    }
+}
+
+/// Keeps the newest entries (`entries` is newest first) within `max_count` and `max_bytes` of
+/// [`undo_weight`]; the newest one is always kept.
+pub fn cap_entries(entries: &mut Vec<UndoEntry>, max_count: usize, max_bytes: usize) {
+    let mut total = 0;
+    let keep = entries
+        .iter()
+        .take(max_count.max(1))
+        .position(|e| {
+            total += undo_weight(e);
+            total > max_bytes
+        })
+        .map_or(entries.len().min(max_count.max(1)), |i| i.max(1));
+    entries.truncate(keep);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caps_entries_by_count_and_weight_keeping_the_newest() {
+        let del = |n: usize| entry(UndoKind::Delete { docs: vec![doc(json!({ "s": "x".repeat(n) }))] });
+        let w = undo_weight(&del(100));
+        let mut v: Vec<UndoEntry> = (0..5).map(|_| del(100)).collect();
+        cap_entries(&mut v, 3, usize::MAX);
+        assert_eq!(v.len(), 3);
+        cap_entries(&mut v, 10, w * 2);
+        assert_eq!(v.len(), 2);
+        let mut v = vec![del(10_000), del(100)];
+        cap_entries(&mut v, 10, w);
+        assert_eq!(v.len(), 1, "the newest stays even over the budget");
+        let mut v: Vec<UndoEntry> = Vec::new();
+        cap_entries(&mut v, 10, 0);
+        assert!(v.is_empty());
+    }
 
     fn doc(v: Value) -> Doc {
         v.as_object().unwrap().clone()

@@ -90,6 +90,16 @@ struct UndoGroup {
     sel_after: Selection,
 }
 
+impl UndoGroup {
+    fn bytes(&self) -> usize {
+        self.changes.iter().map(|c| c.removed.len() + c.inserted.len()).sum()
+    }
+}
+
+/// Undo history bounds: the oldest groups drop past either one (the newest is always kept).
+pub const UNDO_MAX_GROUPS: usize = 500;
+pub const UNDO_MAX_BYTES: usize = 8 << 20;
+
 /// Character class used for word movement (CodeMirror "groups").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CharClass {
@@ -127,6 +137,8 @@ pub struct Buffer {
     sel: Selection,
     undo: Vec<UndoGroup>,
     redo: Vec<UndoGroup>,
+    /// Text bytes held by `undo` (see [`UNDO_MAX_BYTES`]).
+    undo_bytes: usize,
     /// When true the next edit opens a new undo group even if it could merge.
     group_broken: bool,
     /// Goal column for vertical movement (CodeMirror keeps it across up/down presses).
@@ -439,6 +451,7 @@ impl Buffer {
                     }
             });
         if mergeable {
+            self.undo_bytes += change.removed.len() + change.inserted.len();
             let g = self.undo.last_mut().expect("checked above");
             let last = &mut g.changes[0];
             match kind {
@@ -452,9 +465,25 @@ impl Buffer {
             }
             g.sel_after = self.sel;
         } else {
-            self.undo.push(UndoGroup { kind, changes: vec![change], sel_before, sel_after: self.sel });
+            self.push_group(UndoGroup { kind, changes: vec![change], sel_before, sel_after: self.sel });
         }
         self.group_broken = false;
+        self.trim_undo();
+    }
+
+    fn push_group(&mut self, g: UndoGroup) {
+        self.undo_bytes += g.bytes();
+        self.undo.push(g);
+    }
+
+    /// Drops the oldest undo groups past [`UNDO_MAX_GROUPS`] / [`UNDO_MAX_BYTES`], keeping the newest.
+    fn trim_undo(&mut self) {
+        let mut drop = 0;
+        while self.undo.len() - drop > 1 && (self.undo.len() - drop > UNDO_MAX_GROUPS || self.undo_bytes > UNDO_MAX_BYTES) {
+            self.undo_bytes -= self.undo[drop].bytes();
+            drop += 1;
+        }
+        self.undo.drain(..drop);
     }
 
     /// Replaces `[from, to)` with `text` and puts the caret at `caret` (absolute, after the edit).
@@ -477,9 +506,29 @@ impl Buffer {
     }
 
     /// Replaces the whole document (one undo step), caret at the end — the external `value` push.
+    /// Only the span between the common prefix and suffix is changed, so undo keeps just that.
     pub fn set_text(&mut self, text: &str) {
+        let text = normalize_newlines(text);
         let n = self.len_chars();
-        self.replace(0, n, text, EditKind::Other);
+        let (mut pre_c, mut pre_b) = (0, 0);
+        for (a, b) in self.rope.chars().zip(text.chars()) {
+            if a != b {
+                break;
+            }
+            pre_c += 1;
+            pre_b += b.len_utf8();
+        }
+        let (mut suf_c, mut suf_b) = (0, 0);
+        let mut old = self.rope.chars_at(n);
+        for b in text[pre_b..].chars().rev() {
+            if suf_c == n - pre_c || old.prev() != Some(b) {
+                break;
+            }
+            suf_c += 1;
+            suf_b += b.len_utf8();
+        }
+        let caret = pre_c + text[pre_b..].chars().count();
+        self.replace_with_caret(pre_c, n - suf_c, &text[pre_b..text.len() - suf_b], caret, EditKind::Other);
     }
 
     /// Several changes as ONE undo step. `changes` are `(from, to, insert)` in ORIGINAL document
@@ -501,13 +550,15 @@ impl Buffer {
         self.sel = Selection::new(new_sel.anchor.min(n), new_sel.head.min(n));
         self.goal_col = None;
         self.redo.clear();
-        self.undo.push(UndoGroup { kind: EditKind::Other, changes: recorded, sel_before, sel_after: self.sel });
+        self.push_group(UndoGroup { kind: EditKind::Other, changes: recorded, sel_before, sel_after: self.sel });
         self.group_broken = true;
+        self.trim_undo();
     }
 
     /// Undo one group. Returns false if nothing to undo.
     pub fn undo(&mut self) -> bool {
         let Some(g) = self.undo.pop() else { return false };
+        self.undo_bytes -= g.bytes();
         // `changes` are stored in application order; revert in reverse.
         for c in g.changes.iter().rev() {
             self.apply_raw(c.at, c.inserted.chars().count(), &c.removed);
@@ -524,7 +575,7 @@ impl Buffer {
             self.apply_raw(c.at, c.removed.chars().count(), &c.inserted);
         }
         self.sel = g.sel_after;
-        self.undo.push(g);
+        self.push_group(g);
         self.group_broken = true;
         true
     }

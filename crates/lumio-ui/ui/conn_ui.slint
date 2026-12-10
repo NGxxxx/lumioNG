@@ -173,6 +173,8 @@ export global SessionsUi {
     callback manage();
     // Context menu: (row index, "refresh" | "reconnect" | "disconnect" | "gridfs").
     callback menu-action(int, string);
+    // Right click on row `index` at window position (x, y): Rust opens the row's menu.
+    callback context-menu(int, length, length);
     in-out property <bool> confirm-open;
     in property <string> confirm-label;
     // Uncommitted cell edits in the session's tabs (disconnect warning).

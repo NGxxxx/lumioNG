@@ -4,13 +4,16 @@ import { Msg } from "messages.slint";
 
 // One row of the grid's context / header menu. `heading` rows are section titles (not clickable).
 // `pin`: 0 = no pin button, 1 = unpinned, 2 = pinned (filter history rows; the pin button calls
-// `menu-pin(id)`).
+// `menu-pin(id)`). `sub`: the row opens a submenu (▸); `child`: the row belongs to the submenu of
+// the `sub` row before it (Rust keeps those out of `menu` and shows them in `submenu`).
 export struct GridMenuRow {
     label: Msg,
     id: string,
     enabled: bool,
     heading: bool,
     pin: int,
+    sub: bool,
+    child: bool,
 }
 
 // One filter chip (FilterChips): field, translated operator, value text; `slow` = no index leads
@@ -271,6 +274,20 @@ export global CollUi {
     in property <length> menu-y;
     callback menu-action(string);
     callback menu-pin(string);
+    // The grid menu closed (Rust drops its rows and handler).
+    callback menu-closed();
+    // Keyboard / hover highlight (row index, -1 none); `menu-step(sub, from, dir)`: the next clickable
+    // row of the menu (or the submenu) from `from` in direction `dir` (±1), wrapping (-1 none;
+    // controllers/grid_menu.rs).
+    in-out property <int> menu-active: -1;
+    callback menu-step(bool, int, int) -> int;
+    // The open submenu: its rows (set by Rust on `menu-open-sub(parent row)`), parent row (-1 none),
+    // the parent row's top in the menu, and its highlight.
+    in property <[GridMenuRow]> submenu;
+    in-out property <int> submenu-parent: -1;
+    in-out property <length> submenu-y;
+    in-out property <int> submenu-active: -1;
+    callback menu-open-sub(int);
     // A filter box at the top of the menu ("Choose another collection…").
     in property <bool> menu-filter-shown;
     in-out property <string> menu-filter;

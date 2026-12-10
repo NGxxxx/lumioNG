@@ -268,6 +268,7 @@ impl Sessions {
         g.on_confirm_disconnect(move || me.confirm_close());
         let me = self.clone();
         g.on_menu_action(move |i, action| me.menu_action(i.max(0) as usize, &action));
+        super::sidebar_menu::wire(ui, self);
         let weak = ui.as_weak();
         g.on_manage(move || {
             if let Some(ui) = weak.upgrade() {
@@ -586,6 +587,11 @@ impl Sessions {
             _ => return None,
         };
         Some((st.sessions.get(index)?.id.clone(), db, coll))
+    }
+
+    /// The current sidebar row of a [`Sessions::row_target`] (rows move as lists arrive).
+    pub fn row_of(&self, target: &(String, String, Option<String>)) -> Option<usize> {
+        (0..lock(&self.st).rows.len()).find(|&i| self.row_target(i).as_ref() == Some(target))
     }
 
     /// The database names of session `id`, in sidebar order.

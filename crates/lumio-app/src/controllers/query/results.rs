@@ -104,17 +104,25 @@ impl QueryTabs {
         rows.push(row(msg("ref_follow", &[]), "follow", followable));
         rows.push(row(msg("context_menu_refresh", &[]), "refresh", has_recipe));
         if editable {
+            rows.push(heading(Msg::default()));
             rows.push(row(msg("context_menu_edit_cell", &[]), "edit", has_id && cell_editable));
         }
-        rows.push(heading(msg("context_menu_copy", &[])));
-        rows.push(row(msg("context_menu_copy_value", &[]), "copy_value", has_path));
-        rows.push(row(msg("context_menu_copy_field_path", &[]), "copy_path", has_path));
-        rows.push(row(msg("context_menu_copy_id", &[]), "copy_id", has_id));
-        rows.push(row(msg("context_menu_copy_selected_json", &[&count]), "copy_json", true));
-        rows.push(row(msg("context_menu_copy_selected_csv", &[&count]), "copy_csv", true));
-        rows.push(heading(msg("context_menu_export", &[])));
-        rows.push(row(msg("context_menu_export_selected", &[&count]), "export_sel", linked && (!editable || all_have_id)));
-        rows.push(row(msg("context_menu_export_all_results", &[]), "export_all", linked));
+        // 0.6.0 `scriptResultGrid`: Copy is a submenu on editable results, its items inline otherwise;
+        // Export is a submenu.
+        rows.push(heading(Msg::default()));
+        let copy = grid_menu::copy_children(&count, has_path, has_id);
+        if editable {
+            rows.extend(grid_menu::menu_sub(msg("context_menu_copy", &[]), copy));
+        } else {
+            rows.extend(copy);
+        }
+        rows.extend(grid_menu::menu_sub(
+            msg("context_menu_export", &[]),
+            vec![
+                row(msg("context_menu_export_selected", &[&count]), "export_sel", linked && (!editable || all_have_id)),
+                row(msg("context_menu_export_all_results", &[]), "export_all", linked),
+            ],
+        ));
         if editable {
             rows.push(heading(Msg::default()));
             rows.push(row(msg("context_menu_delete_selected_n", &[&count]), "delete", linked && all_have_id));
@@ -210,10 +218,12 @@ impl QueryTabs {
             }
             None => {
                 let (recipe, total) = self.with_tab(id, |t| (t.result.recipe.clone(), t.result.total)).unwrap_or((None, 0));
-                match recipe.filter(|r| r.kind == "find") {
-                    Some(r) => (r.query, r.sort, total),
+                match recipe.filter(|r| r.fixed_limit.is_none()) {
+                    Some(r) if r.kind == "find" => (r.query, r.sort, total),
+                    // A paged aggregate: the loaded page is only part of it; the whole result is read.
+                    Some(r) => return self.export_whole_aggregate(docs, s, d, c, r, columns, lang),
                     None => {
-                        // A static result: its rows by `_id`.
+                        // A static result (or a fixed `.limit(n)`, loaded whole): its rows by `_id`.
                         let ids: Option<Vec<String>> = grid::docs(id).iter().map(id_json).collect();
                         let Some(ids) = ids else {
                             return self.b.with_ui(|ui| ui.set_status(msg("query_run_selection_missing_id", &[])));
@@ -227,6 +237,27 @@ impl QueryTabs {
         let key = if n == 1 { "export_dialog_summary_selection_one" } else { "export_dialog_summary_selection_many" };
         let summary = crate::msg::text_now(&lang, key, &[&n.to_string()]);
         docs.open_export_scoped(&s, ExportScope { db: d, coll: c, filter, sort, columns, summary });
+    }
+
+    /// "All results to file…" of a paged aggregate: reads every result (the script's own skip kept),
+    /// then exports those rows.
+    #[allow(clippy::too_many_arguments)]
+    fn export_whole_aggregate(&self, docs: Arc<crate::controllers::docs::Docs>, s: String, d: String, c: String, r: super::outcome::Recipe, columns: Vec<ColumnChoice>, lang: String) {
+        let (core, timeout) = (self.b.core.clone(), self.timeout_ms());
+        let (session, db, coll) = (s.clone(), d.clone(), c.clone());
+        self.b.run(
+            async move { query::aggregate(s, d, c, r.query, Some(r.base_skip), None, Some(timeout), core.clone(), core.state::<AppState>()).await },
+            move |ui, res| match res {
+                Ok(rows) => {
+                    let picked: Vec<Doc> = rows.iter().filter_map(|r| serde_json::from_str(r.get()).ok()).collect();
+                    let n = picked.len();
+                    let key = if n == 1 { "export_dialog_summary_selection_one" } else { "export_dialog_summary_selection_many" };
+                    let summary = crate::msg::text_now(&lang, key, &[&n.to_string()]);
+                    docs.open_export_memory(&session, ExportScope { db, coll, filter: String::new(), sort: None, columns, summary }, picked);
+                }
+                Err(e) => toasts::push(ui, ToastLevel::Error, error_msg(&e)),
+            },
+        );
     }
 
     /// Delete selected (single-collection results): the collection tabs' confirmation, snapshot for
@@ -298,11 +329,9 @@ impl QueryTabs {
 
     /// New result rows: the drawer refreshes, keeps a dirty draft (stale), or closes.
     pub(super) fn peek_sync(self: &Arc<Self>, id: u64) {
-        if !self.with_tab(id, |t| t.peek.open).unwrap_or(false) {
-            return;
-        }
-        let docs = grid::docs(id);
-        if let Some(d) = self.with_tab(id, |t| t.peek.sync(&docs)).flatten() {
+        let Some(target) = self.with_tab(id, |t| t.peek.sync_target()).flatten() else { return };
+        let row = grid::find_doc(id, &target);
+        if let Some(d) = self.with_tab(id, |t| t.peek.sync_row(row)).flatten() {
             self.peek_load(id, d, false);
         }
     }
@@ -602,15 +631,14 @@ impl QueryTabs {
 
     /// The written value replaces the cell in the loaded rows (0.6.0 patched `docs` in place).
     fn patch_row(self: &Arc<Self>, id: u64, edit: &PendingEdit) {
-        let rows = self.with_tab(id, |t| {
-            let i = t.result.rows.iter().position(|r| serde_json::from_str::<Doc>(r).ok().as_ref().and_then(id_json).as_deref() == Some(edit.id_json.as_str()))?;
-            let d: Doc = serde_json::from_str(&t.result.rows[i]).ok()?;
-            let d = lumio_domain::celledit::set_by_path(&d, &edit.path, edit.after.clone());
-            t.result.rows[i] = serde_json::to_string(&d).ok()?;
-            Some(t.result.rows.clone())
+        let patched = grid::patch_row(id, |r| {
+            let d: Doc = serde_json::from_str(r).ok()?;
+            if id_json(&d).as_deref() != Some(edit.id_json.as_str()) {
+                return None;
+            }
+            serde_json::to_string(&lumio_domain::celledit::set_by_path(&d, &edit.path, edit.after.clone())).ok()
         });
-        if let Some(Some(rows)) = rows {
-            grid::reset_rows(id, &rows);
+        if patched {
             self.peek_sync(id);
         }
         self.refresh();

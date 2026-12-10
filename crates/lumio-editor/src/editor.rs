@@ -89,6 +89,9 @@ pub struct EditorCore {
     /// The last key was Escape (Escape-then-Tab moves focus; see `keymap`).
     after_escape: bool,
     completion_source: Option<Box<dyn CompletionSource>>,
+    /// Columns a line view keeps (the horizontally visible part plus a margin; all by default):
+    /// a 1 MB line is not shaped whole each time its row is drawn (r456).
+    pub col_window: Range<usize>,
 }
 
 impl EditorCore {
@@ -108,6 +111,7 @@ impl EditorCore {
             page_lines: 20,
             after_escape: false,
             completion_source: None,
+            col_window: 0..usize::MAX,
         }
     }
 
@@ -450,19 +454,27 @@ impl EditorCore {
         let mut runs = Vec::new();
         let mut col = 0;
         let fg = self.theme.foreground;
+        let (w0, w1) = (self.col_window.start, self.col_window.end);
+        // A run cut to the column window (runs keep their real column).
+        let mut push = |s: usize, e: usize, rgb: u32| {
+            let (s, e) = (s.max(w0), e.min(w1));
+            if e > s {
+                runs.push((text[s..e].iter().collect::<String>(), s, rgb));
+            }
+        };
         for (r, kind) in self.highlighter.line_runs(b.rope(), line) {
             let (s, e) = (r.start.min(len), r.end.min(len));
             if s > col {
-                runs.push((text[col..s].iter().collect(), col, fg));
+                push(col, s, fg);
             }
             if e > s.max(col) {
                 let s = s.max(col);
-                runs.push((text[s..e].iter().collect(), s, self.theme.token_color(kind)));
+                push(s, e, self.theme.token_color(kind));
                 col = e;
             }
         }
         if col < len {
-            runs.push((text[col..].iter().collect(), col, fg));
+            push(col, len, fg);
         }
         let start = b.line_start(line);
         let sel = b.selection();
@@ -526,6 +538,20 @@ mod tests {
         assert!(v.runs.contains(&("tên".into(), 16, t.key)));
         assert_eq!(v.caret, Some(0));
         assert_eq!(v.number, 1);
+    }
+
+    #[test]
+    fn a_column_window_cuts_runs_but_keeps_their_columns() {
+        let mut c = core("db.users.find({ tên: 1 })");
+        c.col_window = 5..16;
+        let v = c.line_view(0);
+        let t = EditorTheme::light();
+        assert_eq!(v.runs.first(), Some(&("ers".to_string(), 5, t.key)));
+        let joined: String = v.runs.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(joined, "ers.find({ ");
+        assert!(v.runs.iter().all(|r| r.1 >= 5 && r.1 + r.0.chars().count() <= 16));
+        c.col_window = 100..200;
+        assert!(c.line_view(0).runs.is_empty());
     }
 
     #[test]

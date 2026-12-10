@@ -233,7 +233,13 @@ impl Docs {
             self.push_db(ui);
         });
         let (core, me, s, d) = (self.b.core.clone(), self.clone(), session.to_string(), db.to_string());
+        let page = lock(&self.db).as_ref().map(|st| st.generation.clone());
         self.b.run(async move { stats::db_stats(s, d, core.state::<AppState>()).await }, move |ui, res| {
+            // A late answer for a database page that was replaced meanwhile is dropped.
+            let current = lock(&me.db).as_ref().is_some_and(|st| page.as_ref().is_some_and(|p| Arc::ptr_eq(&st.generation, p)));
+            if !current {
+                return;
+            }
             if let Some(i) = res.ok().and_then(|t| parse_db_stats(&t).ok()) {
                 let g = ui.global::<DbUi>();
                 g.set_sum_collections(format_count(i.collections).into());
@@ -241,7 +247,6 @@ impl Docs {
                 g.set_sum_data(format_bytes(i.data_size).into());
                 g.set_sum_storage(format_bytes(i.storage_size).into());
             }
-            let _ = me;
         });
     }
 
@@ -456,7 +461,7 @@ impl Docs {
                     move |ui, failed| {
                         let dropped: Vec<String> = all.iter().filter(|c| !failed.contains(c)).cloned().collect();
                         me2.sessions.refresh_session(&session);
-                        if let Some(s) = lock(&me2.db).as_mut().filter(|s| s.db == db) {
+                        if let Some(s) = lock(&me2.db).as_mut().filter(|s| s.session == session && s.db == db) {
                             if drop {
                                 s.colls.retain(|c| failed.contains(&c.0) || !c.2);
                             }
@@ -550,6 +555,15 @@ impl Docs {
         }) else {
             return;
         };
+        // Already running: the card is shown, the run is not restarted.
+        {
+            let mut k = lock(&check);
+            if k.running {
+                k.shown = true;
+                drop(k);
+                return self.b.with_ui(|ui| self.push_db(ui));
+            }
+        }
         cancel.store(false, Ordering::SeqCst);
         let my = gen.load(Ordering::SeqCst);
         *lock(&check) = IndexCheck { shown: true, total: colls.len(), running: true, ..Default::default() };

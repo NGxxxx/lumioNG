@@ -157,7 +157,10 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     // ---- result actions (0.6.0 scriptResultGrid): row menu on the shared popup, drawer ----
     q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 1, path: Some("status".into()), x: 0.0, y: 0.0 });
     let c = ui.global::<crate::CollUi>();
-    let menu: Vec<String> = c.get_menu().iter().map(|r| r.id.to_string()).collect();
+    // Copy and Export are submenus here (editable results).
+    assert!(c.get_menu().iter().any(|r| r.sub && r.label.key == "context_menu_copy"));
+    assert!(c.get_menu().iter().any(|r| r.sub && r.label.key == "context_menu_export"));
+    let menu: Vec<String> = crate::controllers::grid_menu::rows_with_children(ui).iter().map(|r| r.id.to_string()).collect();
     for item in ["peek", "open", "follow", "refresh", "copy_value", "copy_id", "copy_json", "copy_csv", "export_sel", "export_all", "delete"] {
         assert!(menu.contains(&item.to_string()), "{item} in {menu:?}");
     }
@@ -192,7 +195,8 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     o.provenance = None;
     q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([])", done(o));
     q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
-    assert!(c.get_menu().iter().any(|r| r.id == "export_all" && r.enabled));
+    assert!(crate::controllers::grid_menu::rows_with_children(ui).iter().any(|r| r.id == "export_all" && r.enabled));
+    assert!(c.get_menu().iter().any(|r| r.id == "copy_value"), "Copy items inline without a source collection (0.6.0)");
     assert!(!c.get_menu().iter().any(|r| r.id == "edit"), "no Edit cell without a source collection");
     c.invoke_menu_action("export_all".into());
     let e = ui.global::<crate::ExportUi>();
@@ -251,6 +255,25 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     assert!(g.get_paged());
     assert_eq!((g.get_page(), g.get_page_count(), g.get_total()), (1, 3, 120));
     assert_eq!(g.get_table_rows().row_count(), 50);
+    // "All results to file…" never exports just the loaded page: a paged aggregate reads its whole
+    // result first (no dialog from the 50 rows), a fixed `.limit(5)` exports its 5 rows.
+    let c = ui.global::<crate::CollUi>();
+    let e = ui.global::<crate::ExportUi>();
+    let page = || -> Vec<lumio_core::bson_json::RawDoc> { rows(50).into_iter().map(|r| serde_json::value::RawValue::from_string(r).unwrap()).collect() };
+    let agg = ResultDisplay::CursorQuery { cursor_kind: "agg".into(), db: "shop".into(), coll: "orders".into(), query: "[]".into(), sort: None, projection: None, base_skip: 0, fixed_limit: None };
+    q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([])", RunDone { outcome: Ok(outcome(agg, &[])), page: Some(Ok(page())), total: Some(Ok(120)), elapsed_ms: 3 });
+    assert_eq!((g.get_total(), g.get_table_rows().row_count()), (120, 50));
+    e.set_summary("".into());
+    q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
+    c.invoke_menu_action("export_all".into());
+    assert_eq!(e.get_summary(), "", "not opened on the loaded page");
+    let limited = ResultDisplay::CursorQuery { cursor_kind: "find".into(), db: "shop".into(), coll: "orders".into(), query: "{}".into(), sort: None, projection: None, base_skip: 0, fixed_limit: Some(5) };
+    let five: Vec<lumio_core::bson_json::RawDoc> = page().into_iter().take(5).collect();
+    q.apply_run(ui, id, 0, "shop", "db.orders.find().limit(5)", RunDone { outcome: Ok(outcome(limited, &[])), page: Some(Ok(five)), total: None, elapsed_ms: 3 });
+    q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
+    c.invoke_menu_action("export_all".into());
+    assert_eq!(e.get_summary(), "Export 5 selected documents", "the 5 results, not every match");
+    e.invoke_close();
     // A script error is shown with its location.
     let mut o = outcome(ResultDisplay::None, &[]);
     o.error = Some("ReferenceError: x is not defined (line 1, column 1)".into());

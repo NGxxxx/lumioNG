@@ -153,7 +153,7 @@ fn push_event_detail(g: &WatchUi<'_>, c: &Changes, e: Option<&ChangeEvent>) {
     g.set_d_id(e.id_text.clone().unwrap_or_default().into());
     g.set_d_can_open(e.op != ChangeOp::Delete);
     // Update / replace: the document after the change, under the field table (0.6.0 details).
-    let after = matches!(e.op, ChangeOp::Update | ChangeOp::Replace).then(|| e.after.as_ref().map(pretty)).flatten();
+    let after = matches!(e.op, ChangeOp::Update | ChangeOp::Replace).then(|| e.after.as_deref().map(pretty)).flatten();
     g.set_d_after(after.unwrap_or_default().into());
     g.set_d_tab(c.d_tab.into());
     let (caption, warn, doc, changes) = event_detail(e, c.pre_images);
@@ -180,7 +180,7 @@ fn push_event_detail(g: &WatchUi<'_>, c: &Changes, e: Option<&ChangeEvent>) {
 /// `(caption, caption is a warning, whole-document text, change rows [field, before, after])` of an event.
 pub fn event_detail(e: &ChangeEvent, pre_images: bool) -> (Msg, bool, String, Vec<Vec<String>>) {
     match e.op {
-        ChangeOp::Insert => (msg("watch_inserted_doc", &[]), false, e.after.as_ref().map(pretty).unwrap_or_default(), vec![]),
+        ChangeOp::Insert => (msg("watch_inserted_doc", &[]), false, e.after.as_deref().map(pretty).unwrap_or_default(), vec![]),
         ChangeOp::Delete => match &e.before {
             Some(b) => (msg("watch_deleted_doc", &[]), false, pretty(b), vec![]),
             None => (msg("watch_deleted_unknown", &[]), true, String::new(), vec![]),

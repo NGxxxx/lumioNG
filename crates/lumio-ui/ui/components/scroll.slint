@@ -1,0 +1,15 @@
+// The app's ScrollView / ListView: lumio-grid's gutter bars (r457) in the theme's colours. Import these
+// instead of std-widgets' (fluent draws a faint thumb over the content).
+import { ScrollView as GutterScrollView, ListView as GutterListView, ScrollMetrics } from "@lumio-grid/scroll.slint";
+export { ScrollMetrics }
+import { Theme } from "../theme.slint";
+
+export component ScrollView inherits GutterScrollView {
+    thumb: Theme.surface1;
+    thumb-active: Theme.overlay1;
+}
+
+export component ListView inherits GutterListView {
+    thumb: Theme.surface1;
+    thumb-active: Theme.overlay1;
+}

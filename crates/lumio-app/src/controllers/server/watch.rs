@@ -34,6 +34,9 @@ mod streams;
 /// Legacy `WATCH_MAX_EVENTS` / `WATCH_MAX_CHARS`: older events drop off past either bound.
 pub const MAX_EVENTS: usize = 10_000;
 pub const MAX_CHARS: usize = 64_000_000;
+/// Bound of a change recording, on `ChangeEvent::mem` (raw text plus the before / after states it
+/// keeps parsed): the legacy bound, now counting every copy an event holds.
+pub const MAX_CHANGE_MEM: usize = 64_000_000;
 /// The shown tab is redrawn at most this often while events stream in.
 const PUSH_EVERY: Duration = Duration::from_millis(250);
 
@@ -110,10 +113,10 @@ fn kind_index(k: QueryKind) -> usize {
     QUERY_KINDS.iter().position(|o| *o == k).unwrap_or(2)
 }
 
-/// Appends `batch` and drops the oldest past the bounds; returns how many were dropped.
-pub fn append_bounded<T>(list: &mut Vec<T>, batch: Vec<T>, size: impl Fn(&T) -> usize) -> u64 {
+/// Appends `batch` and drops the oldest past [`MAX_EVENTS`] or `max_size`; returns how many were dropped.
+pub fn append_bounded<T>(list: &mut Vec<T>, batch: Vec<T>, max_size: usize, size: impl Fn(&T) -> usize) -> u64 {
     list.extend(batch);
-    let kept = trim_events(list, MAX_EVENTS, MAX_CHARS, size).len();
+    let kept = trim_events(list, MAX_EVENTS, max_size, size).len();
     let drop = list.len() - kept;
     list.drain(..drop);
     drop as u64
@@ -643,12 +646,12 @@ mod tests {
     #[test]
     fn appending_keeps_the_newest_within_the_bounds() {
         let mut v: Vec<u32> = (0..MAX_EVENTS as u32).collect();
-        let dropped = append_bounded(&mut v, vec![1, 2, 3], |_| 1);
+        let dropped = append_bounded(&mut v, vec![1, 2, 3], MAX_CHARS, |_| 1);
         assert_eq!(dropped, 3);
         assert_eq!(v.len(), MAX_EVENTS);
         assert_eq!(v.last(), Some(&3));
         let mut big = vec![1u32];
-        assert_eq!(append_bounded(&mut big, vec![2], |_| MAX_CHARS), 1, "always keeps the newest");
+        assert_eq!(append_bounded(&mut big, vec![2], MAX_CHARS, |_| MAX_CHARS), 1, "always keeps the newest");
         assert_eq!(big, [2]);
     }
 

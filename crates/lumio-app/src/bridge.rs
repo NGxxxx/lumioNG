@@ -40,6 +40,22 @@ impl Bridge {
         });
     }
 
+    /// [`Bridge::run`] that can be stopped: aborting the handle drops `work` (`done` never runs).
+    pub fn run_abortable<T, F, D>(&self, work: F, done: D) -> tokio::task::AbortHandle
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+        D: FnOnce(&AppWindow, T) + Send + 'static,
+    {
+        let ui = self.ui.clone();
+        self.rt
+            .spawn(async move {
+                let value = work.await;
+                let _ = ui.upgrade_in_event_loop(move |ui| done(&ui, value));
+            })
+            .abort_handle()
+    }
+
     /// [`Bridge::run`] for foreground work the user waits for: the status bar shows `label` (a message
     /// key, 0.6.0 `activity.begin`) until every such operation has finished. Background polls use `run`.
     pub fn run_busy<T, F, D>(&self, label: &'static str, work: F, done: D)

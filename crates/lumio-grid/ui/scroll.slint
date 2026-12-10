@@ -1,0 +1,150 @@
+// Scroll views with their bars in a gutter (r457), used instead of std-widgets' ScrollView / ListView.
+// The fluent bars are drawn over the content with a 2 px thumb in `FluentPalette.border` (1.2:1 on
+// the dark panel, not settable), so content showed on both sides of the bar. Here content is laid
+// out beside and above the bars, never under them. The vertical gutter is always reserved: one that
+// appeared with the bar would make the content width depend on the content height (a binding loop
+// for wrapped text). The horizontal bar takes its row only while the content is wider.
+// Colours come from the host (`thumb`, `thumb-active`); the defaults are the dark theme's.
+
+// Width of the vertical gutter (and height of the horizontal bar).
+export global ScrollMetrics {
+    out property <length> gutter: 10px;
+}
+
+export component ScrollBar {
+    in property <bool> horizontal;
+    // Content length minus the visible length (> 0 when the bar shows).
+    in property <length> maximum;
+    in property <length> page-size;
+    // Flickable content offset (<= 0).
+    in property <length> value;
+    in property <color> thumb: #626468;
+    in property <color> thumb-active: #848991;
+    // The new content offset.
+    callback scroll(value: length);
+
+    property <length> track: (root.horizontal ? root.width : root.height) - 4px;
+    property <length> len: root.maximum <= 0px ? 0px : max(min(24px, root.track), root.track * root.page-size / (root.maximum + root.page-size));
+    property <length> pos: root.maximum <= 0px ? 0px : 2px + (root.track - root.len) * (-root.value / root.maximum);
+    property <bool> active: ta.has-hover || ta.pressed;
+
+    function scroll-to(offset: length) {
+        root.scroll(-max(0px, min(root.maximum, offset)));
+    }
+
+    ta := TouchArea {
+        property <length> start;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                let p = root.horizontal ? self.mouse-x : self.mouse-y;
+                // Outside the thumb: one page towards the click.
+                if p < root.pos {
+                    root.scroll-to(-root.value - root.page-size);
+                } else if p > root.pos + root.len {
+                    root.scroll-to(-root.value + root.page-size);
+                }
+                self.start = -root.value;
+            }
+        }
+        moved => {
+            if self.pressed && root.track > root.len {
+                root.scroll-to(self.start + (root.horizontal ? self.mouse-x - self.pressed-x : self.mouse-y - self.pressed-y) * root.maximum / (root.track - root.len));
+            }
+        }
+        scroll-event(e) => {
+            let d = root.horizontal && e.delta-x != 0 ? e.delta-x : e.delta-y;
+            if d == 0 {
+                return reject;
+            }
+            root.scroll-to(-root.value - d);
+            return accept;
+        }
+    }
+    Rectangle {
+        x: root.horizontal ? root.pos : (root.width - self.width) / 2;
+        y: root.horizontal ? (root.height - self.height) / 2 : root.pos;
+        width: root.horizontal ? root.len : root.active ? 8px : 6px;
+        height: root.horizontal ? root.active ? 8px : 6px : root.len;
+        border-radius: (root.active ? 8px : 6px) / 2;
+        background: root.active ? root.thumb-active : root.thumb;
+    }
+}
+
+export component ScrollView {
+    // Kept for std-widgets compatibility (the fluent bars ignored clicks when false).
+    in property <bool> enabled: true;
+    out property <length> visible-width <=> fl.width;
+    out property <length> visible-height <=> fl.height;
+    in-out property <length> content-width <=> fl.content-width;
+    in-out property <length> content-height <=> fl.content-height;
+    in-out property <length> content-x <=> fl.content-x;
+    in-out property <length> content-y <=> fl.content-y;
+    // `always-off` also drops the vertical gutter.
+    in property <ScrollBarPolicy> vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
+    in property <ScrollBarPolicy> horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
+    in property <bool> mouse-drag-pan-enabled <=> fl.mouse-drag-pan-enabled;
+    in property <color> thumb: #626468;
+    in property <color> thumb-active: #848991;
+    callback scrolled <=> fl.flicked;
+
+    property <length> bar: ScrollMetrics.gutter;
+    property <bool> v-gutter: root.vertical-scrollbar-policy != ScrollBarPolicy.always-off;
+    property <bool> h-on: root.horizontal-scrollbar-policy == ScrollBarPolicy.always-on
+        || (root.horizontal-scrollbar-policy == ScrollBarPolicy.as-needed && fl.content-width > fl.width);
+
+    min-height: 50px;
+    min-width: 50px;
+    horizontal-stretch: 1;
+    vertical-stretch: 1;
+    preferred-height: 100%;
+    preferred-width: 100%;
+
+    fl := Flickable {
+        x: 0;
+        y: 0;
+        width: root.width - (root.v-gutter ? root.bar : 0px);
+        height: root.height - (root.h-on ? root.bar : 0px);
+        mouse-drag-pan-enabled: false;
+        @children
+    }
+    if root.v-gutter && fl.content-height > fl.height: ScrollBar {
+        x: fl.width;
+        y: 0;
+        width: root.bar;
+        height: fl.height;
+        maximum: fl.content-height - fl.height;
+        page-size: fl.height;
+        value: fl.content-y;
+        thumb: root.thumb;
+        thumb-active: root.thumb-active;
+        scroll(v) => {
+            fl.content-y = v;
+            root.scrolled();
+        }
+    }
+    if root.h-on: ScrollBar {
+        horizontal: true;
+        x: 0;
+        y: fl.height;
+        width: fl.width;
+        height: root.bar;
+        maximum: max(0px, fl.content-width - fl.width);
+        page-size: fl.width;
+        value: fl.content-x;
+        thumb: root.thumb;
+        thumb-active: root.thumb-active;
+        scroll(v) => {
+            fl.content-x = v;
+            root.scrolled();
+        }
+    }
+}
+
+// Rows are virtualized by the compiler for an element named `ListView` whose children sit directly in a
+// Flickable; `ensure-row-visible` is filled in by the compiler.
+export component ListView inherits ScrollView {
+    @children
+    accessible-role: list;
+    accessible-orientation: Orientation.vertical;
+    public function ensure-row-visible(row: int, behavior: ScrollBehavior) {}
+}

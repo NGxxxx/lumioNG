@@ -146,6 +146,26 @@ pub fn doc_preview(doc: &Doc, max: usize) -> String {
     out
 }
 
+/// Row text on one line, as 0.6.0's `white-space: nowrap` rows: a line break and the blanks
+/// around it become one space (a Slint `Text` would wrap onto the next row).
+fn one_line(s: &str) -> String {
+    if !s.contains(['\n', '\r']) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    for (i, line) in s.split(['\n', '\r']).enumerate() {
+        let line = if i == 0 { line.trim_end() } else { line.trim() };
+        if line.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 type TzFn = Rc<dyn Fn(i64) -> i32>;
 
 pub struct TreeCore {
@@ -203,7 +223,7 @@ impl TreeCore {
             };
             let fields = n.child_count.unwrap_or_else(|| doc.keys().filter(|k| k.as_str() != "_id").count());
             let meta = format!("{{{fields}}}");
-            let text = if open { String::new() } else { doc_preview(&doc, DEFAULT_PREVIEW_MAX) };
+            let text = if open { String::new() } else { one_line(&doc_preview(&doc, DEFAULT_PREVIEW_MAX)) };
             return Some((0, n.expandable, key.into(), kind_code(Some(BsonType::Object)), meta.into(), open, text.into()));
         }
         self.with_value(row, |v| self.field_row(n, open, v))
@@ -217,7 +237,7 @@ impl TreeCore {
             (Some(t), None) => t.as_str().to_string(),
             (None, _) => String::new(),
         };
-        let text = if open { String::new() } else { p.text };
+        let text = if open { String::new() } else { one_line(&p.text) };
         Some((
             n.depth as i32,
             n.expandable,
@@ -599,6 +619,17 @@ mod tests {
         let rows = |g: &DataTreeGrid| (0..g.rows_model().row_count()).map(|r| g.rows_model().row_data(r)).collect::<Vec<_>>();
         assert_eq!(rows(&a), rows(&b));
         assert_eq!(b.core().value(4), Some(json!({"c": "x"})));
+    }
+
+    #[test]
+    fn multi_line_previews_stay_on_one_line() {
+        // 0.6.0 `.tree-row` is `white-space: nowrap`: a line break and the blanks around it show as one space.
+        let g = DataTreeGrid::new();
+        g.set_docs(Rc::new(vec![json!({"_id": 1, "s": "a\nb \r\n  c\rd"}).as_object().unwrap().clone()]));
+        assert_eq!(g.rows_model().row_data(0).unwrap().6, "{ s: a b c d }");
+        g.set_all_docs_expanded(true);
+        assert_eq!(g.rows_model().row_data(1).unwrap().6, "a b c d");
+        assert_eq!(one_line("a  b"), "a  b");
     }
 
     #[test]

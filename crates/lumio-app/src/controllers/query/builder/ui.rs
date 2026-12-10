@@ -369,25 +369,28 @@ impl QueryTabs {
             if t.preview_stash.is_none() {
                 t.preview_stash = Some(t.result.clone());
             }
-            t.result = ResultSnapshot { mode: Some(DisplayMode::GridReadonly), total: rows.len(), rows: rows.clone(), ..Default::default() };
+            t.result = ResultSnapshot { mode: Some(DisplayMode::GridReadonly), total: rows.len(), ..Default::default() };
             t.preview = Some((stage, of));
         });
-        grid::set_rows(id, &rows, 0);
+        grid::set_preview_rows(id, &rows);
         self.refresh();
     }
 
     pub(in crate::controllers::query) fn clear_preview(self: &Arc<Self>) {
         let Some(id) = self.active_id() else { return };
-        let rows = self.with_tab(id, |t| {
+        let restored = self.with_tab(id, |t| {
             t.builder.selected = None;
             t.preview = None;
-            t.preview_stash.take().map(|s| {
-                t.result = s;
-                t.result.rows.clone()
-            })
+            match t.preview_stash.take() {
+                Some(s) => {
+                    t.result = s;
+                    true
+                }
+                None => false,
+            }
         });
-        if let Some(Some(rows)) = rows {
-            grid::set_rows(id, &rows, 0);
+        if restored == Some(true) {
+            grid::restore_rows(id);
         }
         self.refresh();
     }

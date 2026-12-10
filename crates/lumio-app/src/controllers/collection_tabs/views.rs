@@ -2,7 +2,7 @@
 //! the one-shot pending filter (`pendingFilter`), the workspace filter seed, and the staged cell
 //! edits (`pendingEdits`, kept per namespace so they outlive the view).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lumio_domain::pending_edits::{stage_edit, PendingEdit};
 
@@ -79,8 +79,9 @@ impl SeededFilters {
 }
 
 /// Staged cell edits per namespace; independent of the view cache, so they survive switching away.
+/// `committing`: namespaces with a commit in flight (0.6.0 `pendingEdits.committing`).
 #[derive(Default)]
-pub struct PendingEdits(HashMap<Ns, Vec<PendingEdit>>);
+pub struct PendingEdits(HashMap<Ns, Vec<PendingEdit>>, HashSet<Ns>);
 
 impl PendingEdits {
     pub fn list(&self, session: &str, db: &str, coll: &str) -> &[PendingEdit] {
@@ -97,14 +98,33 @@ impl PendingEdits {
         }
     }
 
-    /// Sets the namespace's list as is (what a commit left).
-    pub fn replace(&mut self, session: &str, db: &str, coll: &str, list: Vec<PendingEdit>) {
+    /// Starts a commit: the edits to write, or `None` if there are none or one is already in flight.
+    pub fn begin_commit(&mut self, session: &str, db: &str, coll: &str) -> Option<Vec<PendingEdit>> {
         let key = ns(session, db, coll);
-        if list.is_empty() {
-            self.0.remove(&key);
-        } else {
-            self.0.insert(key, list);
+        let edits = self.0.get(&key).filter(|v| !v.is_empty())?.clone();
+        self.1.insert(key).then_some(edits)
+    }
+
+    /// Ends the commit: removes the edits it attempted (written, or matched no document); a failed one
+    /// and those after it stay, and so do edits staged meanwhile (0.6.0 `commit`).
+    pub fn finish_commit(&mut self, session: &str, db: &str, coll: &str, attempted: &[PendingEdit]) {
+        let key = ns(session, db, coll);
+        self.1.remove(&key);
+        if let Some(list) = self.0.get_mut(&key) {
+            for a in attempted {
+                if let Some(i) = list.iter().position(|p| p == a) {
+                    list.remove(i);
+                }
+            }
+            if list.is_empty() {
+                self.0.remove(&key);
+            }
         }
+    }
+
+    #[cfg(test)]
+    pub fn is_committing(&self, session: &str, db: &str, coll: &str) -> bool {
+        self.1.contains(&ns(session, db, coll))
     }
 
     pub fn discard(&mut self, session: &str, db: &str, coll: &str) {
@@ -249,5 +269,57 @@ mod tests {
         assert_eq!(e.count(), 1);
         e.discard("s", "d", "b");
         assert_eq!(e.count(), 0);
+    }
+
+    #[test]
+    fn edits_staged_during_a_commit_survive_it() {
+        let mut e = PendingEdits::default();
+        e.stage("s", "d", "a", edit("1", "x", 1, 2));
+        let sent = e.begin_commit("s", "d", "a").expect("commit starts");
+        e.stage("s", "d", "a", edit("2", "x", 1, 5));
+        e.finish_commit("s", "d", "a", &sent);
+        assert_eq!(e.list("s", "d", "a"), [edit("2", "x", 1, 5)]);
+        assert!(!e.is_committing("s", "d", "a"));
+    }
+
+    #[test]
+    fn a_restaged_cell_keeps_its_new_value() {
+        let mut e = PendingEdits::default();
+        e.stage("s", "d", "a", edit("1", "x", 1, 2));
+        let sent = e.begin_commit("s", "d", "a").unwrap();
+        e.stage("s", "d", "a", edit("1", "x", 2, 9));
+        e.finish_commit("s", "d", "a", &sent);
+        assert_eq!(e.list("s", "d", "a")[0].after, json!(9));
+    }
+
+    #[test]
+    fn a_second_commit_of_a_namespace_is_refused_while_one_runs() {
+        let mut cache = ViewCache::default();
+        let mut e = PendingEdits::default();
+        cache.get_or_create("s", "d", "a", 0);
+        e.stage("s", "d", "a", edit("1", "x", 1, 2));
+        e.stage("s", "d", "b", edit("1", "x", 1, 2));
+        let sent = e.begin_commit("s", "d", "a").unwrap();
+        // Switching collection and back recreates the view; the guard is the namespace's.
+        cache.get_or_create("s", "d", "b", 0);
+        cache.get_or_create("s", "d", "a", 0);
+        assert_eq!(e.begin_commit("s", "d", "a"), None);
+        assert!(e.begin_commit("s", "d", "b").is_some(), "other namespaces are independent");
+        e.finish_commit("s", "d", "a", &sent);
+        e.stage("s", "d", "a", edit("3", "x", 1, 2));
+        assert!(e.begin_commit("s", "d", "a").is_some(), "free again once it ended");
+    }
+
+    #[test]
+    fn a_failed_commit_keeps_the_failed_edit_and_the_rest() {
+        let mut e = PendingEdits::default();
+        for id in ["1", "2", "3"] {
+            e.stage("s", "d", "a", edit(id, "x", 1, 2));
+        }
+        let sent = e.begin_commit("s", "d", "a").unwrap();
+        // "1" written (or matched nothing), "2" failed: "2" and "3" stay.
+        e.finish_commit("s", "d", "a", &sent[..1]);
+        assert_eq!(e.list("s", "d", "a"), [edit("2", "x", 1, 2), edit("3", "x", 1, 2)]);
+        assert!(!e.is_committing("s", "d", "a"));
     }
 }

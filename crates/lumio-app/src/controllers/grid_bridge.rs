@@ -79,6 +79,11 @@ struct TabViews {
     widths: RefCell<HashMap<String, f32>>,
     /// Types / presence of the loaded page's first documents (header badges, ruling 221).
     schema: RefCell<Option<lumio_domain::schema::CollectionSchema>>,
+    /// `export_columns` of the loaded page; every `push` asks for it (the chips' field types), and
+    /// building it parses 200 documents (≈ 150 ms on `big_docs`).
+    columns: RefCell<Option<Rc<Vec<lumio_domain::schema::ColumnField>>>>,
+    /// `known_values` of the loaded page by `(path, max)`: the chip editor asks on every keystroke.
+    known: RefCell<HashMap<(String, usize), Vec<String>>>,
 }
 
 /// Documents of the page sampled for the header badges (0.6.0 sampled 100 documents of the
@@ -128,6 +133,8 @@ pub fn create(id: u64, layout: &TableLayout, sort: Vec<SortKey>, on_action: impl
         json_fresh: Cell::new(true),
         widths,
         schema: RefCell::new(None),
+        columns: RefCell::new(None),
+        known: RefCell::new(HashMap::new()),
     };
     VIEWS.with(|v| v.borrow_mut().insert(id, Rc::new(views)));
 }
@@ -146,6 +153,8 @@ pub fn set_page(id: u64, page: &[RawDoc], depth: Option<usize>, row_offset: usiz
     let full = Rc::new(DocStore::from_raw(page.iter().map(|d| d.get())));
     *t.schema.borrow_mut() = Some(full.with_head(BADGE_SAMPLE, lumio_domain::schema::infer_schema));
     *t.full.borrow_mut() = full;
+    *t.columns.borrow_mut() = None;
+    t.known.borrow_mut().clear();
     t.depth.set(depth);
     t.table.set_row_offset(row_offset);
     t.tree.set_row_offset(row_offset);
@@ -202,6 +211,8 @@ pub fn patch_doc(id: u64, edit: &lumio_domain::pending_edits::PendingEdit) {
     let full = patched(&t.full.borrow(), edit).map(Rc::new);
     if let Some(full) = &full {
         *t.full.borrow_mut() = full.clone();
+        *t.columns.borrow_mut() = None;
+        t.known.borrow_mut().clear();
     }
     let shown = if filtered { patched(&t.store.borrow(), edit).map(Rc::new) } else { full };
     let Some(shown) = shown else { return };
@@ -456,12 +467,19 @@ pub fn doc(id: u64, row: usize) -> Option<Doc> {
 /// path, typed from a sample of the page (the first 200 documents).
 pub fn export_columns(id: u64) -> Vec<lumio_domain::schema::ColumnField> {
     let Some(t) = get(id) else { return Vec::new() };
+    if let Some(cols) = t.columns.borrow().as_ref() {
+        return cols.to_vec();
+    }
     let store = t.full.borrow().clone();
-    let schema = store.with_head(200, lumio_domain::schema::infer_schema);
+    // The page's schema from `set_page` (same 200-document sample).
+    let mut cols = match t.schema.borrow().as_ref() {
+        Some(schema) => lumio_domain::schema::merge_columns(Some(schema), &[]),
+        None => lumio_domain::schema::merge_columns(Some(&store.with_head(BADGE_SAMPLE, lumio_domain::schema::infer_schema)), &[]),
+    };
     let paths = store.leaf_paths();
-    let mut cols = lumio_domain::schema::merge_columns(Some(&schema), &[]);
     let known: std::collections::HashSet<String> = cols.iter().map(|c| c.path.clone()).collect();
     cols.extend(paths.into_iter().filter(|p| !known.contains(p)).map(lumio_domain::schema::ColumnField::new));
+    *t.columns.borrow_mut() = Some(Rc::new(cols.clone()));
     cols
 }
 
@@ -469,15 +487,22 @@ pub fn export_columns(id: u64) -> Vec<lumio_domain::schema::ColumnField> {
 /// chip editor's suggestions (0.6.0 `valuesFor`).
 pub fn known_values(id: u64, path: &str, max: usize) -> Vec<String> {
     let Some(t) = get(id) else { return Vec::new() };
+    let key = (path.to_string(), max);
+    if let Some(v) = t.known.borrow().get(&key) {
+        return v.clone();
+    }
     let store = t.full.borrow().clone();
-    store.with_head(store.len(), |docs| lumio_domain::field_info::distinct_value_texts(docs, path, max))
+    // One document at a time; stops past `max` values. Cached until the page changes.
+    let values = lumio_domain::field_info::distinct_value_texts((0..store.len()).filter_map(|i| store.load(i)), path, max);
+    t.known.borrow_mut().insert(key, values.clone());
+    values
 }
 
-/// Every document of the loaded page (owned copies; the drawer compares them with what it shows).
-pub fn page_docs(id: u64) -> Vec<Doc> {
-    let Some(t) = get(id) else { return Vec::new() };
+/// The loaded document whose `_id` (canonical ExtJSON) is `id_text`, parsed one at a time.
+pub fn find_doc(id: u64, id_text: &str) -> Option<Doc> {
+    let t = get(id)?;
     let store = t.full.borrow().clone();
-    store.with_head(store.len(), <[Doc]>::to_vec)
+    store.find_by_id(id_text)
 }
 
 /// Rows explicitly selected in `view` (0.6.0 `selectedCount`; the cursor alone does not count).
@@ -537,5 +562,20 @@ mod tests {
         assert!(take_width_changes(901).is_empty(), "computed widths are not user changes");
         remove(901);
         assert_eq!(doc_count(901), 0);
+    }
+
+    #[test]
+    fn export_columns_follow_the_page_and_a_patched_document() {
+        let paths = |id| export_columns(id).into_iter().map(|c| c.path).collect::<Vec<_>>();
+        create(902, &TableLayout::default(), vec![], |_, _| {});
+        set_page(902, &raw(&[r#"{"_id":1,"a":1}"#]), None, 0);
+        assert_eq!(paths(902), ["_id", "a"]);
+        assert_eq!(paths(902), ["_id", "a"], "served again from the page's cache");
+        set_page(902, &raw(&[r#"{"_id":1,"b":1}"#]), None, 0);
+        assert_eq!(paths(902), ["_id", "b"], "a new page drops the cache");
+        let edit = lumio_domain::pending_edits::PendingEdit { id_json: "1".into(), path: "c".into(), before: None, after: serde_json::json!(2) };
+        patch_doc(902, &edit);
+        assert!(paths(902).contains(&"c".to_string()), "a patched document drops the cache");
+        remove(902);
     }
 }

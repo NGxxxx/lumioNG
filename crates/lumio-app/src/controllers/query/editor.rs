@@ -157,6 +157,10 @@ pub fn remove(id: u64) {
 
 /// Makes tab `id`'s editor the one on screen (`None`: none).
 pub fn show(ui: &AppWindow, id: Option<u64>) {
+    if id.is_none() {
+        // Unbind the last widget's lines: they hold its rope, undo history and syntax tree.
+        ui.global::<QueryEditorUi>().set_lines(ModelRc::default());
+    }
     if SHOWN.with(Cell::get) == id {
         return;
     }

@@ -141,6 +141,36 @@ pub fn merge_order(saved: &[String], current: &[String]) -> Vec<String> {
     out
 }
 
+/// Most paths a column order keeps (it is saved in prefs per namespace).
+pub const ORDER_CAP: usize = 500;
+
+/// Bounds `order` to `cap` paths so dynamic keys (`stats.<date>`…) cannot grow it without end: past
+/// the cap, the last paths absent from `current` and not `kept` (hidden / pinned) are dropped.
+/// Returns whether anything was dropped.
+pub fn cap_order(order: &mut Vec<String>, current: &[String], kept: impl Fn(&str) -> bool, cap: usize) -> bool {
+    if order.len() <= cap {
+        return false;
+    }
+    let present: HashSet<&str> = current.iter().map(String::as_str).collect();
+    let mut excess = order.len() - cap;
+    let mut drop = vec![false; order.len()];
+    for (i, p) in order.iter().enumerate().rev() {
+        if excess == 0 {
+            break;
+        }
+        if !present.contains(p.as_str()) && !kept(p) {
+            drop[i] = true;
+            excess -= 1;
+        }
+    }
+    let mut i = 0;
+    order.retain(|_| {
+        i += 1;
+        !drop[i - 1]
+    });
+    true
+}
+
 /// The paths of `order` that are in `current`, in `order`'s order.
 pub fn present_in_order(order: &[String], current: &[String]) -> Vec<String> {
     let present: HashSet<&str> = current.iter().map(String::as_str).collect();
@@ -175,6 +205,19 @@ mod tests {
         assert_eq!((l.pinned, l.fixed_w, l.content_w), (1, 140.0, 540.0));
         assert!(l.is_pinned(0) && !l.is_pinned(1));
         assert_eq!(l.index_of("d"), Some(3));
+    }
+
+    #[test]
+    fn cap_order_drops_the_last_absent_paths_only() {
+        let mut order = s(&["a", "x1", "b", "x2", "h", "x3"]);
+        let current = s(&["a", "b"]);
+        assert!(!cap_order(&mut order.clone(), &current, |_| false, 6));
+        assert!(cap_order(&mut order, &current, |p| p == "h", 4));
+        assert_eq!(order, s(&["a", "x1", "b", "h"]));
+        // Never drops present or kept paths, even if the cap cannot be met.
+        let mut order = s(&["a", "b", "h", "x"]);
+        cap_order(&mut order, &current, |p| p == "h", 1);
+        assert_eq!(order, s(&["a", "b", "h"]));
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // Pipeline builder of a query tab (port of builder/BuilderPanel, StageCard, StagePicker,
 // TemplatePicker, FieldPicker, GroupForm, SortForm, ProjectForm and SimpleForms): the aggregate()
 // stages as cards, kept in sync with the script text by controllers/query/builder.rs.
-import { Button, LineEdit, ComboBox, TextEdit, ScrollView, CheckBox } from "std-widgets.slint";
+import { Button, LineEdit, ComboBox, TextEdit, CheckBox } from "std-widgets.slint";
+import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
 import { LinkButton } from "../../widgets.slint";
@@ -21,15 +22,18 @@ component CardButton inherits Rectangle {
     // `.ic`: 1.5rem, borderless, muted (`--fg` on hover, `--error` for the delete).
     width: 1.5 * Theme.rem;
     height: 1.5 * Theme.rem;
-    border-radius: Theme.radius-sm;
-    background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
-    opacity: root.enabled ? 1 : 0.35;
-    Text {
-        text: root.text;
-        font-size: Theme.font-size;
-        color: ta.has-hover && root.enabled ? (root.danger ? Theme.error : Theme.fg) : Theme.muted;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
+        opacity: root.enabled ? 1 : 0.55;
+        Text {
+            text: root.text;
+            font-size: Theme.font-size;
+            color: ta.has-hover && root.enabled ? (root.danger ? Theme.error : Theme.fg) : Theme.muted;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
 }
@@ -51,7 +55,7 @@ component BarBtn inherits Rectangle {
     border-color: root.pressed-look ? Theme.fg : Theme.surface1;
     border-radius: Theme.radius;
     background: (ta.has-hover && root.enabled) || root.pressed-look ? Theme.menu-hover : Theme.panel;
-    opacity: root.enabled ? 1 : 0.5;
+    opacity: root.enabled ? 1 : 0.55;
     t := Text { text: root.text; color: Theme.fg; font-size: Theme.font-size * 12 / 13; horizontal-alignment: center; vertical-alignment: center; }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }

@@ -280,11 +280,11 @@ impl CollectionTabs {
         } else {
             rows.extend(entries.iter().enumerate().map(|(i, e)| {
                 let label = ch::history_label(&e.text, &fields, |k| crate::msg::text_now(&lang, k, &[]), &off);
-                GridMenuRow { label: raw(format!("{label}   {}", ch::ago(e.at, now))), id: format!("hist:{i}").into(), enabled: true, heading: false, pin: if e.pinned { 2 } else { 1 } }
+                GridMenuRow { label: raw(format!("{label}   {}", ch::ago(e.at, now))), id: format!("hist:{i}").into(), enabled: true, heading: false, pin: if e.pinned { 2 } else { 1 }, sub: false, child: false }
             }));
             rows.push(menu_row(msg("chips_history_clear", &[]), "hist_clear", true));
         }
-        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None }, rows, x, y);
+        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None, cell: None }, rows, x, y);
     }
 
     /// Pin button of a history row: toggles the pin and reopens the menu.

@@ -1,7 +1,8 @@
 // Session manager (port of SessionManager.svelte + SessionList.svelte): saved connections on the
 // left (filter, environment badge, last connect), the connection form on the right, actions in the
 // footer. Double-click a row = connect. Rust: controllers/connections.rs.
-import { Button, LineEdit, ListView } from "std-widgets.slint";
+import { Button, LineEdit } from "std-widgets.slint";
+import { ListView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi, SavedRow } from "../conn_ui.slint";

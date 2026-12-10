@@ -43,7 +43,7 @@ impl CollectionTabs {
         self.b.with_ui(|ui| self.push(ui));
         let core = self.b.core.clone();
         let me = self.clone();
-        self.b.run(
+        let task = self.b.run_abortable(
             async move {
                 let started = std::time::Instant::now();
                 let count = async {
@@ -58,6 +58,16 @@ impl CollectionTabs {
             },
             move |ui, (count, page, ms)| me.apply(ui, id, generation, count, page, ms),
         );
+        // A superseded load's result would be dropped by the generation guard: stop it now.
+        let mut st = lock(&self.st);
+        match st.tab(id) {
+            Some(t) if t.generation == generation => {
+                if let Some(old) = t.load_task.replace(task) {
+                    old.abort();
+                }
+            }
+            _ => task.abort(),
+        }
     }
 
     pub(crate) fn apply(self: &Arc<Self>, ui: &AppWindow, id: u64, generation: u64, count: Option<Result<usize, String>>, page: Result<cq::PageResult, String>, ms: u64) {

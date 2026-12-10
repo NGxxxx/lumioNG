@@ -4,16 +4,18 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use lumio_domain::docid::id_json;
+use lumio_domain::filter::FilterOp;
 use lumio_domain::ref_target::followable_value;
 use lumio_domain::schema::get_by_path;
 use lumio_domain::grid::SortKey;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::ComponentHandle;
 
 use crate::bridge::lock;
 use crate::controllers::collection_edit::edit_seed;
 use crate::controllers::collection_toolbar::{self as tb, HISTORY_KEY};
 use crate::controllers::docs::bulk::BulkMode;
 use crate::controllers::grid_bridge::{self as gb, View};
+use crate::controllers::grid_menu::copy_children;
 use crate::controllers::undo;
 use crate::msg::msg;
 use crate::{CollUi, GridMenuRow, Msg};
@@ -34,7 +36,7 @@ impl CollectionTabs {
         self.b.with_ui(|ui| {
             let g = ui.global::<CollUi>();
             g.set_menu_filter_shown(false);
-            g.set_menu(ModelRc::new(VecModel::from(rows)));
+            crate::controllers::grid_menu::publish(&g, rows);
             g.set_menu_x(x);
             g.set_menu_y(y);
             ui.invoke_show_grid_menu();
@@ -51,39 +53,67 @@ impl CollectionTabs {
         let linked = self.links.get().is_some();
         let has_id = doc.as_ref().and_then(id_json).is_some();
         let n = selected.to_string();
-        // 0.6.0 `collectionMenu` items (its sub-menus flattened under headings).
-        let mut rows = vec![
-            menu_row(msg("peek_quick_look", &[]), "peek", true),
-            menu_row(msg("context_menu_open_document", &[]), "open", linked && selected == 1),
-            menu_row(msg("menu_watch_document", &[]), "watch_doc", linked && selected == 1 && has_id),
-            menu_row(msg("context_menu_edit_cell", &[]), "edit", editable),
-            menu_row(msg("ref_follow", &[]), "follow", followable),
-            menu_row(msg("context_menu_refresh", &[]), "refresh", true),
-            menu_row(msg("undo_last", &[]), "undo", can_undo),
-            menu_heading(msg("context_menu_copy", &[])),
-            menu_row(msg("context_menu_copy_value", &[]), "copy_value", has_path),
-            menu_row(msg("context_menu_copy_field_path", &[]), "copy_path", has_path),
-            menu_row(msg("context_menu_copy_id", &[]), "copy_id", has_id),
-            menu_row(msg("context_menu_copy_selected_json", &[&n]), "copy_json", true),
-            menu_row(msg("context_menu_copy_selected_csv", &[&n]), "copy_csv", true),
-            menu_heading(msg("context_menu_export", &[])),
-            menu_row(msg("context_menu_export_selected", &[&n]), "export_sel", linked),
-            menu_row(msg("context_menu_export_all_filter", &[]), "export_filter", linked),
-            menu_heading(msg("context_menu_update", &[])),
-            menu_row(msg("context_menu_update_selected", &[&n]), "update_sel", linked),
-            menu_row(msg("context_menu_update_all_filter", &[]), "update_filter", linked),
-            menu_heading(msg("context_menu_delete", &[])),
-            menu_row(msg("context_menu_delete_selected", &[&n]), "delete", true),
-            menu_row(msg("context_menu_delete_all_filter", &[]), "delete_filter", linked),
-            menu_heading(Msg::default()),
-            menu_row(msg("context_menu_new_document", &[]), "new_doc", linked),
-            menu_row(msg("context_menu_duplicate_document", &[]), "duplicate", linked && selected == 1),
-        ];
-        // 0.6.0 `collectionMenu`: the Tree view adds "Expand full depth" of the clicked document.
+        // 0.6.0 `collectionMenu` items with its Copy / Export / Update / Delete submenus, in sections:
+        // quick look / cell filters · open · edit · copy / export / update · delete last.
+        let mut rows = [
+            vec![menu_row(msg("peek_quick_look", &[]), "peek", true)],
+            // 0.6.0 cell filters (one row only), right after Quick look.
+            if selected == 1 {
+                vec![
+                    menu_row(msg("cell_filter_eq", &[]), "filter_eq", has_path),
+                    menu_row(msg("cell_filter_ne", &[]), "filter_ne", has_path),
+                    menu_row(msg("cell_filter_exists", &[]), "filter_exists", has_path),
+                    menu_row(msg("cell_filter_empty", &[]), "filter_empty", has_path),
+                    menu_heading(Msg::default()),
+                ]
+            } else {
+                Vec::new()
+            },
+            vec![
+                menu_row(msg("context_menu_open_document", &[]), "open", linked && selected == 1),
+                menu_row(msg("menu_watch_document", &[]), "watch_doc", linked && selected == 1 && has_id),
+                menu_row(msg("ref_follow", &[]), "follow", followable),
+                menu_row(msg("context_menu_refresh", &[]), "refresh", true),
+                menu_heading(Msg::default()),
+                menu_row(msg("context_menu_edit_cell", &[]), "edit", editable),
+                menu_row(msg("undo_last", &[]), "undo", can_undo),
+                menu_row(msg("context_menu_new_document", &[]), "new_doc", linked),
+                menu_row(msg("context_menu_duplicate_document", &[]), "duplicate", linked && selected == 1),
+                menu_heading(Msg::default()),
+            ],
+            menu_sub(msg("context_menu_copy", &[]), copy_children(&n, has_path, has_id)),
+            menu_sub(
+                msg("context_menu_export", &[]),
+                vec![
+                    menu_row(msg("context_menu_export_selected", &[&n]), "export_sel", linked),
+                    menu_row(msg("context_menu_export_all_filter", &[]), "export_filter", linked),
+                ],
+            ),
+            menu_sub(
+                msg("context_menu_update", &[]),
+                vec![
+                    menu_row(msg("context_menu_update_selected", &[&n]), "update_sel", linked),
+                    menu_row(msg("context_menu_update_all_filter", &[]), "update_filter", linked),
+                ],
+            ),
+            vec![menu_heading(Msg::default())],
+            menu_sub(
+                msg("context_menu_delete", &[]),
+                vec![
+                    menu_row(msg("context_menu_delete_selected", &[&n]), "delete", true),
+                    menu_row(msg("context_menu_delete_all_filter", &[]), "delete_filter", linked),
+                ],
+            ),
+        ]
+        .concat();
+        // 0.6.0 `collectionMenu`: the Tree view adds "Expand full depth" of the clicked document (after
+        // Watch document).
         if view == View::Tree {
-            rows.insert(1, menu_row(msg("context_menu_expand_full_depth", &[]), "expand_full", true));
+            let at = rows.iter().position(|r| r.id == "watch_doc").map_or(1, |i| i + 1);
+            rows.insert(at, menu_row(msg("context_menu_expand_full_depth", &[]), "expand_full", true));
         }
-        self.show_menu(MenuCtx { tab: id, view, row: Some(row), path }, rows, x, y);
+        let cell = path.as_deref().zip(doc.as_ref()).and_then(|(p, d)| get_by_path(d, p).cloned());
+        self.show_menu(MenuCtx { tab: id, view, row: Some(row), path, cell }, rows, x, y);
     }
 
     pub(super) fn open_header_menu(&self, id: u64, path: String, x: f32, y: f32) {
@@ -95,20 +125,27 @@ impl CollectionTabs {
                 None => return,
             }
         };
+        // Sections: sort · copy · layout · presence filters.
         let mut rows = vec![
             menu_row(msg("col_menu_sort_asc", &[]), "sort_asc", true),
             menu_row(msg("col_menu_sort_desc", &[]), "sort_desc", true),
             menu_row(msg("col_menu_clear_sort", &[]), "sort_clear", sorted),
+            menu_heading(Msg::default()),
+            menu_row(msg("col_menu_copy_path", &[]), "copy_path", true),
+            menu_heading(Msg::default()),
             if pinned { menu_row(msg("col_menu_unpin", &[]), "unpin", true) } else { menu_row(msg("col_menu_pin", &[]), "pin", true) },
             menu_row(msg("col_menu_hide", &[]), "hide", path != "_id"),
-            menu_row(msg("col_menu_copy_path", &[]), "copy_path", true),
         ];
         if hidden > 0 {
             rows.push(menu_row(msg("app_grid_show_hidden", &[&hidden.to_string()]), "show_hidden", true));
         }
         rows.push(menu_row(msg("export_wizard_columns", &[]), "columns", true));
         rows.push(menu_row(msg("cmd_reset_layout", &[]), "reset_layout", true));
-        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: Some(path) }, rows, x, y);
+        // 0.6.0 `headerMenuItems` ends with the field's presence filters.
+        rows.push(menu_heading(Msg::default()));
+        rows.push(menu_row(msg("col_menu_exists", &[]), "col_exists", true));
+        rows.push(menu_row(msg("col_menu_not_exists", &[]), "col_not_exists", true));
+        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: Some(path), cell: None }, rows, x, y);
     }
 
     pub(super) fn menu_action(self: &Arc<Self>, action: &str) {
@@ -158,6 +195,17 @@ impl CollectionTabs {
                     self.follow_ref(id, row, &path, x, y);
                 }
             }
+            "filter_eq" | "filter_ne" | "filter_exists" | "filter_empty" => {
+                let op = match action {
+                    "filter_eq" => FilterOp::Eq,
+                    "filter_ne" => FilterOp::Ne,
+                    "filter_exists" => FilterOp::Exists,
+                    _ => FilterOp::Empty,
+                };
+                self.filter_by(id, &path, op, ctx.cell.as_ref());
+            }
+            "col_exists" => self.filter_by(id, &path, FilterOp::Exists, None),
+            "col_not_exists" => self.filter_by(id, &path, FilterOp::NotExists, None),
             "undo" => self.undo_last(),
             "delete" => self.begin_delete(id, ctx.view),
             "open" => {
@@ -240,6 +288,6 @@ impl CollectionTabs {
             menu_row(msg("export_wizard_columns", &[]), "columns", true),
             menu_row(msg("cmd_reset_layout", &[]), "reset_layout", true),
         ];
-        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None }, rows, x, y);
+        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None, cell: None }, rows, x, y);
     }
 }

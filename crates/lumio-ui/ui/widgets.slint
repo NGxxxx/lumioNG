@@ -175,7 +175,8 @@ export component BarButton inherits Rectangle {
     min-width: t.preferred-width + 2 * root.pad;
     horizontal-stretch: 0;
     height: 1.5 * Theme.rem;
-    border-width: 1px;
+    // Accent-filled (`--run`, the popups' Save / Apply) has no ring, as 0.6.0.
+    border-width: root.fill == Theme.run ? 0 : 1px;
     border-color: Theme.surface1;
     border-radius: Theme.radius;
     background: ta.has-hover && root.enabled ? root.hover-fill : root.fill;
@@ -217,11 +218,6 @@ export component MiniInput inherits Rectangle {
     public function select-all() { input.select-all(); }
     height: 1.5 * Theme.rem;
     min-width: 2 * Theme.rem;
-    border-width: 1px;
-    border-color: root.invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.border;
-    border-radius: Theme.radius;
-    background: root.fill;
-    opacity: root.enabled ? 1 : 0.5;
     accessible-role: text-input;
     accessible-label: root.label;
     accessible-value: input.text;
@@ -229,30 +225,38 @@ export component MiniInput inherits Rectangle {
         input.text = v;
         root.edited(v);
     }
-    if input.text == "" && !input.has-focus: Text {
-        x: 0.5 * Theme.rem;
-        width: parent.width - 1 * Theme.rem;
-        text: root.placeholder;
-        color: Theme.placeholder;
-        font-family: root.mono ? Theme.mono : "";
-        overflow: elide;
-        vertical-alignment: center;
-        horizontal-alignment: root.align;
-    }
-    input := TextInput {
-        x: 0.5 * Theme.rem;
-        width: parent.width - 1 * Theme.rem;
-        accessible-role: none;
-        single-line: true;
-        color: root.invalid ? Theme.error : Theme.fg;
-        font-family: root.mono ? Theme.mono : "";
-        vertical-alignment: center;
-        horizontal-alignment: root.align;
-        input-type: root.input-type;
-        enabled: root.enabled;
-        selection-background-color: Theme.text-selection;
-        accepted => { root.accepted(self.text); }
-        edited => { root.edited(self.text); }
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-width: 1px;
+        border-color: root.invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.surface1;
+        border-radius: Theme.radius;
+        background: root.fill;
+        opacity: root.enabled ? 1 : 0.55;
+        if input.text == "" && !input.has-focus: Text {
+            x: 0.5 * Theme.rem;
+            width: parent.width - 1 * Theme.rem;
+            text: root.placeholder;
+            color: Theme.placeholder;
+            font-family: root.mono ? Theme.mono : "";
+            overflow: elide;
+            vertical-alignment: center;
+            horizontal-alignment: root.align;
+        }
+        input := TextInput {
+            x: 0.5 * Theme.rem;
+            width: parent.width - 1 * Theme.rem;
+            accessible-role: none;
+            single-line: true;
+            color: root.invalid ? Theme.error : Theme.fg;
+            font-family: root.mono ? Theme.mono : "";
+            vertical-alignment: center;
+            horizontal-alignment: root.align;
+            input-type: root.input-type;
+            enabled: root.enabled;
+            selection-background-color: Theme.text-selection;
+            accepted => { root.accepted(self.text); }
+            edited => { root.edited(self.text); }
+        }
     }
 }
 
@@ -305,6 +309,9 @@ export component MiniSelect inherits Rectangle {
     in property <[string]> labels;
     in-out property <string> value;
     in property <string> label;
+    // False inside a framed group (the collection toolbar's view toggle): the group is the outline,
+    // a fill marks the control.
+    in property <bool> bordered: true;
     property <int> index: root.index-of(root.value);
     pure function index-of(v: string) -> int {
         if values.length > 0 && values[0] == v { return 0; }
@@ -320,10 +327,10 @@ export component MiniSelect inherits Rectangle {
     height: 1.375 * Theme.rem;
     min-width: t.preferred-width + 1.5 * Theme.rem;
     horizontal-stretch: 0;
-    border-width: 1px;
-    border-color: Theme.border;
+    border-width: root.bordered ? 1px : 0;
+    border-color: Theme.surface1;
     border-radius: Theme.radius-sm;
-    background: Theme.bg;
+    background: root.bordered ? Theme.bg : Theme.hover;
     accessible-role: combobox;
     accessible-label: root.label;
     accessible-value: root.index < root.labels.length ? root.labels[root.index] : "";
@@ -380,16 +387,19 @@ export component PgButton inherits Rectangle {
     min-width: t.preferred-width + 1 * Theme.rem;
     horizontal-stretch: 0;
     height: 1.375 * Theme.rem;
-    border-width: 1px;
-    border-color: Theme.border;
-    border-radius: Theme.radius-sm;
-    background: Theme.bg;
-    opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    t := Text { text: root.text; color: Theme.subtext1; horizontal-alignment: center; vertical-alignment: center; }
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.surface1;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg;
+        opacity: root.enabled ? 1 : 0.55;
+        t := Text { text: root.text; color: Theme.subtext1; horizontal-alignment: center; vertical-alignment: center; }
+    }
     TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
 }
 

@@ -1,7 +1,7 @@
 // Small read-only table of the server / admin screens (ops, members, users, files…): header + rows of
 // text cells, an optional badge after the first cell, an optional per-row action button and a row
 // selection. Meant for short lists (hundreds of rows); big data goes through lumio-grid.
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollMetrics } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 
 export struct TableRow {
@@ -70,7 +70,8 @@ export component ServerTable inherits VerticalLayout {
         background: root.look == TableLook.crud ? Theme.panel : root.ruled ? transparent : Theme.app-bg;
         HorizontalLayout {
             padding-left: root.ruled ? 0 : 0.5 * Theme.rem;
-            padding-right: root.ruled ? 0 : 0.5 * Theme.rem;
+            // Plus the rows' scroll bar gutter (r457), so the columns line up.
+            padding-right: (root.ruled ? 0 : 0.5 * Theme.rem) + ScrollMetrics.gutter;
             spacing: root.ruled ? 0 : 0.5 * Theme.rem;
             for c[i] in root.columns: Rectangle {
                 min-width: root.col-min(i);
@@ -213,13 +214,19 @@ export component Segmented inherits HorizontalLayout {
     for l[i] in root.labels: Rectangle {
         height: 1.5 * Theme.rem;
         width: t.preferred-width + 1 * Theme.rem;
-        border-width: 1px;
-        border-color: Theme.border;
-        background: i == root.current ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
         accessible-role: tab;
         accessible-label: l;
         accessible-item-selected: i == root.current;
         accessible-action-default => { root.choose(i); }
+        // Joined: each segment after the first starts 1px left, over its neighbour's right edge, so
+        // the seam is one line, not two side by side.
+        Rectangle {
+            x: i == 0 ? 0 : -1px;
+            width: parent.width + (i == 0 ? 0 : 1px);
+            border-width: 1px;
+            border-color: Theme.surface1;
+            background: i == root.current ? Theme.selected : ta.has-hover ? Theme.hover : transparent;
+        }
         t := Text {
             text: l;
             color: i == root.current ? Theme.fg : Theme.muted;

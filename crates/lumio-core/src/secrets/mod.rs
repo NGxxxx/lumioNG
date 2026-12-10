@@ -48,28 +48,37 @@ fn account(id: u32) -> String {
 }
 
 /// Runs one store call; any error other than "no such credential" latches `FAILED`.
-fn guarded<T>(id: u32, call: impl FnOnce(&keyring::Entry) -> keyring::Result<T>) -> Result<Option<T>, String> {
+fn guarded<T: Send>(id: u32, call: impl FnOnce(&keyring::Entry) -> keyring::Result<T> + Send) -> Result<Option<T>, String> {
     guarded_account(&account(id), call)
 }
 
-fn guarded_account<T>(account: &str, call: impl FnOnce(&keyring::Entry) -> keyring::Result<T>) -> Result<Option<T>, String> {
+/// Runs a blocking store call off any tokio runtime thread. The Linux Secret Service backend (zbus)
+/// blocks on its own tokio runtime, which panics on a runtime thread ("Cannot start a runtime from
+/// within a runtime"); services call the store from async tasks.
+fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    if tokio::runtime::Handle::try_current().is_err() {
+        return f();
+    }
+    std::thread::scope(|s| s.spawn(f).join()).unwrap_or_else(|p| std::panic::resume_unwind(p))
+}
+
+fn guarded_account<T: Send>(account: &str, call: impl FnOnce(&keyring::Entry) -> keyring::Result<T> + Send) -> Result<Option<T>, String> {
     if FAILED.load(Ordering::Relaxed) {
         return Err("credential store unavailable".into());
     }
-    let result = keyring::Entry::new(SERVICE, account).and_then(|e| call(&e));
-    match result {
+    off_runtime(|| match keyring::Entry::new(SERVICE, account).and_then(|e| call(&e)) {
         Ok(v) => Ok(Some(v)),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => {
             FAILED.store(true, Ordering::Relaxed);
             Err(e.to_string())
         }
-    }
+    })
 }
 
 impl SecretStore for OsKeychain {
     fn available(&self) -> bool {
-        !FAILED.load(Ordering::Relaxed) && keyring::Entry::store_status().is_ok()
+        !FAILED.load(Ordering::Relaxed) && off_runtime(|| keyring::Entry::store_status().is_ok())
     }
     fn get(&self, id: u32) -> Result<Option<String>, String> {
         guarded(id, |e| e.get_password())

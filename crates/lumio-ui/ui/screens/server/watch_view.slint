@@ -1,7 +1,8 @@
 // Watch tab (port of WatchTab / WatchChanges / WatchQueries / WatchNotice): "Data changes" follows a
 // change stream, "Queries" the database profiler. Both record while the tab is open (also in the
 // background) until paused or closed. State lives in controllers/server/watch.rs.
-import { Button, LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox } from "std-widgets.slint";
+import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages, Msg } from "../../messages.slint";
 import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";
@@ -111,42 +112,45 @@ component Chip inherits Rectangle {
     in property <string> tip;
     height: 1.5 * Theme.rem;
     width: row.preferred-width + 1 * Theme.rem;
-    border-radius: self.height / 2;
-    border-width: 1px;
-    border-color: Theme.border;
-    background: area.has-hover ? Theme.hover : Theme.panel;
-    opacity: root.on ? 1 : 0.45;
     accessible-role: checkbox;
     accessible-checked: root.on;
     accessible-label: root.text;
     accessible-action-default => { root.toggled(); }
-    row := HorizontalLayout {
-        x: 0.5 * Theme.rem;
-        spacing: 0.3125 * Theme.rem;
-        Rectangle {
-            width: 0.4375 * Theme.rem;
-            height: self.width;
-            y: (parent.height - self.height) / 2;
-            border-radius: self.width / 2;
-            background: root.dot;
-        }
-        Text { text: root.text; color: Theme.fg; vertical-alignment: center; font-size: Theme.font-size * 0.9; }
-        Text { text: root.count; color: Theme.muted; vertical-alignment: center; font-size: Theme.font-size * 0.9; }
-    }
     // Alt / Ctrl / Cmd + click shows only this one, like a double-click.
     property <bool> modified;
-    area := TouchArea {
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                root.modified = e.modifiers.alt || e.modifiers.control || e.modifiers.meta;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-radius: root.height / 2;
+        border-width: 1px;
+        border-color: Theme.surface1;
+        background: area.has-hover ? Theme.hover : Theme.panel;
+        opacity: root.on ? 1 : 0.6;
+        row := HorizontalLayout {
+            x: 0.5 * Theme.rem;
+            spacing: 0.3125 * Theme.rem;
+            Rectangle {
+                width: 0.4375 * Theme.rem;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: self.width / 2;
+                background: root.dot;
             }
+            Text { text: root.text; color: Theme.fg; vertical-alignment: center; font-size: Theme.font-size * 0.9; }
+            Text { text: root.count; color: Theme.muted; vertical-alignment: center; font-size: Theme.font-size * 0.9; }
         }
-        clicked => {
-            if root.modified { root.solo(); } else { root.toggled(); }
+        area := TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.modified = e.modifiers.alt || e.modifiers.control || e.modifiers.meta;
+                }
+            }
+            clicked => {
+                if root.modified { root.solo(); } else { root.toggled(); }
+            }
+            double-clicked => { root.solo(); }
         }
-        double-clicked => { root.solo(); }
+        if root.tip != "": Tooltip { text: root.tip; shown: area.has-hover; below: true; host-width: root.width; host-height: root.height; }
     }
-    if root.tip != "": Tooltip { text: root.tip; shown: area.has-hover; below: true; host-width: root.width; host-height: root.height; }
 }
 
 // A live event table, newest row at the bottom: it follows new rows while

@@ -135,6 +135,17 @@ fn offset(ms: i64) -> i32 {
     crate::local_time::utc_offset_minutes(ms)
 }
 
+/// Characters of a long string shown in its field-tree preview (a 4.5rem box shows a few hundred);
+/// a click edits the whole value. Megabyte strings were copied and shaped on every push (r456).
+const MULTILINE_PREVIEW: usize = 2000;
+
+fn multiline_preview(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(MULTILINE_PREVIEW) {
+        Some((cut, _)) => format!("{}…", &text[..cut]).into(),
+        None => text.into(),
+    }
+}
+
 fn row_data(r: &Row, hit: bool, csfle: Option<(&serde_json::Value, &HashSet<String>)>) -> TreeRowData {
     let (encrypted, encryptable) = match csfle {
         Some((doc, enc)) if !r.adder => {
@@ -156,7 +167,10 @@ fn row_data(r: &Row, hit: bool, csfle: Option<(&serde_json::Value, &HashSet<Stri
             Input::Bool => 2,
             Input::Multiline => 3,
         },
-        text: r.text.as_str().into(),
+        text: match r.input {
+            Input::Multiline => multiline_preview(&r.text).as_ref().into(),
+            _ => r.text.as_str().into(),
+        },
         summary: r.summary.replace('\n', "⏎").into(),
         expandable: r.expandable,
         open: r.open,
@@ -345,8 +359,11 @@ impl Docs {
         }
         self.b.with_ui(|ui| {
             editor::show(ui, id);
+            close_long_edit(ui);
             if id.is_some() {
                 self.push_form(ui);
+            } else {
+                clear_form_ui(ui);
             }
         });
     }
@@ -370,14 +387,22 @@ impl Docs {
 
     /// Document tab `id` closed: its form and editor are released.
     pub fn close_form(&self, id: WorkId) {
-        {
+        let was_shown = {
             let mut st = lock(&self.forms);
             st.map.remove(&id);
-            if st.shown == Some(id) {
+            let was = st.shown == Some(id);
+            if was {
                 st.shown = None;
             }
-        }
-        self.b.with_ui(|_| editor::remove(id));
+            was
+        };
+        self.b.with_ui(|ui| {
+            editor::remove(id);
+            if was_shown {
+                editor::show(ui, None);
+                clear_form_ui(ui);
+            }
+        });
     }
 
     /// Save is possible on document tab `id` (0.6.0 `activeDocumentForm.canSave`).
@@ -422,6 +447,11 @@ impl Docs {
             if let Some(text) = text {
                 me.b.with_ui(|ui| ui.global::<DocFormUi>().set_preview_text(text.into()));
             }
+        });
+        let me = self.clone();
+        g.on_long_text(move |i| {
+            let st = lock(&me.forms);
+            st.shown().and_then(|f| f.tree.rows().get(i.max(0) as usize).map(|r| r.text.as_str().into())).unwrap_or_default()
         });
         let me = self.clone();
         g.on_search(move |q| me.search(Some(q.to_string()), 0));
@@ -470,7 +500,11 @@ impl Docs {
             op(&mut f.tree);
             f.text_dirty = true;
         }
-        self.b.with_ui(|ui| self.push_form(ui));
+        // Row indices move: the long string being edited closes.
+        self.b.with_ui(|ui| {
+            close_long_edit(ui);
+            self.push_form(ui);
+        });
     }
 
     /// A leaf edit keeps the row structure: only that row (and the status) changes, so the text
@@ -623,27 +657,27 @@ impl Docs {
 
     /// "Encrypt with key…" on row `i`: opens the dialog and lists the key vault's data keys.
     fn open_encrypt(self: &Arc<Self>, i: usize) {
-        let session = {
+        let (session, generation) = {
             let mut st = lock(&self.forms);
             let Some(f) = st.shown_mut().filter(|f| f.csfle_on) else { return };
             let Some(r) = f.tree.rows().get(i).filter(|r| !r.adder && !r.locked) else { return };
             let Some(value) = lumio_domain::edit_tree::get_at_path(&serde_json::Value::Object(f.tree.doc().clone()), &r.segments).cloned() else { return };
             f.encrypt = Some(EncryptState { row_path: r.path.clone(), segments: r.segments.clone(), value, keys: None, busy: false, error: None });
-            f.session.clone()
+            (f.session.clone(), f.generation)
         };
         if let Some(c) = self.csfle.get() {
             c.open_for_form(&session);
         }
         self.b.with_ui(|ui| self.push_form(ui));
-        self.list_encrypt_keys(session);
+        self.list_encrypt_keys(session, generation);
     }
 
-    /// Lists the key vault's data keys into the open encrypt dialog.
-    fn list_encrypt_keys(self: &Arc<Self>, session: String) {
+    /// Lists the key vault's data keys into the encrypt dialog of form `generation`.
+    fn list_encrypt_keys(self: &Arc<Self>, session: String, generation: u64) {
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run(async move { csfle::csfle_list_keys(session, core.state::<AppState>()).await }, move |ui, res| {
-            if let Some(e) = lock(&me.forms).shown_mut().and_then(|f| f.encrypt.as_mut()) {
+            if let Some(e) = lock(&me.forms).by_gen_mut(generation).and_then(|f| f.encrypt.as_mut()) {
                 match res {
                     Ok(keys) => e.keys = Some(keys),
                     Err(err) => {
@@ -658,15 +692,15 @@ impl Docs {
 
     /// A key was created from the dialog: lists the keys again.
     fn reload_encrypt_keys(self: &Arc<Self>) {
-        let session = {
+        let (session, generation) = {
             let mut st = lock(&self.forms);
             let Some(f) = st.shown_mut() else { return };
             let Some(e) = f.encrypt.as_mut() else { return };
             e.keys = None;
-            f.session.clone()
+            (f.session.clone(), f.generation)
         };
         self.b.with_ui(|ui| self.push_form(ui));
-        self.list_encrypt_keys(session);
+        self.list_encrypt_keys(session, generation);
     }
 
     /// Links the create-key half of the encrypt dialog.
@@ -682,15 +716,15 @@ impl Docs {
         let job = {
             let mut st = lock(&self.forms);
             let Some(f) = st.shown_mut() else { return };
-            let session = f.session.clone();
+            let (session, generation) = (f.session.clone(), f.generation);
             let Some(e) = f.encrypt.as_mut().filter(|e| !e.busy) else { return };
             let Some(k) = e.keys.as_ref().and_then(|k| k.get(key)) else { return };
             e.busy = true;
             e.error = None;
-            (session, serde_json::to_string(&e.value).unwrap_or_default(), k.id.clone())
+            (session, generation, e.row_path.clone(), serde_json::to_string(&e.value).unwrap_or_default(), k.id.clone())
         };
         self.b.with_ui(|ui| self.push_form(ui));
-        let (session, value, key_id) = job;
+        let (session, generation, row_path, value, key_id) = job;
         let algorithm = if random { "random" } else { "deterministic" }.to_string();
         let core = self.b.core.clone();
         let me = self.clone();
@@ -698,15 +732,17 @@ impl Docs {
             async move { csfle::csfle_encrypt(session, value, Some(key_id), None, algorithm, core.state::<AppState>()).await },
             move |ui, res| {
                 {
+                    // The form that asked, and its dialog still on the same field.
                     let mut st = lock(&me.forms);
-                    let Some(f) = st.shown_mut() else { return };
-                    let Some(e) = f.encrypt.as_mut() else { return };
+                    let shown = st.shown().is_some_and(|f| f.generation == generation);
+                    let Some(f) = st.by_gen_mut(generation) else { return };
+                    let Some(e) = f.encrypt.as_mut().filter(|e| e.row_path == row_path) else { return };
                     e.busy = false;
                     match res.map_err(|err| error_msg(&err)).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| crate::msg::raw(e.to_string()))) {
                         Ok(v) => {
                             let (path, segments) = (e.row_path.clone(), e.segments.clone());
                             f.encrypt = None;
-                            if let Some(c) = me.csfle.get() {
+                            if let Some(c) = me.csfle.get().filter(|_| shown) {
                                 c.close_form();
                             }
                             let doc = lumio_domain::edit_tree::set_at_path(&serde_json::Value::Object(f.tree.doc().clone()), &segments, v);
@@ -939,6 +975,25 @@ impl Docs {
     }
 }
 
+/// Drops the rows (and lists) of the last form shown when no form is on screen, so a closed
+/// heavy document is not kept by the window. UI thread only.
+/// Closes the long-string editor and drops its copy of the value.
+fn close_long_edit(ui: &AppWindow) {
+    let g = ui.global::<DocFormUi>();
+    g.set_long_edit(-1);
+    g.set_long_edit_text(Default::default());
+}
+
+fn clear_form_ui(ui: &AppWindow) {
+    close_long_edit(ui);
+    let g = ui.global::<DocFormUi>();
+    g.set_rows(ModelRc::default());
+    g.set_changes(ModelRc::default());
+    g.set_field_suggestions(ModelRc::default());
+    g.set_encrypt_keys(ModelRc::default());
+    g.set_preview_text(Default::default());
+}
+
 /// What a form's background extras read besides the CSFLE flag.
 enum Extra {
     /// Edit: the stored ciphertext paths of the document with this `_id`.
@@ -996,5 +1051,20 @@ impl Docs {
             let new_id = Some("{\"$oid\":\"507f1f77bcf86cd799439099\"}".to_string());
             self.write_done(ui, w, Ok((new_id, None)), std::time::Duration::ZERO);
         }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn a_long_string_preview_keeps_its_start_and_marks_the_cut() {
+        assert_eq!(multiline_preview("a\nb"), "a\nb");
+        let long = "ư".repeat(MULTILINE_PREVIEW + 5);
+        let p = multiline_preview(&long);
+        assert_eq!(p.chars().count(), MULTILINE_PREVIEW + 1);
+        assert!(p.ends_with("ư…"));
+        assert_eq!(multiline_preview(&"x".repeat(MULTILINE_PREVIEW)), "x".repeat(MULTILINE_PREVIEW), "exactly the limit is not cut");
     }
 }

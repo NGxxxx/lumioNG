@@ -220,4 +220,29 @@ mod tests {
             Ok("{\"age\":{\"$gt\":30}, \"name\": \"Ann\"}".into())
         );
     }
+
+    // collectionView.test.ts: the cell menu's filters go through `filterBy` → `addCondition` on the
+    // applied filter.
+    #[test]
+    fn cell_menu_exclude_this_value_on_a_dotted_path() {
+        assert_eq!(parse(add_condition("{}", "address.city", FilterOp::Ne, Some(&json!("Hanoi")))), json!({ "address.city": { "$ne": "Hanoi" } }));
+    }
+
+    #[test]
+    fn cell_menu_field_exists() {
+        assert_eq!(parse(add_condition("", "total", FilterOp::Exists, None)), json!({ "total": { "$exists": true } }));
+    }
+
+    #[test]
+    fn cell_menu_is_empty_keeps_a_filter_that_is_not_chip_shaped() {
+        assert_eq!(
+            parse(add_condition(r#"{"$or": [{"a": 1}, {"b": 2}]}"#, "total", FilterOp::Empty, None)),
+            json!({ "$and": [{ "$or": [{ "a": 1 }, { "b": 2 }] }, { "total": { "$in": [null, "", []] } }] })
+        );
+    }
+
+    #[test]
+    fn cell_menu_filter_by_a_missing_value_is_null() {
+        assert_eq!(parse(add_condition("", "x", FilterOp::Eq, None)), json!({ "x": null }));
+    }
 }

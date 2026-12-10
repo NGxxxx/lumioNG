@@ -27,7 +27,7 @@ export component ViewSwitcher inherits Rectangle {
     height: 1.875 * Theme.rem;
     width: row.preferred-width;
     border-width: 1px;
-    border-color: Theme.border;
+    border-color: Theme.surface1;
     border-radius: Theme.radius;
     background: Theme.bg;
 
@@ -69,9 +69,8 @@ export component ViewSwitcher inherits Rectangle {
                 }
                 min-width: lbl.preferred-width + 1.25 * Theme.rem;
                 border-radius: Theme.radius-sm;
-                background: self.active ? Theme.menu-hover : transparent;
-                border-width: self.active ? 1px : 0;
-                border-color: Theme.border;
+                // No ring on the active segment: the switcher's frame is the one outline.
+                background: self.active ? Theme.selected : transparent;
                 lbl := Text {
                     text: it.label;
                     color: seg.active || ta.has-hover ? Theme.fg : Theme.muted;

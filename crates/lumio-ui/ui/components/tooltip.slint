@@ -25,26 +25,30 @@ export component Tooltip inherits Rectangle {
         triggered => { root.ready = true; }
     }
 
-    visible: root.ready && root.shown && root.text != "";
     z: 100;
     width: min(label.preferred-width + 1 * Theme.rem, 24 * Theme.rem);
     height: label.preferred-height + 0.5 * Theme.rem;
     x: root.before ? -self.width - 0.25 * Theme.rem : root.align-end ? root.host-width - self.width : 0;
     y: root.before ? (root.host-height - self.height) / 2 : root.below ? root.host-height + 0.25 * Theme.rem : -self.height - 0.25 * Theme.rem;
-    background: Theme.popover;
-    border-radius: Theme.radius-sm;
-    border-width: 1px;
-    border-color: Theme.border;
-    drop-shadow-blur: 8px;
-    drop-shadow-color: #00000040;
 
-    label := Text {
-        x: 0.5 * Theme.rem;
-        width: parent.width - 1 * Theme.rem;
-        text: root.text;
-        color: Theme.fg;
-        font-size: Theme.font-size * 0.9;
-        wrap: word-wrap;
-        vertical-alignment: center;
+    // Painted by a child: `visible` or a shadow on the root makes Slint inline every use (r452).
+    Rectangle {
+        visible: root.ready && root.shown && root.text != "";
+        background: Theme.popover;
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000040;
+
+        label := Text {
+            x: 0.5 * Theme.rem;
+            width: parent.width - 1 * Theme.rem;
+            text: root.text;
+            color: Theme.fg;
+            font-size: Theme.font-size * 0.9;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
     }
 }

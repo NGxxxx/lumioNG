@@ -117,6 +117,18 @@ export global Messages {
         if m.key == "bulk_dialog_title_update_filter" {
             return @tr("bulk_dialog_title_update_filter" => "Update many");
         }
+        if m.key == "cell_filter_empty" {
+            return @tr("cell_filter_empty" => "Filter: field is empty");
+        }
+        if m.key == "cell_filter_eq" {
+            return @tr("cell_filter_eq" => "Filter by this value");
+        }
+        if m.key == "cell_filter_exists" {
+            return @tr("cell_filter_exists" => "Filter: field exists");
+        }
+        if m.key == "cell_filter_ne" {
+            return @tr("cell_filter_ne" => "Exclude this value");
+        }
         if m.key == "chip_op_after" {
             return @tr("chip_op_after" => "after");
         }
@@ -291,8 +303,14 @@ export global Messages {
         if m.key == "col_menu_copy_path" {
             return @tr("col_menu_copy_path" => "Copy field path");
         }
+        if m.key == "col_menu_exists" {
+            return @tr("col_menu_exists" => "Filter: field exists");
+        }
         if m.key == "col_menu_hide" {
             return @tr("col_menu_hide" => "Hide column");
+        }
+        if m.key == "col_menu_not_exists" {
+            return @tr("col_menu_not_exists" => "Filter: field missing");
         }
         if m.key == "col_menu_pin" {
             return @tr("col_menu_pin" => "Pin column");
@@ -624,6 +642,12 @@ export global Messages {
         if m.key == "dbdiag_export_failed" {
             return @tr("dbdiag_export_failed" => "Could not export the diagram: {0}", m.arg);
         }
+        if m.key == "dbdiag_open" {
+            return @tr("dbdiag_open" => "Relationship diagram");
+        }
+        if m.key == "dbidx_check" {
+            return @tr("dbidx_check" => "Check indexes in this database");
+        }
         if m.key == "density_comfortable" {
             return @tr("density_comfortable" => "Comfortable");
         }
@@ -843,6 +867,9 @@ export global Messages {
         if m.key == "export_wizard_columns" {
             return @tr("export_wizard_columns" => "Columns");
         }
+        if m.key == "export_wizard_menu_export_db" {
+            return @tr("export_wizard_menu_export_db" => "Export…");
+        }
         if m.key == "export_wizard_metadata_error" {
             return @tr("export_wizard_metadata_error" => "Data exported, but metadata failed: {0}", m.arg);
         }
@@ -860,6 +887,9 @@ export global Messages {
         }
         if m.key == "gridfs_download_error" {
             return @tr("gridfs_download_error" => "Download failed: {0}", m.arg);
+        }
+        if m.key == "gridfs_open" {
+            return @tr("gridfs_open" => "Browse GridFS files");
         }
         if m.key == "health_conn_high" {
             return @tr("health_conn_high" => "Connections at {0}% of the limit", m.arg);
@@ -1020,11 +1050,47 @@ export global Messages {
         if m.key == "menu_watch_document" {
             return @tr("menu_watch_document" => "Watch changes to this document");
         }
+        if m.key == "menu_watch_queries" {
+            return @tr("menu_watch_queries" => "Watch queries");
+        }
+        if m.key == "namespace_panel_menu_copy_name" {
+            return @tr("namespace_panel_menu_copy_name" => "Copy name");
+        }
+        if m.key == "namespace_panel_menu_disconnect" {
+            return @tr("namespace_panel_menu_disconnect" => "Disconnect");
+        }
+        if m.key == "namespace_panel_menu_drop_coll" {
+            return @tr("namespace_panel_menu_drop_coll" => "Drop collection…");
+        }
+        if m.key == "namespace_panel_menu_drop_db" {
+            return @tr("namespace_panel_menu_drop_db" => "Drop database…");
+        }
+        if m.key == "namespace_panel_menu_duplicate" {
+            return @tr("namespace_panel_menu_duplicate" => "Duplicate collection…");
+        }
         if m.key == "namespace_panel_menu_export" {
             return @tr("namespace_panel_menu_export" => "Export…");
         }
         if m.key == "namespace_panel_menu_import" {
             return @tr("namespace_panel_menu_import" => "Import…");
+        }
+        if m.key == "namespace_panel_menu_manage_sessions" {
+            return @tr("namespace_panel_menu_manage_sessions" => "Manage sessions…");
+        }
+        if m.key == "namespace_panel_menu_new_aggregate" {
+            return @tr("namespace_panel_menu_new_aggregate" => "New aggregate…");
+        }
+        if m.key == "namespace_panel_menu_new_coll" {
+            return @tr("namespace_panel_menu_new_coll" => "New collection…");
+        }
+        if m.key == "namespace_panel_menu_new_db" {
+            return @tr("namespace_panel_menu_new_db" => "New database…");
+        }
+        if m.key == "namespace_panel_menu_rename" {
+            return @tr("namespace_panel_menu_rename" => "Rename collection…");
+        }
+        if m.key == "namespace_panel_menu_truncate" {
+            return @tr("namespace_panel_menu_truncate" => "Truncate…");
         }
         if m.key == "namespace_panel_status_connected" {
             return @tr("namespace_panel_status_connected" => "Connected");
@@ -1155,6 +1221,18 @@ export global Messages {
         if m.key == "saved_queries_blocked_hint" {
             return @tr("saved_queries_blocked_hint" => "Saving is disabled to protect the existing library file.");
         }
+        if m.key == "saved_queries_menu_delete" {
+            return @tr("saved_queries_menu_delete" => "Delete");
+        }
+        if m.key == "saved_queries_menu_new_folder" {
+            return @tr("saved_queries_menu_new_folder" => "New folder");
+        }
+        if m.key == "saved_queries_menu_open" {
+            return @tr("saved_queries_menu_open" => "Open");
+        }
+        if m.key == "saved_queries_menu_rename" {
+            return @tr("saved_queries_menu_rename" => "Rename");
+        }
         if m.key == "script_confirm_session_changed" {
             return @tr("script_confirm_session_changed" => "The session changed while the confirmation was open. The script was not run; run it again.");
         }
@@ -1193,6 +1271,9 @@ export global Messages {
         }
         if m.key == "session_manager_test_ok" {
             return @tr("session_manager_test_ok" => "✓ Connected");
+        }
+        if m.key == "session_reconnect_action" {
+            return @tr("session_reconnect_action" => "Reconnect");
         }
         if m.key == "settings_export_failed" {
             return @tr("settings_export_failed" => "Could not export settings: {0}", m.arg);

@@ -15,9 +15,10 @@ component SmallButton inherits Rectangle {
     min-width: t.preferred-width + 0.75 * Theme.rem;
     height: 1.25 * Theme.rem;
     border-radius: Theme.radius-sm;
-    border-width: 1px;
-    border-color: ta.has-hover ? Theme.fg : Theme.border;
-    background: ta.has-hover && !root.dashed ? Theme.menu-hover : transparent;
+    // `dashed` (the "or" join inside the chips box): no outline, the box is its frame.
+    border-width: root.dashed ? 0 : 1px;
+    border-color: ta.has-hover ? Theme.fg : Theme.surface1;
+    background: ta.has-hover ? Theme.menu-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -39,8 +40,9 @@ component Chip inherits Rectangle {
     callback remove();
     border-radius: Theme.radius-sm;
     background: Theme.menu-hover;
-    border-width: 1px;
-    border-color: root.zero ? Theme.warn.with-alpha(0.6) : Theme.surface1;
+    // Only the zero-match warning rings a chip: a grey ring would sit 3px inside the chips box's frame.
+    border-width: root.zero ? 1px : 0;
+    border-color: Theme.warn.with-alpha(0.6);
     height: 1.375 * Theme.rem;
     min-width: row.preferred-width;
     row := HorizontalLayout {

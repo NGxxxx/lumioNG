@@ -14,7 +14,7 @@ use lumio_core::services::{mutation, query};
 use lumio_core::state::AppState;
 use lumio_domain::doc::Doc;
 use lumio_domain::docid::id_json;
-use lumio_domain::undo::{describe_undo, has_conflict, inverse_update, UndoEntry, UndoKind};
+use lumio_domain::undo::{cap_entries, describe_undo, has_conflict, inverse_update, UndoEntry, UndoKind};
 use slint::ComponentHandle;
 
 use super::collection_edit::id_filter;
@@ -26,6 +26,8 @@ use crate::{AppWindow, CollUi, Msg, ToastLevel};
 
 /// Entries kept (0.6.0 `UNDO_CAP`).
 pub const UNDO_CAP: usize = 20;
+/// Text bytes the entries may keep (`lumio_domain::undo::undo_weight`); the newest is always kept.
+pub const UNDO_MAX_BYTES: usize = 16_000_000;
 /// How long the "<what happened> · Undo" toast stays.
 const TOAST_TTL: Duration = Duration::from_secs(10);
 /// Most documents one delete keeps for undo (0.6.0 `UNDO_DELETE_CAP`); above it the delete is irreversible.
@@ -130,20 +132,20 @@ impl Undo {
     /// Adds an entry (newest first, capped) and, with `toast`, shows "<what happened> · Undo".
     /// Returns its id.
     pub fn record(self: &Arc<Self>, session: &str, db: &str, coll: &str, kind: UndoKind, toast: bool) -> u64 {
-        let entry = {
+        let (id, text) = {
             let mut st = lock(&self.st);
             st.next_id += 1;
             let e = UndoEntry { id: st.next_id, session_id: session.into(), db: db.into(), coll: coll.into(), at: now_ms(), kind };
-            st.entries.insert(0, e.clone());
-            st.entries.truncate(UNDO_CAP);
-            e
+            let out = (e.id, toast.then(|| label(&e)));
+            st.entries.insert(0, e);
+            cap_entries(&mut st.entries, UNDO_CAP, UNDO_MAX_BYTES);
+            out
         };
-        let id = entry.id;
         self.b.with_ui(|ui| {
             self.push_flag(ui);
-            if toast {
+            if let Some(text) = text {
                 let me = self.clone();
-                toasts::push_action(ui, ToastLevel::Success, label(&entry), msg("undo_action", &[]), TOAST_TTL, move |_| me.undo(id));
+                toasts::push_action(ui, ToastLevel::Success, text, msg("undo_action", &[]), TOAST_TTL, move |_| me.undo(id));
             }
         });
         id

@@ -26,7 +26,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 
 use crate::common::{ActionHandler, FnModel, GridAction, NavKey, RowNav};
 use crate::keys::{key_from_slint, GridKey};
-use crate::layout::{merge_order, present_in_order, resized_width, ColumnLayout, Hit};
+use crate::layout::{cap_order, merge_order, present_in_order, resized_width, ColumnLayout, Hit, ORDER_CAP};
 use crate::store::{DocRef, DocStore};
 use crate::types::{preview_style, status_kind, CellData, EditData, EventData, EventKind, GridEvent, HeaderData, Mods, StateData};
 
@@ -271,6 +271,12 @@ impl TableCore {
         let current: Vec<String> =
             self.fields.iter().map(|f| f.path.clone()).filter(|p| !self.hidden.contains(p)).collect();
         self.order = merge_order(&self.order, &current);
+        let (hidden, pinned) = (&self.hidden, &self.pinned);
+        if cap_order(&mut self.order, &current, |p| hidden.contains(p) || pinned.contains(p), ORDER_CAP) {
+            // Widths of dropped paths go too (they would grow the same way).
+            let keep: HashSet<&str> = self.order.iter().map(String::as_str).chain(current.iter().map(String::as_str)).collect();
+            self.widths.retain(|k, _| keep.contains(k.as_str()));
+        }
         let display = present_in_order(&self.order, &current);
         let last = self.row_offset + self.store.len();
         self.layout = ColumnLayout::build(&display, &self.widths, &self.pinned, rownum_width(last));

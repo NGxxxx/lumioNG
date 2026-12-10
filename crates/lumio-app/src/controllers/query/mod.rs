@@ -156,7 +156,6 @@ struct ExplainState {
 #[derive(Debug, Clone, Default)]
 struct ResultSnapshot {
     mode: Option<DisplayMode>,
-    rows: Vec<String>,
     value_text: String,
     recipe: Option<Recipe>,
     page: usize,
@@ -961,7 +960,17 @@ impl QueryTabs {
         }
         editor::show(ui, tab.map(|t| t.id));
         grid::show(ui, tab.map(|t| t.id));
-        let Some(t) = tab else { return };
+        let Some(t) = tab else {
+            // No tab shown: drop the last tab's result texts so they are not kept until the next one.
+            g.set_value_text(Default::default());
+            g.set_console(ModelRc::default());
+            g.set_flow(ModelRc::default());
+            g.set_advice(ModelRc::default());
+            g.set_raw_explain(Default::default());
+            g.set_peek(Default::default());
+            g.set_peek_draft(Default::default());
+            return;
+        };
         self.push_peek(ui, t);
         let info = self.sessions.session_info(&t.session);
         g.set_seq(t.seq as i32);

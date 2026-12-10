@@ -2,6 +2,9 @@
 //! `legacy/web/src/app.css` (light `:root` and dark `:root[data-theme="mocha"]`).
 //!
 //! Colours are `0xRRGGBB`. CSS `color-mix(in srgb, A p%, B)` is reproduced by [`mix`].
+//!
+//! The primitives follow `lumio_domain::theme` (with its WCAG AA raises, ruling 457); lumio-app's
+//! `editor_palette_follows_the_app_theme` test keeps them equal.
 
 use crate::highlight::TokenKind;
 
@@ -25,17 +28,17 @@ struct Palette {
 }
 
 const LIGHT: Palette = Palette {
-    pink: 0xc94f9c,
-    mauve: 0x7c5ce6,
+    pink: 0xa94384,
+    mauve: 0x7053d1,
     green: 0x186f4b,
-    teal: 0x0f8f80,
+    teal: 0x0c766a,
     sapphire: 0x0a76a0,
-    blue: 0x5b5fe0,
-    lavender: 0x7b80ea,
+    blue: 0x575ad5,
+    lavender: 0x6469bf,
     text: 0x1a1b1e,
-    overlay1: 0x6b6e75,
-    overlay0: 0x86898f,
-    surface1: 0xe0e1e5,
+    overlay1: 0x696b72,
+    overlay0: 0x6f7176,
+    surface1: 0x8e8e91,
     surface0: 0xebebee,
     base: 0xffffff,
     mantle: 0xf6f6f7,
@@ -50,9 +53,9 @@ const DARK: Palette = Palette {
     blue: 0x8b8ff8,
     lavender: 0xb4b8ff,
     text: 0xedeef0,
-    overlay1: 0x7c818a,
-    overlay0: 0x64686f,
-    surface1: 0x2a2c32,
+    overlay1: 0x848991,
+    overlay0: 0x7c8085,
+    surface1: 0x626468,
     surface0: 0x1f2125,
     base: 0x111214,
     mantle: 0x0b0c0e,
@@ -175,7 +178,7 @@ mod tests {
     #[test]
     fn token_colors_follow_cm_theme() {
         let l = EditorTheme::light();
-        assert_eq!(l.token_color(TokenKind::Property), 0x7c5ce6);
+        assert_eq!(l.token_color(TokenKind::Property), 0x7053d1);
         assert_eq!(l.token_color(TokenKind::String), 0x186f4b);
         assert_eq!(l.token_color(TokenKind::Null), l.token_color(TokenKind::Number));
         let d = EditorTheme::dark();

@@ -108,3 +108,39 @@ pub fn init(ui: &AppWindow, prefs: &Arc<Prefs>) {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use lumio_domain::theme::{Hue, Rgb, DARK, LIGHT};
+    use lumio_editor::theme::EditorTheme;
+
+    fn rgb(v: u32) -> Rgb {
+        Rgb::hex(v)
+    }
+
+    /// lumio-editor keeps its own copy of the primitives (it does not depend on lumio-domain); the
+    /// WCAG AA raises of ruling 457 must reach the editors too.
+    #[test]
+    fn editor_palette_follows_the_app_theme() {
+        for (e, p) in [(EditorTheme::light(), &LIGHT), (EditorTheme::dark(), &DARK)] {
+            let name = if e.dark { "dark" } else { "light" };
+            let pairs = [
+                ("key", e.key, Hue::Mauve),
+                ("string", e.string, Hue::Green),
+                ("number", e.number, Hue::Blue),
+                ("boolean", e.boolean, Hue::Pink),
+                ("func", e.func, Hue::Teal),
+                ("brace", e.brace, Hue::Lavender),
+                ("op", e.op, Hue::Sapphire),
+                ("comment", e.comment, Hue::Overlay0),
+                ("gutter", e.gutter_foreground, Hue::Overlay1),
+                ("field border", e.field_border, Hue::Surface1),
+                ("accent", e.accent, Hue::Blue),
+                ("background", e.background, Hue::Base),
+            ];
+            for (what, got, hue) in pairs {
+                assert_eq!(rgb(got), p.get(hue), "{name} {what}");
+            }
+        }
+    }
+}

@@ -35,13 +35,17 @@ pub enum DevStep {
     Ui { name: String, arg: Option<String> },
     /// `cmd:<id>`: runs an app command (`ShellUi.run`, as its menu item does), e.g. `file.export`.
     Cmd(String),
+    /// `probe:<label>:<ms>`: measures the next `ms` of the UI thread (frames, CPU; `dev_probe`).
+    Probe { label: String, ms: u64 },
+    /// `rss:<label>`: prints the process's resident and peak memory (`/proc/self/status`).
+    Rss(String),
 }
 
 /// `ui:` steps: collection view / filter / sort, grid row actions (peek, menu, inline edit), the
 /// database page's stats and diagram, the validator editor, the query tab's run / builder / panes.
-const UI_STEPS: [&str; 18] = [
+const UI_STEPS: [&str; 25] = [
     "tree", "filter-json", "quick", "sort", "peek", "peekjson", "menu", "edit", "stats", "diagram", "validator", "run", "builder", "history", "explain", "qlog",
-    "settings", "qtree",
+    "settings", "qtree", "open", "dest", "cycle", "cview", "view", "fjson", "ftree",
 ];
 
 // `close` dismisses the start-up session manager and any modal (screenshots).
@@ -110,6 +114,11 @@ fn step(raw: &str) -> Result<DevStep, String> {
             }
         }
         ("cmd", Some(id)) => Ok(DevStep::Cmd(name(id, "command")?)),
+        ("rss", Some(l)) => Ok(DevStep::Rss(name(l, "label")?)),
+        ("probe", Some(r)) => match r.rsplit_once(':') {
+            Some((label, ms)) => ms.parse().map(|ms| DevStep::Probe { label: label.to_string(), ms }).map_err(|_| format!("bad window `{ms}`")),
+            None => Err(format!("expected probe:<label>:<ms>, got `{raw}`")),
+        },
         ("dialog", Some(d)) if DIALOGS.contains(&d) => Ok(DevStep::Dialog(d.to_string())),
         ("dialog", Some(d)) => Err(format!("unknown dialog `{d}`")),
         _ => Err(format!("unknown step `{raw}`")),
@@ -168,6 +177,14 @@ pub fn apply(nav: &Arc<Nav>, b: &Bridge, session: Option<&str>, step: &DevStep) 
             ui.global::<ShellUi>().invoke_run(id.as_str().into());
         });
     }
+    if let DevStep::Rss(label) = step {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let kb: Vec<&str> = status.lines().filter(|l| l.starts_with("VmRSS") || l.starts_with("VmHWM")).collect();
+        return eprintln!("RSS {label} {}", kb.join(" ").split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    if let DevStep::Probe { label, ms } = step {
+        return super::dev_probe::window(label, *ms);
+    }
     if let DevStep::Shot { delay_ms, path } = step {
         return shot(b, *delay_ms, path.clone());
     }
@@ -194,7 +211,7 @@ pub fn apply(nav: &Arc<Nav>, b: &Bridge, session: Option<&str>, step: &DevStep) 
         DevStep::NewDoc { db, coll } => {
             nav.open_document(Some(s), db, coll, crate::controllers::nav::DocMode::Insert, None);
         }
-        DevStep::Conn(_) | DevStep::Dialog(_) | DevStep::Shot { .. } | DevStep::Wait(_) | DevStep::Ui { .. } | DevStep::Cmd(_) => {}
+        DevStep::Conn(_) | DevStep::Dialog(_) | DevStep::Shot { .. } | DevStep::Wait(_) | DevStep::Ui { .. } | DevStep::Cmd(_) | DevStep::Probe { .. } | DevStep::Rss(_) => {}
     }
 }
 
@@ -237,6 +254,15 @@ fn ui_step(nav: &Arc<Nav>, b: &Bridge, name: &str, arg: &str) {
         "peek" => grid(GridAction::Peek { row, edit: false }),
         "menu" => grid(GridAction::ContextMenu { row, path: Some(path).filter(|p| !p.is_empty()), x: 520.0, y: 300.0 }),
         "edit" => grid(GridAction::EditCell { row, path }),
+        "open" => {
+            if let Some(t) = nav.dev_tabs() {
+                if let Some(id) = t.shown_id() {
+                    t.dev_open_document(id, row);
+                }
+            }
+        }
+        "dest" => nav.show_destination(),
+        "cycle" => nav.cycle_work(1),
         _ => b.with_ui(|ui| {
             let (c, q) = (ui.global::<crate::CollUi>(), ui.global::<QueryUi>());
             match name {
@@ -255,6 +281,10 @@ fn ui_step(nav: &Arc<Nav>, b: &Bridge, name: &str, arg: &str) {
                 "qlog" => q.invoke_set_bottom("log".into()),
                 "settings" => q.set_settings_open(true),
                 "qtree" => q.invoke_set_view("tree".into()),
+                "cview" => ui.global::<crate::NavUi>().invoke_set_collection_view(arg.into()),
+                "view" => c.invoke_set_view(arg.parse().unwrap_or(0)),
+                "fjson" => ui.global::<crate::DocFormUi>().invoke_show_json(),
+                "ftree" => ui.global::<crate::DocFormUi>().invoke_show_tree(),
                 _ => {}
             }
         }),
@@ -323,6 +353,21 @@ mod tests {
             DevStep::Ui { name: s("menu"), arg: Some(s("2:status")) },
         ]);
         for bad in ["wait", "wait:x", "ui", "ui:", "ui:bogus"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn probe_and_switch_steps_parse() {
+        assert_eq!(parse("probe:open doc:1500; ui:open:3; ui:cview:schema; ui:dest; ui:cycle").unwrap(), vec![
+            DevStep::Probe { label: s("open doc"), ms: 1500 },
+            DevStep::Ui { name: s("open"), arg: Some(s("3")) },
+            DevStep::Ui { name: s("cview"), arg: Some(s("schema")) },
+            DevStep::Ui { name: s("dest"), arg: None },
+            DevStep::Ui { name: s("cycle"), arg: None },
+        ]);
+        assert_eq!(parse("rss:after open").unwrap(), [DevStep::Rss(s("after open"))]);
+        for bad in ["probe", "probe:x", "probe:x:y", "rss", "rss:"] {
             assert!(parse(bad).is_err(), "{bad}");
         }
     }

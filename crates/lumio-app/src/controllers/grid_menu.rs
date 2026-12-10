@@ -1,12 +1,15 @@
 //! The window's one grid context menu (`grid-menu` popup in `app.slint`, rows in `CollUi.menu`) shared
-//! by the collection tabs and the query tabs. A screen other than the collection tabs shows it with
-//! [`show`] and a handler; the collection tabs' menu-action callback asks [`dispatch`] first. The cell
-//! edit dialog (`CollUi.edit-*`) is shared the same way ([`show_edit`] / [`dispatch_edit`]), and so is
-//! the inline editor's "Save changes?" question ([`ask_blur`]). UI thread.
+//! by the collection tabs, the query tabs and the sidebar ([`super::sidebar_menu`]). A screen other
+//! than the collection tabs shows it with [`show`] and a handler; the collection tabs' menu-action
+//! callback asks [`dispatch`] first. The cell edit dialog (`CollUi.edit-*`) is shared the same way
+//! ([`show_edit`] / [`dispatch_edit`]), and so is the inline editor's "Save changes?" question
+//! ([`ask_blur`]). Rows come flat from the menu builders: a [`menu_sub`] parent is followed by its
+//! children; [`publish`] keeps the children out of `CollUi.menu` and hands them to `CollUi.submenu`
+//! when the parent opens (0.6.0 ContextMenu `children`). UI thread.
 
 use std::cell::RefCell;
 
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::{AppWindow, CollUi, GridMenuRow};
 
@@ -14,18 +17,111 @@ type Handler = Box<dyn Fn(&str)>;
 
 /// A clickable menu row with action `id`.
 pub fn menu_row(label: crate::Msg, id: &str, enabled: bool) -> GridMenuRow {
-    GridMenuRow { label, id: id.into(), enabled, heading: false, pin: 0 }
+    GridMenuRow { label, id: id.into(), enabled, heading: false, pin: 0, sub: false, child: false }
 }
 
-/// A section heading (an empty label draws a separator).
+/// A parent row `label` (▸) with its submenu `children` (0.6.0 `children`); the children keep their
+/// action ids.
+pub fn menu_sub(label: crate::Msg, children: Vec<GridMenuRow>) -> Vec<GridMenuRow> {
+    let parent = GridMenuRow { label, id: slint::SharedString::new(), enabled: true, heading: false, pin: 0, sub: true, child: false };
+    std::iter::once(parent).chain(children.into_iter().map(|c| GridMenuRow { child: true, ..c })).collect()
+}
+
+/// The 0.6.0 Copy submenu (`copyMenuChildren`): value, field path, `_id`, the `n` selected rows as
+/// JSON / CSV.
+pub fn copy_children(n: &str, has_path: bool, has_id: bool) -> Vec<GridMenuRow> {
+    use crate::msg::msg;
+    vec![
+        menu_row(msg("context_menu_copy_value", &[]), "copy_value", has_path),
+        menu_row(msg("context_menu_copy_field_path", &[]), "copy_path", has_path),
+        menu_row(msg("context_menu_copy_id", &[]), "copy_id", has_id),
+        menu_row(msg("context_menu_copy_selected_json", &[n]), "copy_json", true),
+        menu_row(msg("context_menu_copy_selected_csv", &[n]), "copy_csv", true),
+    ]
+}
+
+/// Splits builder rows into the shown rows and, per shown row, its submenu rows (empty for a leaf).
+pub fn split(rows: Vec<GridMenuRow>) -> (Vec<GridMenuRow>, Vec<Vec<GridMenuRow>>) {
+    let mut top: Vec<GridMenuRow> = Vec::new();
+    let mut subs: Vec<Vec<GridMenuRow>> = Vec::new();
+    for r in rows {
+        match subs.last_mut() {
+            Some(children) if r.child => children.push(GridMenuRow { child: false, ..r }),
+            _ => {
+                // A child with no parent before it is shown as a plain row.
+                top.push(GridMenuRow { child: false, ..r });
+                subs.push(Vec::new());
+            }
+        }
+    }
+    (top, subs)
+}
+
+/// Sets the menu rows (submenus closed, nothing highlighted).
+pub fn publish(g: &CollUi<'_>, rows: Vec<GridMenuRow>) {
+    let (top, subs) = split(rows);
+    SUBS.with(|s| *s.borrow_mut() = subs);
+    g.set_menu(ModelRc::new(VecModel::from(top)));
+    g.set_submenu(ModelRc::default());
+    g.set_submenu_parent(-1);
+    g.set_menu_active(-1);
+}
+
+/// The shown rows with each parent's submenu rows after it (tests: every row a menu offers).
+#[cfg(test)]
+pub fn rows_with_children(ui: &AppWindow) -> Vec<GridMenuRow> {
+    let top: Vec<GridMenuRow> = ui.global::<CollUi>().get_menu().iter().collect();
+    SUBS.with(|s| {
+        let subs = s.borrow();
+        top.into_iter().enumerate().flat_map(|(i, r)| std::iter::once(r).chain(subs.get(i).cloned().unwrap_or_default())).collect()
+    })
+}
+
+/// A section heading; with an empty label (`Msg::default()`) only the divider line. Every heading
+/// after the first row draws a divider above it.
 pub fn menu_heading(label: crate::Msg) -> GridMenuRow {
-    GridMenuRow { label, id: slint::SharedString::new(), enabled: false, heading: true, pin: 0 }
+    GridMenuRow { label, id: slint::SharedString::new(), enabled: false, heading: true, pin: 0, sub: false, child: false }
+}
+
+/// Keyboard step of the menu highlight (`CollUi.menu-step`): the next selectable row after `from` in
+/// direction `dir` (±1), wrapping; from outside the list, the first (down) or last (up) one. -1 when
+/// no row is selectable.
+pub fn step(selectable: &[bool], from: i32, dir: i32) -> i32 {
+    let n = selectable.len() as i32;
+    let mut i = if (0..n).contains(&from) { from } else if dir > 0 { -1 } else { n };
+    for _ in 0..n {
+        i = (i + dir).rem_euclid(n);
+        if selectable[i as usize] {
+            return i;
+        }
+    }
+    -1
+}
+
+/// Wires `CollUi.menu-step` (clickable rows: enabled, not headings) and `CollUi.menu-open-sub`.
+pub fn wire(ui: &AppWindow) {
+    let weak = ui.as_weak();
+    ui.global::<CollUi>().on_menu_step(move |sub, from, dir| {
+        let Some(ui) = weak.upgrade() else { return -1 };
+        let g = ui.global::<CollUi>();
+        let rows = if sub { g.get_submenu() } else { g.get_menu() };
+        let selectable: Vec<bool> = rows.iter().map(|r| r.enabled && !r.heading).collect();
+        step(&selectable, from, dir)
+    });
+    let weak = ui.as_weak();
+    ui.global::<CollUi>().on_menu_open_sub(move |i| {
+        let Some(ui) = weak.upgrade() else { return };
+        let children = SUBS.with(|s| s.borrow().get(i.max(0) as usize).cloned().unwrap_or_default());
+        ui.global::<CollUi>().set_submenu(ModelRc::new(VecModel::from(children)));
+    });
 }
 
 thread_local! {
     static HANDLER: RefCell<Option<std::rc::Rc<Handler>>> = const { RefCell::new(None) };
     static EDIT_HANDLER: RefCell<Option<std::rc::Rc<Handler>>> = const { RefCell::new(None) };
     static BLUR: RefCell<Option<BlurAnswers>> = const { RefCell::new(None) };
+    /// Submenu rows of each shown row of the current menu ([`publish`]).
+    static SUBS: RefCell<Vec<Vec<GridMenuRow>>> = const { RefCell::new(Vec::new()) };
 }
 
 type BlurAnswers = (Box<dyn Fn()>, Box<dyn Fn()>);
@@ -63,7 +159,7 @@ pub fn show(ui: &AppWindow, rows: Vec<GridMenuRow>, x: f32, y: f32, handler: imp
     HANDLER.with(|h| *h.borrow_mut() = Some(std::rc::Rc::new(Box::new(handler))));
     let g = ui.global::<CollUi>();
     g.set_menu_filter_shown(false);
-    g.set_menu(ModelRc::new(VecModel::from(rows)));
+    publish(&g, rows);
     g.set_menu_x(x);
     g.set_menu_y(y);
     ui.invoke_show_grid_menu();
@@ -72,6 +168,12 @@ pub fn show(ui: &AppWindow, rows: Vec<GridMenuRow>, x: f32, y: f32, handler: imp
 /// The collection tabs took the menu over.
 pub fn release() {
     HANDLER.with(|h| *h.borrow_mut() = None);
+}
+
+/// The menu closed: its submenu rows and handler go.
+pub fn closed() {
+    HANDLER.with(|h| *h.borrow_mut() = None);
+    SUBS.with(|s| *s.borrow_mut() = Vec::new());
 }
 
 /// Runs the foreign handler of a clicked row; false when the collection tabs own the menu.
@@ -112,5 +214,57 @@ pub fn dispatch_edit(text: &str) -> bool {
             true
         }
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::msg::msg;
+
+    #[test]
+    fn step_skips_unselectable_rows_and_wraps() {
+        // heading, item, divider, disabled, item, item
+        let sel = [false, true, false, false, true, true];
+        assert_eq!(step(&sel, -1, 1), 1, "Down with no highlight: first");
+        assert_eq!(step(&sel, -1, -1), 5, "Up with no highlight: last");
+        assert_eq!(step(&sel, 1, 1), 4, "skips the divider and the disabled row");
+        assert_eq!(step(&sel, 5, 1), 1, "wraps down");
+        assert_eq!(step(&sel, 1, -1), 5, "wraps up");
+        assert_eq!(step(&sel, sel.len() as i32, -1), 5, "End");
+        assert_eq!(step(&sel, 42, 1), 1, "a stale index starts over");
+    }
+
+    #[test]
+    fn a_child_without_a_parent_is_a_plain_row() {
+        let (top, subs) = split(vec![GridMenuRow { child: true, ..menu_row(msg("peek_quick_look", &[]), "peek", true) }]);
+        assert!(!top[0].child && subs[0].is_empty());
+    }
+
+    #[test]
+    fn step_without_selectable_rows() {
+        assert_eq!(step(&[], -1, 1), -1);
+        assert_eq!(step(&[false, false], 0, 1), -1);
+        assert_eq!(step(&[true], 0, 1), 0, "a single row stays highlighted");
+    }
+
+    #[test]
+    fn submenu_children_stay_out_of_the_shown_rows() {
+        let rows = [
+            vec![menu_row(msg("peek_quick_look", &[]), "peek", true)],
+            menu_sub(msg("context_menu_copy", &[]), vec![menu_row(msg("context_menu_copy_value", &[]), "copy_value", false), menu_row(msg("context_menu_copy_id", &[]), "copy_id", true)]),
+            vec![menu_heading(crate::Msg::default())],
+            menu_sub(msg("context_menu_delete", &[]), vec![menu_row(msg("context_menu_delete_selected", &[]), "delete", true)]),
+        ]
+        .concat();
+        let (top, subs) = split(rows);
+        assert_eq!(top.iter().map(|r| (r.id.to_string(), r.sub)).collect::<Vec<_>>(), [(String::from("peek"), false), (String::new(), true), (String::new(), false), (String::new(), true)]);
+        assert_eq!(top[1].label.key, "context_menu_copy");
+        assert!(top.iter().all(|r| !r.child));
+        assert_eq!(subs.len(), top.len());
+        assert_eq!(subs[1].iter().map(|r| r.id.to_string()).collect::<Vec<_>>(), ["copy_value", "copy_id"]);
+        assert!(!subs[1][0].enabled && subs[1].iter().all(|r| !r.child && !r.sub), "children keep their state, unmarked");
+        assert!(subs[0].is_empty() && subs[2].is_empty());
+        assert_eq!(subs[3][0].id, "delete");
     }
 }

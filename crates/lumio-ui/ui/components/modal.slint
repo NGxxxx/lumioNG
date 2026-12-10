@@ -116,26 +116,29 @@ export component DialogButton inherits Rectangle {
     min-width: t.preferred-width + 2 * root.pad;
     horizontal-stretch: 0;
     height: 1.875 * Theme.rem;
-    border-width: 1px;
-    border-radius: Theme.radius;
-    border-color: root.primary || root.flat ? transparent : root.danger ? Theme.error.mix(Theme.surface1, 0.35) : Theme.surface1;
-    background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run)
-        : root.danger || root.flat ? (ta.has-hover && root.enabled ? (root.danger ? Theme.error-bg : Theme.hover) : transparent)
-        : ta.has-hover && root.enabled ? Theme.menu-hover : Theme.hover;
-    opacity: root.fade && !root.enabled ? 0.45 : 1;
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    t := Text {
-        text: root.text;
-        color: !root.enabled && !root.fade ? Theme.surface1
-            : root.primary ? Theme.on-accent
-            : root.danger ? Theme.error
-            : root.flat && !ta.has-hover ? Theme.muted : Theme.fg;
-        font-weight: root.primary ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-width: 1px;
+        border-radius: Theme.radius;
+        border-color: root.primary || root.flat ? transparent : root.danger ? Theme.error.mix(Theme.surface1, 0.35) : Theme.surface1;
+        background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run)
+            : root.danger || root.flat ? (ta.has-hover && root.enabled ? (root.danger ? Theme.error-bg : Theme.hover) : transparent)
+            : ta.has-hover && root.enabled ? Theme.menu-hover : Theme.hover;
+        opacity: root.fade && !root.enabled ? 0.55 : 1;
+        t := Text {
+            text: root.text;
+            color: !root.enabled && !root.fade ? Theme.surface1
+                : root.primary ? Theme.on-accent
+                : root.danger ? Theme.error
+                : root.flat && !ta.has-hover ? Theme.muted : Theme.fg;
+            font-weight: root.primary ? 600 : 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea {
         enabled: root.enabled;

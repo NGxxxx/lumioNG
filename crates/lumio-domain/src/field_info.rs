@@ -61,11 +61,12 @@ fn is_wrapper(v: &Value) -> bool {
 
 /// Distinct values of `path` as JSON text (first-seen order); empty when more than `max`.
 /// Containers (other than ExtJSON wrappers) are skipped.
-pub fn distinct_value_texts(docs: &[Doc], path: &str, max: usize) -> Vec<String> {
+/// Stops reading `docs` past `max`, so a lazy iterator parses only what it needs.
+pub fn distinct_value_texts<D: std::ops::Deref<Target = Doc>>(docs: impl IntoIterator<Item = D>, path: &str, max: usize) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for d in docs {
-        let Some(v) = get_by_path(d, path) else { continue };
+        let Some(v) = get_by_path(&d, path) else { continue };
         if matches!(v, Value::Array(_) | Value::Object(_)) && !is_wrapper(v) {
             continue;
         }
@@ -138,6 +139,10 @@ mod tests {
         assert_eq!(distinct_value_texts(&d, "s", 20), [r#""a""#, r#""b""#, r#"{"$numberLong":"9007199254740993"}"#]);
         assert!(distinct_value_texts(&d, "s", 2).is_empty());
         assert_eq!(distinct_value_texts(&docs(vec![json!({"a": {"b": true}})]), "a.b", 20), ["true"]);
+        let many = docs((0..100).map(|i| json!({ "s": i })).collect());
+        let mut read = 0;
+        assert!(distinct_value_texts(many.iter().inspect(|_| read += 1), "s", 3).is_empty());
+        assert_eq!(read, 4, "stops reading once past the cap");
     }
 
     #[test]

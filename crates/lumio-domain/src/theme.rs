@@ -157,6 +157,9 @@ pub struct Palette {
     pub backdrop: (Rgb, f32),
     /// `--text-selection`: percent of the accent over the base.
     pub text_selection: u8,
+    /// `--border` (and, mixed into the base, the cell / row rules). 0.6.0 used `--c-surface0`; raised
+    /// for visibility in r457 (separators, not component boundaries: those use `surface1`).
+    pub border: Rgb,
 }
 
 impl Palette {
@@ -165,31 +168,32 @@ impl Palette {
     }
 }
 
-/// `:root` in app.css (light, theme key `latte`).
+/// `:root` in app.css (light, theme key `latte`). Primitives marked r457 were raised to WCAG AA
+/// (same hue, darker): text 4.5:1 and UI components 3:1 on the panel, app background and popover.
 pub const LIGHT: Palette = Palette {
     hues: [
         Rgb::hex(0xd4776b), // rosewater
         Rgb::hex(0xd86a6a), // flamingo
-        Rgb::hex(0xc94f9c), // pink
-        Rgb::hex(0x7c5ce6), // mauve
+        Rgb::hex(0xa94384), // pink (r457, 0.6.0 #c94f9c)
+        Rgb::hex(0x7053d1), // mauve (r457, 0.6.0 #7c5ce6)
         Rgb::hex(0xc0323a), // red
         Rgb::hex(0xc9393e), // maroon
-        Rgb::hex(0xd06a1c), // peach
-        Rgb::hex(0xb07c00), // yellow
+        Rgb::hex(0xa45316), // peach (r457, 0.6.0 #d06a1c)
+        Rgb::hex(0x8b6200), // yellow (r457, 0.6.0 #b07c00)
         Rgb::hex(0x186f4b), // green
-        Rgb::hex(0x0f8f80), // teal
+        Rgb::hex(0x0c766a), // teal (r457, 0.6.0 #0f8f80)
         Rgb::hex(0x0b82ba), // sky
         Rgb::hex(0x0a76a0), // sapphire
-        Rgb::hex(0x5b5fe0), // blue
-        Rgb::hex(0x7b80ea), // lavender
+        Rgb::hex(0x575ad5), // blue (r457, 0.6.0 #5b5fe0)
+        Rgb::hex(0x6469bf), // lavender (r457, 0.6.0 #7b80ea)
         Rgb::hex(0x1a1b1e), // text
         Rgb::hex(0x3b3e45), // subtext1
         Rgb::hex(0x585b63), // subtext0
         Rgb::hex(0x64676e), // overlay2
-        Rgb::hex(0x6b6e75), // overlay1
-        Rgb::hex(0x86898f), // overlay0
+        Rgb::hex(0x696b72), // overlay1 (r457, 0.6.0 #6b6e75)
+        Rgb::hex(0x6f7176), // overlay0 (r457, 0.6.0 #86898f)
         Rgb::hex(0xcfd0d5), // surface2
-        Rgb::hex(0xe0e1e5), // surface1
+        Rgb::hex(0x8e8e91), // surface1 (r457, 0.6.0 #e0e1e5)
         Rgb::hex(0xebebee), // surface0
         Rgb::hex(0xffffff), // base
         Rgb::hex(0xf6f6f7), // mantle
@@ -199,9 +203,11 @@ pub const LIGHT: Palette = Palette {
     popover: Rgb::hex(0xffffff),
     backdrop: (Rgb::hex(0x0a0b0d), 0.32),
     text_selection: 26,
+    border: Rgb::hex(0xd4d4d7),
 };
 
-/// `:root[data-theme="mocha"]` in app.css (dark, the default theme).
+/// `:root[data-theme="mocha"]` in app.css (dark, the default theme); r457 raised the marked primitives
+/// (lighter) like the light theme's.
 pub const DARK: Palette = Palette {
     hues: [
         Rgb::hex(0xf0a99d), // rosewater
@@ -222,10 +228,10 @@ pub const DARK: Palette = Palette {
         Rgb::hex(0xc9ccd1), // subtext1
         Rgb::hex(0xa4a9b2), // subtext0
         Rgb::hex(0x8d929a), // overlay2
-        Rgb::hex(0x7c818a), // overlay1
-        Rgb::hex(0x64686f), // overlay0
+        Rgb::hex(0x848991), // overlay1 (r457, 0.6.0 #7c818a)
+        Rgb::hex(0x7c8085), // overlay0 (r457, 0.6.0 #64686f)
         Rgb::hex(0x34363c), // surface2
-        Rgb::hex(0x2a2c32), // surface1
+        Rgb::hex(0x626468), // surface1 (r457, 0.6.0 #2a2c32)
         Rgb::hex(0x1f2125), // surface0
         Rgb::hex(0x111214), // base
         Rgb::hex(0x0b0c0e), // mantle
@@ -235,6 +241,7 @@ pub const DARK: Palette = Palette {
     popover: Rgb::hex(0x16171a),
     backdrop: (Rgb::hex(0x050608), 0.62),
     text_selection: 38,
+    border: Rgb::hex(0x35373a),
 };
 
 /// The saved theme (prefs.json key [`ThemeKey::PREF_KEY`], values kept from 0.6.0).
@@ -441,7 +448,7 @@ impl Tokens {
             bg: h(Hue::Mantle),
             panel: base,
             app_bg: h(Hue::Mantle),
-            border: h(Hue::Surface0),
+            border: p.border,
             fg: h(Hue::Text),
             muted: h(Hue::Subtext0),
             accent: h(Hue::Blue),
@@ -454,7 +461,7 @@ impl Tokens {
             tab_active_border: h(Hue::Blue),
             tab_inactive_bg: h(Hue::Crust),
             th_fg: h(Hue::Subtext0),
-            cell_border: h(Hue::Surface0).mix(0.75, base),
+            cell_border: p.border.mix(0.75, base),
             link: h(Hue::Blue),
             error: h(Hue::Red),
             error_bg: h(Hue::Red).mix(0.10, base),
@@ -468,7 +475,7 @@ impl Tokens {
             tab_active_fg: h(Hue::Text),
             row_selected: h(Hue::Blue).mix(0.12, base),
             text_selection: h(Hue::Blue).mix(f64::from(p.text_selection) / 100.0, base),
-            row_divider: h(Hue::Surface0).mix(0.75, base),
+            row_divider: p.border.mix(0.75, base),
             text_strong: h(Hue::Text),
             danger: h(Hue::Red),
             warn: h(Hue::Yellow),
@@ -591,13 +598,106 @@ mod tests {
         }
     }
 
+    // ---- r457: WCAG AA for every text, icon, boundary and scroll bar token, both themes ----
+
     #[test]
-    fn placeholder_grey_is_at_least_3() {
+    fn placeholder_grey_is_at_least_4_5() {
         for (name, p) in themes() {
             for (where_, bg) in surfaces(p) {
                 let c = contrast(p.get(Hue::Overlay0), bg);
-                assert!(c >= 3.0, "{name}: overlay0 on {where_} = {c:.2}");
+                assert!(c >= 4.5, "{name}: overlay0 on {where_} = {c:.2}");
             }
+        }
+    }
+
+    fn token_surfaces(t: &Tokens) -> [(&'static str, Rgb); 3] {
+        [("panel", t.panel), ("app background", t.app_bg), ("popover", t.popover)]
+    }
+
+    #[test]
+    fn text_and_value_tokens_are_at_least_4_5() {
+        for (name, p) in themes() {
+            let t = Tokens::of(p);
+            let text = [
+                ("fg", t.fg), ("muted", t.muted), ("th-fg", t.th_fg), ("subtext1", t.subtext1), ("overlay2", t.overlay2),
+                ("overlay1", t.overlay1), ("overlay0", t.overlay0), ("placeholder", t.placeholder), ("accent", t.accent),
+                ("link", t.link), ("error", t.error), ("ok-fg", t.ok_fg), ("warn-fg", t.warn_fg), ("danger", t.danger),
+                ("warn", t.warn), ("pink", t.pink), ("mauve", t.mauve), ("teal", t.teal), ("peach", t.peach),
+                ("tab-active-fg", t.tab_active_fg), ("text-strong", t.text_strong),
+            ];
+            for (fg_name, fg) in text {
+                for (where_, bg) in token_surfaces(&t) {
+                    let c = contrast(fg, bg);
+                    assert!(c >= 4.5, "{name}: {fg_name} on {where_} = {c:.2}");
+                }
+            }
+            // Editor-only hues (braces, operators) on the editor background.
+            for hue in [Hue::Lavender, Hue::Sapphire, Hue::Green, Hue::Red] {
+                let c = contrast(p.get(hue), t.panel);
+                assert!(c >= 4.5, "{name}: {} on panel = {c:.2}", hue.css_name());
+            }
+        }
+    }
+
+    #[test]
+    fn row_text_is_readable_on_hovered_and_selected_rows() {
+        for (name, p) in themes() {
+            let t = Tokens::of(p);
+            for (fg_name, fg) in [("fg", t.fg), ("muted", t.muted), ("subtext1", t.subtext1), ("overlay2", t.overlay2), ("overlay1", t.overlay1), ("accent", t.accent), ("ok-fg", t.ok_fg), ("danger", t.danger), ("pink", t.pink), ("teal", t.teal)] {
+                for (where_, bg) in [("menu-hover", t.menu_hover), ("row-hover", t.row_hover), ("row-selected", t.row_selected)] {
+                    let c = contrast(fg, bg);
+                    assert!(c >= 4.5, "{name}: {fg_name} on {where_} = {c:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn component_boundaries_focus_and_scroll_thumbs_are_at_least_3() {
+        for (name, p) in themes() {
+            let t = Tokens::of(p);
+            // surface1: control outlines, the scroll bar thumb (idle) and disabled text; overlay1: the
+            // hovered / dragged thumb; accent / focus-ring: focus.
+            for (fg_name, fg) in [("surface1", t.surface1), ("overlay1", t.overlay1), ("focus-ring", t.focus_ring), ("accent", t.accent)] {
+                for (where_, bg) in token_surfaces(&t) {
+                    let c = contrast(fg, bg);
+                    assert!(c >= 3.0, "{name}: {fg_name} on {where_} = {c:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn separators_are_visible_but_lighter_than_controls() {
+        for (name, p) in themes() {
+            let t = Tokens::of(p);
+            for (where_, bg) in token_surfaces(&t) {
+                let c = contrast(t.border, bg);
+                assert!(c >= 1.35, "{name}: border on {where_} = {c:.2}");
+                assert!(c < contrast(t.surface1, bg), "{name}: border stays lighter than surface1 on {where_}");
+            }
+            assert!(contrast(t.row_divider, t.panel) >= 1.25, "{name}: row divider");
+            assert_eq!(t.cell_border, t.row_divider, "{name}");
+        }
+    }
+
+    #[test]
+    fn status_pills_and_badges_are_readable() {
+        for (name, p) in themes() {
+            let t = Tokens::of(p);
+            for v in ["paid", "pending", "shipped", "cancelled", "refunded"] {
+                let s = status_pill(v);
+                let c = contrast(s.color.resolve(p), s.bg.resolve(p));
+                assert!(c >= 4.5, "{name}: {v} pill = {c:.2}");
+            }
+            for ty in ["objectId", "string", "int", "array", "bool", "date", "null"] {
+                let s = bson_type_badge(ty);
+                let c = contrast(s.color.resolve(p), s.bg.resolve(p));
+                assert!(c >= 4.5, "{name}: {ty} badge = {c:.2}");
+            }
+            // The grid's neutral pill: muted on the border token (GridTheme `pill-bg`).
+            let c = contrast(t.muted, t.border);
+            assert!(c >= 4.5, "{name}: neutral grid pill = {c:.2}");
         }
     }
 
@@ -628,7 +728,7 @@ mod tests {
             assert_eq!(t.run, h(Hue::Blue), "{name}");
             assert_eq!(t.run_hover, h(Hue::Blue).mix(0.88, h(Hue::Text)), "{name}");
             assert_eq!(t.row_selected, h(Hue::Blue).mix(0.12, base), "{name}");
-            assert_eq!(t.row_divider, h(Hue::Surface0).mix(0.75, base), "{name}");
+            assert_eq!(t.row_divider, p.border.mix(0.75, base), "{name}");
             assert_eq!(t.text_selection, h(Hue::Blue).mix(sel, base), "{name}");
             assert_eq!(
                 [t.subtext1, t.overlay2, t.overlay1, t.overlay0, t.surface1],
@@ -649,7 +749,39 @@ mod tests {
         }
     }
 
-    // ---- the port itself: palettes must equal the 0.6.0 app.css while it is still in the tree ----
+    // ---- the port itself: palettes must equal the 0.6.0 app.css while it is still in the tree, except the
+    // primitives r457 raised to WCAG AA (each keeps its 0.6.0 hue) ----
+
+    /// (theme, primitive, 0.6.0 value).
+    const AA_RAISED: [(&str, Hue, &str); 13] = [
+        ("light", Hue::Pink, "#c94f9c"),
+        ("light", Hue::Mauve, "#7c5ce6"),
+        ("light", Hue::Peach, "#d06a1c"),
+        ("light", Hue::Yellow, "#b07c00"),
+        ("light", Hue::Teal, "#0f8f80"),
+        ("light", Hue::Blue, "#5b5fe0"),
+        ("light", Hue::Lavender, "#7b80ea"),
+        ("light", Hue::Overlay1, "#6b6e75"),
+        ("light", Hue::Overlay0, "#86898f"),
+        ("light", Hue::Surface1, "#e0e1e5"),
+        ("dark", Hue::Overlay1, "#7c818a"),
+        ("dark", Hue::Overlay0, "#64686f"),
+        ("dark", Hue::Surface1, "#2a2c32"),
+    ];
+
+    fn chroma(c: Rgb) -> u8 {
+        c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b)
+    }
+
+    fn hue_angle(c: Rgb) -> f64 {
+        let (r, g, b) = (f64::from(c.r), f64::from(c.g), f64::from(c.b));
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        if max == min {
+            return 0.0;
+        }
+        let h = if max == r { (g - b) / (max - min) } else if max == g { 2.0 + (b - r) / (max - min) } else { 4.0 + (r - g) / (max - min) };
+        (h * 60.0).rem_euclid(360.0)
+    }
 
     fn css_block(css: &str, selector: &str) -> std::collections::HashMap<String, String> {
         let start = css.find(&format!("{selector} {{")).expect("selector in app.css");
@@ -677,7 +809,20 @@ mod tests {
         dark.extend(css_block(&css, ":root[data-theme=\"mocha\"]"));
         for (name, p, css) in [("light", &LIGHT, &light), ("dark", &DARK, &dark)] {
             for hue in Hue::ALL {
-                assert_eq!(Some(&p.get(hue).to_hex()), css.get(hue.css_name()), "{name} {}", hue.css_name());
+                let css_value = css.get(hue.css_name());
+                match AA_RAISED.iter().find(|(t, h, _)| *t == name && *h == hue) {
+                    Some((_, _, old)) => {
+                        assert_eq!(css_value.map(String::as_str), Some(*old), "{name} {}: 0.6.0 value", hue.css_name());
+                        let (was, now) = (Rgb::hex(u32::from_str_radix(&old[1..], 16).unwrap()), p.get(hue));
+                        // Raised away from the background: darker in light, lighter in dark.
+                        assert_eq!(now.luminance() > was.luminance(), name == "dark", "{name} {}", hue.css_name());
+                        // Hue kept (greys have no stable hue: only chromatic primitives are checked).
+                        if chroma(was) >= 24 {
+                            assert!((hue_angle(was) - hue_angle(now)).abs() < 2.0, "{name} {}: hue kept", hue.css_name());
+                        }
+                    }
+                    None => assert_eq!(Some(&p.get(hue).to_hex()), css_value, "{name} {}", hue.css_name()),
+                }
             }
             assert_eq!(Some(&p.on_accent.to_hex()), css.get("on-accent"), "{name} on-accent");
             assert_eq!(Some(&p.popover.to_hex()), css.get("popover"), "{name} popover");

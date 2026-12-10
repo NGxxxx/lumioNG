@@ -1,6 +1,6 @@
 // Saved queries under the namespace tree (port of SavedQueriesPanel.svelte): a collapsible header with
 // "+", then the library tree. State lives in controllers/query (QueryUi.saved…); open / height in ShellUi.
-import { ListView } from "std-widgets.slint";
+import { ListView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ShellUi } from "shell_dialogs.slint";
@@ -106,6 +106,10 @@ export component SavedQueriesPanel inherits Rectangle {
                             }
                         }
                         pointer-event(e) => {
+                            // Right click: the row's menu in the shared grid menu popup (controllers/sidebar_menu.rs).
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                                QueryUi.saved-context-menu(row.id, row.folder, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
                             if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
                                 if root.dragging && e.kind == PointerEventKind.up {
                                     QueryUi.saved-move(root.drag-id, root.drop-row);
@@ -149,14 +153,6 @@ export component SavedQueriesPanel inherits Rectangle {
                             }
                         }
                         Text { horizontal-stretch: 1; text: row.name; color: row-ta.has-hover ? Theme.fg : Theme.subtext1; overflow: elide; vertical-alignment: center; }
-                    }
-                    ContextMenuArea {
-                        Menu {
-                            if !row.folder: MenuItem { title: @tr("saved_queries_menu_open" => "Open"); activated => { QueryUi.saved-action(row.id, "open"); } }
-                            if row.folder: MenuItem { title: @tr("saved_queries_menu_new_folder" => "New folder"); activated => { QueryUi.saved-action(row.id, "new-folder"); } }
-                            MenuItem { title: @tr("saved_queries_menu_rename" => "Rename"); activated => { QueryUi.saved-action(row.id, "rename"); } }
-                            MenuItem { title: @tr("saved_queries_menu_delete" => "Delete"); activated => { QueryUi.saved-action(row.id, "delete"); } }
-                        }
                     }
                 }
             }

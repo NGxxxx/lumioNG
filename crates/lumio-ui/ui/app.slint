@@ -82,8 +82,18 @@ export component AppWindow inherits Window {
 
     // The data view's grid takes the keyboard (controllers/collection_tabs.rs).
     public function focus-view() { CollUi.focus-seq = CollUi.focus-seq + 1; }
-    public function show-grid-menu() { grid-menu.show(); }
+    public function show-grid-menu() {
+        CollUi.menu-active = -1;
+        CollUi.submenu-parent = -1;
+        grid-menu.show();
+    }
     public function close-grid-menu() { grid-menu.close(); }
+    property <bool> grid-menu-open: grid-menu.is-open;
+    changed grid-menu-open => {
+        if !self.grid-menu-open {
+            CollUi.menu-closed();
+        }
+    }
     // Clipboard (Slint has no clipboard API in Rust, ruling 19): through a hidden TextInput.
     public function copy-text(text: string) {
         clip.text = text;
@@ -127,6 +137,9 @@ export component AppWindow inherits Window {
         @tr("menu_go_to" => "Go to"), @tr("menu_tools" => "Tools"), @tr("menu_help" => "Help"),
     ];
     MenuBar {
+        // Blank slot under the title bar's logo (ruling 458); the OS menu bar (macOS) gets none.
+        // Disabled: keyboard navigation of the menu bar skips it and it opens nothing.
+        if !ShellUi.native-menu-bar: Menu { title: ShellUi.menu-logo-slot; enabled: false; }
         Menu {
             title: root.menu-titles[0];
             MenuItem { title: @tr("menu_session_manager" => "Session manager"); activated => { root.run("file.sessionManager"); } }
@@ -506,16 +519,269 @@ export component AppWindow inherits Window {
     // Grid context / header menu, opened by Rust at the click position (CollUi.menu-x/y).
     // Closes on an outside click only (the reference menu's filter box takes clicks); a row click
     // closes it explicitly before running the row. Moved up to fit; taller than the window, its
-    // rows scroll (ruling 449).
+    // rows scroll (ruling 449). A row with `sub` opens its children (CollUi.submenu, filled by Rust)
+    // beside it like the 0.6.0 ContextMenu `.submenu`: one level, drawn in the same popup, which grows
+    // to cover both so the mouse reaches either.
     // Height of the menu's filter row (the fluent LineEdit has a px minimum).
     property <length> menu-filter-h: max(2.5 * Theme.rem, 36px);
     grid-menu := PopupWindow {
+        property <length> menu-w: 16 * Theme.rem;
+        property <length> menu-gap: 0.25 * Theme.rem;
+        property <length> menu-h: menu-box.preferred-height;
+        property <length> menu-left: min(CollUi.menu-x, root.width - self.menu-w);
+        property <length> menu-top: min(CollUi.menu-y, max(0px, root.height - self.menu-h));
+        // The open submenu: right of the menu (0.6.0 left: calc(100% + 0.25rem), top: -0.3125rem from its
+        // parent row), on the left when the right side has no room; clamped to the window.
+        property <bool> sub-shown: CollUi.submenu-parent >= 0;
+        property <length> sub-h: CollUi.submenu.length * 1.875 * Theme.rem + 0.5 * Theme.rem;
+        property <bool> sub-flip: self.menu-left + 2 * self.menu-w + self.menu-gap > root.width && self.menu-left - self.menu-gap - self.menu-w >= 0;
+        property <length> sub-left: self.sub-flip ? self.menu-left - self.menu-gap - self.menu-w : self.menu-left + self.menu-w + self.menu-gap;
+        property <length> sub-top: max(0px, min(self.menu-top + CollUi.submenu-y - 0.3125 * Theme.rem, root.height - self.sub-h));
+        property <length> popup-left: self.sub-shown ? min(self.menu-left, self.sub-left) : self.menu-left;
+        property <length> popup-top: self.sub-shown ? min(self.menu-top, self.sub-top) : self.menu-top;
         close-policy: close-on-click-outside;
-        x: min(CollUi.menu-x, root.width - self.width);
-        y: min(CollUi.menu-y, max(0px, root.height - menu-box.preferred-height));
-        width: 16 * Theme.rem;
-        // 0.6.0 ContextMenu `.menu`: popover, `--c-surface1` border, `--radius-lg`, `--shadow-sm`.
-        menu-box := Rectangle {
+        x: grid-menu.popup-left;
+        y: grid-menu.popup-top;
+        width: grid-menu.sub-shown ? max(grid-menu.menu-left, grid-menu.sub-left) + grid-menu.menu-w - grid-menu.popup-left : grid-menu.menu-w;
+        height: grid-menu.sub-shown ? max(grid-menu.menu-top + grid-menu.menu-h, grid-menu.sub-top + grid-menu.sub-h) - grid-menu.popup-top : grid-menu.menu-h;
+        // Keyboard (capture pass: the filter box would take Up / Down / Return first): Up / Down move
+        // the highlight over the clickable rows of the open level (wrapping, CollUi.menu-step), Home /
+        // End jump, Return / Space run it as a click does (on a parent row: open its submenu), Right
+        // opens a submenu, Left / Escape close it, Escape closes the menu. With the filter box shown,
+        // Home / End / Space stay with the box. The mouse sets the highlight too.
+        menu-keys := FocusScope {
+            x: grid-menu.menu-left - grid-menu.popup-left;
+            y: grid-menu.menu-top - grid-menu.popup-top;
+            width: grid-menu.menu-w;
+            height: grid-menu.menu-h;
+            // Top of the highlighted row in this scope (where a keyboard-opened submenu goes).
+            in-out property <length> active-y;
+            init => {
+                if !CollUi.menu-filter-shown {
+                    self.focus();
+                }
+            }
+            function open-sub(i: int, y: length, keys: bool) {
+                if CollUi.submenu-parent != i {
+                    CollUi.menu-open-sub(i);
+                    CollUi.submenu-parent = i;
+                    CollUi.submenu-y = y;
+                }
+                CollUi.submenu-active = keys ? CollUi.menu-step(true, -1, 1) : -1;
+            }
+            function activate() -> bool {
+                if grid-menu.sub-shown {
+                    if CollUi.submenu-active < 0 || CollUi.submenu-active >= CollUi.submenu.length {
+                        return false;
+                    }
+                    if !CollUi.submenu[CollUi.submenu-active].enabled {
+                        return false;
+                    }
+                    grid-menu.close();
+                    CollUi.menu-action(CollUi.submenu[CollUi.submenu-active].id);
+                    return true;
+                }
+                if CollUi.menu-active < 0 || CollUi.menu-active >= CollUi.menu.length {
+                    return false;
+                }
+                if !CollUi.menu[CollUi.menu-active].enabled || CollUi.menu[CollUi.menu-active].heading {
+                    return false;
+                }
+                if CollUi.menu[CollUi.menu-active].sub {
+                    self.open-sub(CollUi.menu-active, self.active-y, true);
+                    return true;
+                }
+                grid-menu.close();
+                CollUi.menu-action(CollUi.menu[CollUi.menu-active].id);
+                return true;
+            }
+            capture-key-pressed(e) => {
+                if e.text == Key.Escape {
+                    if grid-menu.sub-shown {
+                        CollUi.submenu-parent = -1;
+                    } else {
+                        grid-menu.close();
+                    }
+                    return accept;
+                }
+                if grid-menu.sub-shown && e.text == Key.LeftArrow {
+                    CollUi.submenu-parent = -1;
+                    return accept;
+                }
+                if !grid-menu.sub-shown && e.text == Key.RightArrow && CollUi.menu-active >= 0 && CollUi.menu-active < CollUi.menu.length {
+                    if CollUi.menu[CollUi.menu-active].sub && CollUi.menu[CollUi.menu-active].enabled {
+                        self.open-sub(CollUi.menu-active, self.active-y, true);
+                        return accept;
+                    }
+                }
+                if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                    if grid-menu.sub-shown {
+                        CollUi.submenu-active = CollUi.menu-step(true, CollUi.submenu-active, e.text == Key.DownArrow ? 1 : -1);
+                    } else {
+                        CollUi.menu-active = CollUi.menu-step(false, CollUi.menu-active, e.text == Key.DownArrow ? 1 : -1);
+                    }
+                    return accept;
+                }
+                if !CollUi.menu-filter-shown && (e.text == Key.Home || e.text == Key.End) {
+                    if grid-menu.sub-shown {
+                        CollUi.submenu-active = e.text == Key.Home ? CollUi.menu-step(true, -1, 1) : CollUi.menu-step(true, CollUi.submenu.length, -1);
+                    } else {
+                        CollUi.menu-active = e.text == Key.Home ? CollUi.menu-step(false, -1, 1) : CollUi.menu-step(false, CollUi.menu.length, -1);
+                    }
+                    return accept;
+                }
+                if e.text == Key.Return || (!CollUi.menu-filter-shown && e.text == " ") {
+                    if self.activate() {
+                        return accept;
+                    }
+                }
+                reject
+            }
+            // 0.6.0 ContextMenu `.menu`: popover, `--c-surface1` border, `--radius-lg`, `--shadow-sm`.
+            menu-box := Rectangle {
+                background: Theme.popover;
+                border-width: 1px;
+                border-color: Theme.surface1;
+                border-radius: Theme.radius-lg;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #0006;
+                VerticalLayout {
+                    padding: 0.25 * Theme.rem;
+                    if CollUi.menu-filter-shown: Rectangle {
+                        height: root.menu-filter-h;
+                        LineEdit {
+                            width: parent.width;
+                            height: self.preferred-height;
+                            y: (parent.height - self.height) / 2;
+                            text <=> CollUi.menu-filter;
+                            placeholder-text: @tr("ref_filter_placeholder" => "Filter collections");
+                            accessible-label: self.placeholder-text;
+                            init => { self.focus(); }
+                            edited(t) => { CollUi.menu-filter-edited(t); }
+                            key-pressed(e) => {
+                                if e.text == Key.Escape {
+                                    grid-menu.close();
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                    }
+                    menu-scroll := Flickable {
+                        height: min(menu-rows.preferred-height, root.height - (CollUi.menu-filter-shown ? root.menu-filter-h : 0px) - 0.5 * Theme.rem);
+                        content-height: menu-rows.preferred-height;
+                        menu-rows := VerticalLayout {
+                            width: menu-scroll.width;
+                            // `.item`: 1.875rem, 0 0.625rem, `--c-subtext1` (`--fg` on hover, `--gray-b8` disabled).
+                            // Section headings are smaller and muted.
+                            // A heading after the first row gets a 1px divider (4px above / below); an
+                            // empty heading is only the divider.
+                            for row[i] in CollUi.menu: Rectangle {
+                                // Where a keyboard-opened submenu of this row goes.
+                                property <bool> is-active: i == CollUi.menu-active;
+                                changed is-active => {
+                                    if self.is-active {
+                                        menu-keys.active-y = self.absolute-position.y - menu-keys.absolute-position.y;
+                                    }
+                                }
+                                height: (row.heading && row.label.key == "" && row.label.arg == "" ? 0px : row.heading ? 1.375 * Theme.rem : 1.875 * Theme.rem)
+                                    + (row.heading && i > 0 ? 9px : 0px);
+                                border-radius: Theme.radius-sm;
+                                background: i == CollUi.menu-active && row.enabled && !row.heading ? Theme.menu-hover : transparent;
+                                accessible-role: button;
+                                accessible-label: Messages.text(row.label);
+                                accessible-enabled: row.enabled && !row.heading;
+                                accessible-action-default => {
+                                    if row.sub {
+                                        menu-keys.open-sub(i, self.absolute-position.y - menu-keys.absolute-position.y, true);
+                                    } else {
+                                        grid-menu.close();
+                                        CollUi.menu-action(row.id);
+                                    }
+                                }
+                                if row.heading && i > 0: Rectangle {
+                                    x: 0;
+                                    y: 4px;
+                                    width: parent.width;
+                                    height: 1px;
+                                    background: Theme.surface1;
+                                }
+                                Text {
+                                    x: 0.625 * Theme.rem;
+                                    y: row.heading && i > 0 ? 9px : 0px;
+                                    width: parent.width - self.x - (row.pin > 0 || row.sub ? 2 : 0.625) * Theme.rem;
+                                    height: parent.height - self.y;
+                                    text: Messages.text(row.label);
+                                    color: row.heading ? Theme.overlay1 : !row.enabled ? Theme.surface1 : i == CollUi.menu-active ? Theme.fg : Theme.subtext1;
+                                    font-size: row.heading ? Theme.font-size * 11 / 13 : Theme.font-size;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                // 0.6.0 `.caret` of a parent row.
+                                if row.sub: Text {
+                                    x: parent.width - self.width - 0.625 * Theme.rem;
+                                    height: parent.height;
+                                    text: "▸";
+                                    color: Theme.overlay1;
+                                    vertical-alignment: center;
+                                }
+                                // Hover highlights the row and opens its submenu (another row closes it).
+                                item-ta := TouchArea {
+                                    enabled: row.enabled && !row.heading;
+                                    changed has-hover => {
+                                        if self.has-hover {
+                                            CollUi.menu-active = i;
+                                            if row.sub {
+                                                menu-keys.open-sub(i, parent.absolute-position.y - menu-keys.absolute-position.y, false);
+                                            } else {
+                                                CollUi.submenu-parent = -1;
+                                            }
+                                        }
+                                    }
+                                    clicked => {
+                                        if row.sub {
+                                            menu-keys.open-sub(i, parent.absolute-position.y - menu-keys.absolute-position.y, false);
+                                        } else {
+                                            grid-menu.close();
+                                            CollUi.menu-action(row.id);
+                                        }
+                                    }
+                                }
+                                // Filter history: pin / unpin.
+                                if row.pin > 0: Rectangle {
+                                    x: parent.width - self.width - 0.25 * Theme.rem;
+                                    width: 1.5 * Theme.rem;
+                                    accessible-role: button;
+                                    accessible-label: row.pin == 2 ? @tr("chips_unpin" => "Unpin") : @tr("chips_pin" => "Pin");
+                                    accessible-action-default => {
+                                        grid-menu.close();
+                                        CollUi.menu-pin(row.id);
+                                    }
+                                    Text {
+                                        text: "📌";
+                                        opacity: row.pin == 2 || pin-ta.has-hover ? 1 : 0.55;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                    pin-ta := TouchArea {
+                                        clicked => {
+                                            grid-menu.close();
+                                            CollUi.menu-pin(row.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // The open submenu (0.6.0 `.menu.submenu`): leaf rows only; a click runs the row and closes both.
+        if grid-menu.sub-shown: Rectangle {
+            x: grid-menu.sub-left - grid-menu.popup-left;
+            y: grid-menu.sub-top - grid-menu.popup-top;
+            width: grid-menu.menu-w;
+            height: grid-menu.sub-h;
             background: Theme.popover;
             border-width: 1px;
             border-color: Theme.surface1;
@@ -524,83 +790,36 @@ export component AppWindow inherits Window {
             drop-shadow-color: #0006;
             VerticalLayout {
                 padding: 0.25 * Theme.rem;
-                if CollUi.menu-filter-shown: Rectangle {
-                    height: root.menu-filter-h;
-                    LineEdit {
-                        width: parent.width;
-                        height: self.preferred-height;
-                        y: (parent.height - self.height) / 2;
-                        text <=> CollUi.menu-filter;
-                        placeholder-text: @tr("ref_filter_placeholder" => "Filter collections");
-                        accessible-label: self.placeholder-text;
-                        init => { self.focus(); }
-                        edited(t) => { CollUi.menu-filter-edited(t); }
-                        key-pressed(e) => {
-                            if e.text == Key.Escape {
-                                grid-menu.close();
-                                return accept;
-                            }
-                            reject
-                        }
+                for row[j] in CollUi.submenu: Rectangle {
+                    height: 1.875 * Theme.rem;
+                    border-radius: Theme.radius-sm;
+                    background: j == CollUi.submenu-active && row.enabled ? Theme.menu-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: Messages.text(row.label);
+                    accessible-enabled: row.enabled;
+                    accessible-action-default => {
+                        grid-menu.close();
+                        CollUi.menu-action(row.id);
                     }
-                }
-                menu-scroll := Flickable {
-                    height: min(menu-rows.preferred-height, root.height - (CollUi.menu-filter-shown ? root.menu-filter-h : 0px) - 0.5 * Theme.rem);
-                    content-height: menu-rows.preferred-height;
-                    menu-rows := VerticalLayout {
-                        width: menu-scroll.width;
-                        // `.item`: 1.875rem, 0 0.625rem, `--c-subtext1` (`--fg` on hover, `--gray-b8` disabled).
-                        // Section headings (ours; 0.6.0 used submenus, ruling 449) are smaller and muted.
-                        for row in CollUi.menu: Rectangle {
-                            height: row.heading ? 1.375 * Theme.rem : 1.875 * Theme.rem;
-                            border-radius: Theme.radius-sm;
-                            background: item-ta.has-hover && row.enabled && !row.heading ? Theme.menu-hover : transparent;
-                            accessible-role: button;
-                            accessible-label: Messages.text(row.label);
-                            accessible-enabled: row.enabled && !row.heading;
-                            accessible-action-default => {
-                                grid-menu.close();
-                                CollUi.menu-action(row.id);
+                    Text {
+                        x: 0.625 * Theme.rem;
+                        width: parent.width - 1.25 * Theme.rem;
+                        height: parent.height;
+                        text: Messages.text(row.label);
+                        color: !row.enabled ? Theme.surface1 : j == CollUi.submenu-active ? Theme.fg : Theme.subtext1;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        enabled: row.enabled;
+                        changed has-hover => {
+                            if self.has-hover {
+                                CollUi.submenu-active = j;
                             }
-                            Text {
-                                x: 0.625 * Theme.rem;
-                                width: parent.width - self.x - (row.pin > 0 ? 2 : 0.625) * Theme.rem;
-                                text: Messages.text(row.label);
-                                color: row.heading ? Theme.overlay1 : !row.enabled ? Theme.surface1 : item-ta.has-hover ? Theme.fg : Theme.subtext1;
-                                font-size: row.heading ? Theme.font-size * 11 / 13 : Theme.font-size;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            item-ta := TouchArea {
-                                enabled: row.enabled && !row.heading;
-                                clicked => {
-                                    grid-menu.close();
-                                    CollUi.menu-action(row.id);
-                                }
-                            }
-                            // Filter history: pin / unpin.
-                            if row.pin > 0: Rectangle {
-                                x: parent.width - self.width - 0.25 * Theme.rem;
-                                width: 1.5 * Theme.rem;
-                                accessible-role: button;
-                                accessible-label: row.pin == 2 ? @tr("chips_unpin" => "Unpin") : @tr("chips_pin" => "Pin");
-                                accessible-action-default => {
-                                    grid-menu.close();
-                                    CollUi.menu-pin(row.id);
-                                }
-                                Text {
-                                    text: "📌";
-                                    opacity: row.pin == 2 || pin-ta.has-hover ? 1 : 0.3;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                pin-ta := TouchArea {
-                                    clicked => {
-                                        grid-menu.close();
-                                        CollUi.menu-pin(row.id);
-                                    }
-                                }
-                            }
+                        }
+                        clicked => {
+                            grid-menu.close();
+                            CollUi.menu-action(row.id);
                         }
                     }
                 }

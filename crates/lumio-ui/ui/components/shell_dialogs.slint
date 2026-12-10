@@ -1,7 +1,7 @@
 // Window-level overlays of the shell: command palette (port of CommandPalette.svelte), keyboard
 // shortcut sheet (ShortcutsDialog.svelte) and the title bar (TitleBar.svelte, ruling 361). State:
 // ShellUi, set by controllers/shell.rs and controllers/palette.rs.
-import { ListView, ScrollView } from "std-widgets.slint";
+import { ListView, ScrollView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Messages, Msg } from "../messages.slint";
 import { Modal, ModalFooter, DialogButton } from "modal.slint";
@@ -51,6 +51,8 @@ export global ShellUi {
     in property <bool> maximized;
     // The MenuBar is the OS's (macOS): no Slint menu row for the title bar to lie over.
     in property <bool> native-menu-bar;
+    // Title of the blank first MenuBar entry that makes room for the logo before File (ruling 458).
+    out property <string> menu-logo-slot: "   ";
     callback palette-query(string);
     callback palette-run(int);
     callback set-native-frame(bool);
@@ -132,10 +134,12 @@ export global ShellUi {
 // A shortcut chip (0.6.0 `kbd`: mono 11px on the hover tint).
 export component Kbd inherits Rectangle {
     in property <string> text;
+    // False inside a framed control (the title bar's search box): its frame is the outline.
+    in property <bool> bordered: true;
     width: k.preferred-width + 0.625 * Theme.rem;
     height: k.preferred-height + 0.125 * Theme.rem + 2px;
     border-radius: Theme.radius-sm;
-    border-width: 1px;
+    border-width: root.bordered ? 1px : 0;
     border-color: Theme.border;
     background: Theme.hover;
     k := Text { text: root.text; color: Theme.muted; font-family: Theme.mono; font-size: 0.6875 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
@@ -394,8 +398,9 @@ export component TitleBar inherits Rectangle {
     in property <bool> window-buttons;
     callback close();
     callback palette();
-    // Width of the MenuBar items: fluent MenuBarItem metrics (ruling 361).
+    // Width of the MenuBar items: fluent MenuBarItem metrics (ruling 361), the logo slot first (ruling 458).
     out property <length> menus-width: root.menu-titles.length > 0 ? menus.preferred-width : 0;
+    property <length> slot-width: root.menu-titles.length > 0 ? slot.preferred-width : 0;
 
     function press(i: int) {
         if i == 0 { ShellUi.minimize(); }
@@ -408,6 +413,11 @@ export component TitleBar inherits Rectangle {
         width: 0;
         height: 0;
         menus := HorizontalLayout {
+            slot := HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 11px;
+                Text { text: ShellUi.menu-logo-slot; }
+            }
             for t in root.menu-titles: HorizontalLayout {
                 padding-left: 11px;
                 padding-right: 11px;
@@ -417,23 +427,38 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: root.menus-width;
+        // 0.6.0 TitleBar: logo + menus | env chip | centered breadcrumb | search pill. Slint draws the
+        // menus from x 0 (ruling 361); the first MenuBar entry is blank, and this drag area covers it
+        // with the logo (ruling 458, supersedes 441), so the entry never takes a click.
+        if root.menu-titles.length > 0: WindowMoveArea {
+            width: root.slot-width;
+            TouchArea { double-clicked => { ShellUi.toggle-maximize(); } }
+            logo := Image {
+                source: @image-url("../../../../assets/icons/32x32.png");
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                height: 16px;
+                accessible-role: none;
+            }
+        }
+        // The real menus show through (no input here).
+        Rectangle { width: root.menus-width - root.slot-width; }
         WindowMoveArea {
             TouchArea { double-clicked => { ShellUi.toggle-maximize(); } }
-            // 0.6.0 TitleBar: logo + menus | env chip | centered breadcrumb | search pill. Slint draws the
-            // menus from x 0 (ruling 361), so the logo follows them (ruling 441).
             HorizontalLayout {
                 padding-left: root.menu-titles.length > 0 ? 0.25 * Theme.rem : 0.75 * Theme.rem;
                 padding-right: root.window-buttons ? 0.5 * Theme.rem : 1 * Theme.rem;
                 spacing: 0.25 * Theme.rem;
-                logo := Image {
+                // Own row (macOS menu bar): the logo leads it.
+                if root.menu-titles.length == 0: Image {
                     source: @image-url("../../../../assets/icons/32x32.png");
                     width: 16px;
                     height: 16px;
                     y: (parent.height - self.height) / 2;
                     accessible-role: none;
                 }
-                Rectangle { width: 0.25 * Theme.rem; }
+                if root.menu-titles.length == 0: Rectangle { width: 0.25 * Theme.rem; }
                 EnvBadge { md: true; env: ShellUi.focus-env; y: (parent.height - self.height) / 2; }
                 Text {
                     text: (ShellUi.title-crumb != "" ? ShellUi.title-crumb : root.title) + (root.version != "" ? " — v" + root.version : "");
@@ -453,7 +478,7 @@ export component TitleBar inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     border-radius: Theme.radius;
                     border-width: 1px;
-                    border-color: search-area.has-hover ? Theme.surface1 : Theme.border;
+                    border-color: search-area.has-hover ? Theme.overlay1 : Theme.surface1;
                     background: Theme.panel;
                     accessible-role: button;
                     accessible-label: @tr("palette_open" => "Search or run command");
@@ -480,7 +505,7 @@ export component TitleBar inherits Rectangle {
                             horizontal-stretch: 1;
                             overflow: elide;
                         }
-                        if ShellUi.palette-combo != "": Kbd { text: ShellUi.palette-combo; y: (parent.height - self.height) / 2; }
+                        if ShellUi.palette-combo != "": Kbd { text: ShellUi.palette-combo; bordered: false; y: (parent.height - self.height) / 2; }
                     }
                     search-area := TouchArea { clicked => { root.palette(); } }
                 }

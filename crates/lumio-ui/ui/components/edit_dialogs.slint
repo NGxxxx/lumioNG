@@ -1,6 +1,7 @@
 // Collection editing UI: cell edit dialog, delete confirmation (confirm policy: typed name when
 // required), discard / undo-conflict questions, pending-edits bar and the DocPeek drawer. State in CollUi.
-import { Button, LineEdit, TextEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Button, LineEdit, TextEdit } from "std-widgets.slint";
+import { ListView, ScrollView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { CollUi, PeekData, PeekField } from "../coll_ui.slint";
 import { Messages } from "../messages.slint";
@@ -186,31 +187,34 @@ export component PeekButton inherits Rectangle {
     // transparent with a red-tinted border.
     min-width: root.ghost ? 1.75 * Theme.rem : t.preferred-width + 1.5 * Theme.rem;
     height: root.ghost ? 1.75 * Theme.rem : 1.875 * Theme.rem;
-    border-radius: Theme.radius;
-    border-width: root.primary || root.ghost ? 0 : 1px;
-    border-color: root.danger ? Theme.danger.mix(Theme.surface1, 0.35) : Theme.surface1;
-    background: root.primary ? (ta.has-hover ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : root.danger || root.ghost ? transparent : Theme.hover;
-    opacity: root.enabled ? 1 : 0.45;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     property <color> fg: root.primary ? Theme.on-accent : root.danger ? Theme.danger : root.ghost ? (root.on ? Theme.accent : ta.has-hover ? Theme.fg : Theme.muted) : Theme.fg;
-    if root.icon != "": Path {
-        width: 14px;
-        height: 14px;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: root.icon;
-        stroke: root.fg;
-        stroke-width: 1.4px;
-    }
-    t := Text {
-        text: root.icon != "" ? "" : root.text;
-        color: root.fg;
-        font-weight: root.primary ? 600 : Theme.fw;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-radius: Theme.radius;
+        border-width: root.primary || root.ghost ? 0 : 1px;
+        border-color: root.danger ? Theme.danger.mix(Theme.surface1, 0.35) : Theme.surface1;
+        background: root.primary ? (ta.has-hover ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : root.danger || root.ghost ? transparent : Theme.hover;
+        opacity: root.enabled ? 1 : 0.55;
+        if root.icon != "": Path {
+            width: 14px;
+            height: 14px;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: root.icon;
+            stroke: root.fg;
+            stroke-width: 1.4px;
+        }
+        t := Text {
+            text: root.icon != "" ? "" : root.text;
+            color: root.fg;
+            font-weight: root.primary ? 600 : Theme.fw;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -257,11 +261,16 @@ export component DocPeekDrawer inherits Rectangle {
     property <bool> bulk: root.data.selection > 1 && root.data.changes.length == 0 && !root.data.is-ref;
 
     // 0.6.0 `.drawer`: popover, a `--c-surface1` rule on the left, a shadow while floating.
-    background: Theme.popover;
-    drop-shadow-blur: root.data.pinned ? 0 : 32px;
-    drop-shadow-color: #0000002e;
+    // Painted by a child: a shadow on the root makes Slint inline the drawer at every use (r452).
     accessible-role: groupbox;
     accessible-label: @tr("peek_title" => "Document");
+    Rectangle {
+        x: 0;
+        y: 0;
+        background: Theme.popover;
+        drop-shadow-blur: root.data.pinned ? 0 : 32px;
+        drop-shadow-color: #0000002e;
+    }
     Rectangle { x: 0; width: 1px; background: Theme.surface1; }
 
     // Esc closes (asks first with unsaved edits); Backspace / Alt+Left goes back along the reference trail.
@@ -347,7 +356,11 @@ export component DocPeekDrawer inherits Rectangle {
                     padding-top: 0.125 * Theme.rem;
                     padding-bottom: 0.125 * Theme.rem;
                     spacing: 0.375 * Theme.rem;
+                    // 0.6.0 `.crumbs .back`: 1.375rem square, clear of the trail's rule.
                     PeekButton {
+                        width: 1.375 * Theme.rem;
+                        height: 1.375 * Theme.rem;
+                        y: (parent.height - self.height) / 2;
                         text: "←";
                         label: @tr("ref_back" => "Back");
                         enabled: root.data.can-back && root.data.changes.length == 0;
@@ -515,11 +528,14 @@ export component DocPeekDrawer inherits Rectangle {
                                 overflow: elide;
                                 horizontal-stretch: 1;
                             }
+                            // 0.6.0 `.ref-go`: a small inline button, clear of the row dividers.
                             if f.followable: Rectangle {
                                 width: 1.375 * Theme.rem;
+                                height: 1.125 * Theme.rem;
+                                y: (parent.height - self.height) / 2;
                                 border-radius: Theme.radius-sm;
                                 border-width: 1px;
-                                border-color: Theme.border;
+                                border-color: Theme.surface1;
                                 background: go-ta.has-hover ? Theme.menu-hover : transparent;
                                 accessible-role: button;
                                 accessible-label: @tr("ref_follow" => "Open the referenced document");

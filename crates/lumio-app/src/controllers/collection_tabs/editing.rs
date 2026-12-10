@@ -27,6 +27,17 @@ use crate::{AppWindow, CollUi, Msg, ToastLevel};
 
 use super::*;
 
+/// What a staged commit did: edits attempted (they leave the list), written, matching no document,
+/// timed for the command log, and the error that stopped it.
+#[derive(Default)]
+pub(crate) struct Committed {
+    pub attempted: Vec<PendingEdit>,
+    pub written: Vec<PendingEdit>,
+    pub missing: usize,
+    pub logged: Vec<(PendingEdit, u64)>,
+    pub error: Option<Msg>,
+}
+
 impl CollectionTabs {
     /// Opens the editor for `path` of document `row` (0.6.0 `startEdit`): in the cell, or the dialog
     /// for long strings and objects / arrays (a staged value is edited further).
@@ -243,15 +254,16 @@ impl CollectionTabs {
     }
 
     /// Commit: one `update_one({_id}, {$set})` per staged edit (audited, read-only sessions refuse).
-    /// Each written edit lands on the app-wide undo stack (one toast for the batch, as 0.6.0).
+    /// Each written edit lands on the app-wide undo stack (one toast for the batch, as 0.6.0). One
+    /// commit per namespace at a time, whichever view started it.
     pub(super) fn commit_pending(self: &Arc<Self>, id: u64) {
         let job = {
             let mut st = lock(&self.st);
             let Some((s, d, c, loading)) = st.tab(id).map(|t| (t.session.clone(), t.db.clone(), t.coll.clone(), t.loading)) else { return };
-            let edits = st.edits.list(&s, &d, &c).to_vec();
-            if edits.is_empty() || loading {
+            if loading {
                 return;
             }
+            let Some(edits) = st.edits.begin_commit(&s, &d, &c) else { return };
             if let Some(t) = st.tab(id) {
                 t.loading = true;
             }
@@ -264,62 +276,75 @@ impl CollectionTabs {
         let (s, d, c) = (session.clone(), db.clone(), coll.clone());
         self.b.run(
             async move {
-                let (mut written, mut missing, mut logged) = (Vec::new(), 0usize, Vec::new());
+                let mut r = Committed::default();
                 for e in edits {
-                    let Some((filter, update)) = commit_request(&e) else { continue };
+                    let Some((filter, update)) = commit_request(&e) else {
+                        r.attempted.push(e);
+                        continue;
+                    };
                     let started = std::time::Instant::now();
                     match mutation::update_one(s.clone(), d.clone(), c.clone(), Some(filter), update, false, None, core.state::<AppState>()).await {
-                        Ok(r) => {
-                            logged.push((e.clone(), started.elapsed().as_millis() as u64));
-                            if r.matched == 0 {
-                                missing += 1;
+                        Ok(res) => {
+                            r.logged.push((e.clone(), started.elapsed().as_millis() as u64));
+                            r.attempted.push(e.clone());
+                            if res.matched == 0 {
+                                r.missing += 1;
                             } else {
-                                written.push(e);
+                                r.written.push(e);
                             }
                         }
-                        Err(err) => return (written, missing, logged, Some(crate::msg::error_msg(&err))),
+                        Err(err) => {
+                            r.error = Some(crate::msg::error_msg(&err));
+                            break;
+                        }
                     }
                 }
-                (written, missing, logged, None)
+                r
             },
-            move |ui, (written, missing, logged, error)| {
-                for (e, ms) in &logged {
-                    me.log_cell_write(&session, &coll, e, *ms);
-                }
-                if let Some(u) = undo::get() {
-                    for e in &written {
-                        u.record(&session, &db, &coll, cell_undo(e), false);
-                    }
-                }
-                let pending = {
-                    let mut st = lock(&me.st);
-                    if let Some(t) = st.tab(id) {
-                        t.loading = false;
-                    }
-                    let rest: Vec<PendingEdit> = if error.is_none() {
-                        Vec::new() // the rest matched no document
-                    } else {
-                        st.edits.list(&session, &db, &coll).iter().filter(|p| !written.contains(p)).cloned().collect()
-                    };
-                    st.edits.replace(&session, &db, &coll, rest.clone());
-                    rest
-                };
-                gb::set_pending(id, &pending);
-                if !written.is_empty() {
-                    let n = written.len().to_string();
-                    let done = if written.len() == 1 { msg("pending_committed_one", &[]) } else { msg("pending_committed", &[&n]) };
-                    toasts::push(ui, ToastLevel::Success, done);
-                }
-                if missing > 0 {
-                    let m = if missing == 1 { msg("pending_missing_one", &[]) } else { msg("pending_missing", &[&missing.to_string()]) };
-                    toasts::push(ui, ToastLevel::Error, m);
-                }
-                if let Some(m) = error {
-                    toasts::push(ui, ToastLevel::Error, m);
-                }
-                me.load(id, false);
-            },
+            move |ui, r| me.pending_committed(ui, id, (session, db, coll), r),
         );
+    }
+
+    /// The staged commit of `ns` (started from view `id`) answered: only the edits it attempted leave
+    /// the list (0.6.0 `pendingEdits.commit`).
+    pub(crate) fn pending_committed(self: &Arc<Self>, ui: &AppWindow, id: u64, ns: (String, String, String), r: Committed) {
+        let (session, db, coll) = ns;
+        for (e, ms) in &r.logged {
+            self.log_cell_write(&session, &coll, e, *ms);
+        }
+        if let Some(u) = undo::get() {
+            for e in &r.written {
+                u.record(&session, &db, &coll, cell_undo(e), false);
+            }
+        }
+        let (view, pending) = {
+            let mut st = lock(&self.st);
+            if let Some(t) = st.tab(id) {
+                t.loading = false;
+            }
+            st.edits.finish_commit(&session, &db, &coll, &r.attempted);
+            // The namespace's view now, which may be a new one if the user switched away and back.
+            let view = st.views.iter().find(|t| t.session == session && t.db == db && t.coll == coll).map(|t| t.id);
+            (view, st.edits.list(&session, &db, &coll).to_vec())
+        };
+        if let Some(v) = view {
+            gb::set_pending(v, &pending);
+        }
+        if !r.written.is_empty() {
+            let n = r.written.len().to_string();
+            let done = if r.written.len() == 1 { msg("pending_committed_one", &[]) } else { msg("pending_committed", &[&n]) };
+            toasts::push(ui, ToastLevel::Success, done);
+        }
+        if r.missing > 0 {
+            let m = if r.missing == 1 { msg("pending_missing_one", &[]) } else { msg("pending_missing", &[&r.missing.to_string()]) };
+            toasts::push(ui, ToastLevel::Error, m);
+        }
+        if let Some(m) = r.error {
+            toasts::push(ui, ToastLevel::Error, m);
+        }
+        if let Some(v) = view {
+            self.load(v, false);
+        }
     }
 
     /// Delete selected: the confirm policy of the session's environment decides between a plain

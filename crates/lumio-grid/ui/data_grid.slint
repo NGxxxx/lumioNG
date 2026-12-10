@@ -7,7 +7,7 @@
 //
 // No `@tr` strings here: the host owns translations (its bundled .po files would not contain ours).
 
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollBar, ScrollMetrics } from "scroll.slint";
 
 // Colours and fonts, bound by the host from its own theme. Named struct: the Rust glue never
 // touches it, so a per-crate generated type is fine.
@@ -44,19 +44,23 @@ export struct GridPalette {
     yellow: color,
     blue: color,
     red: color,
+    // Scroll bar thumb, idle / hovered or dragged (r457).
+    thumb: color,
+    thumb-active: color,
 }
 
 // Defaults = the app's dark theme (Theme globals of lumio-app), so a preview looks right.
 global GridDefaults {
     out property <GridPalette> palette: {
         bg: #0b0c0e, header-bg: #111214, header-fg: #a4a9b2, fg: #edeef0, muted: #a4a9b2,
-        border: #1c1d21, row-hover: #1a1b1d, selected: #20212f, accent: #8b8ff8,
+        border: #2c2e31, row-hover: #1a1b1d, selected: #20212f, accent: #8b8ff8,
         pending-bg: #2a2519, pending-mark: #e6c87e,
         str-fg: #edeef0, num-fg: #edeef0, bool-fg: #edeef0, date-fg: #edeef0,
-        null-fg: #64686f, missing-fg: #4a4d53, oid-fg: #a4a9b2, container-fg: #a4a9b2,
+        null-fg: #7c8085, missing-fg: #4a4d53, oid-fg: #a4a9b2, container-fg: #a4a9b2,
         font-size: 13px, mono-font: "",
-        badge-fg: #8d929a, rownum-fg: #7c818a, divider: #1c1d21, pill-fg: #a4a9b2, pill-bg: #1f2125,
+        badge-fg: #8d929a, rownum-fg: #848991, divider: #2c2e31, pill-fg: #a4a9b2, pill-bg: #35373a,
         green: #4fc28f, yellow: #e2b341, blue: #8b8ff8, red: #eb6a6a,
+        thumb: #626468, thumb-active: #848991,
     };
 }
 
@@ -147,7 +151,8 @@ component GridCell inherits Rectangle {
         width: 2px;
         background: colors.pending-mark;
     }
-    if is-cursor: Rectangle {
+    // Hidden under the inline editor, whose own accent frame sits 1px inside it.
+    if is-cursor && !root.editing: Rectangle {
         border-width: 1px;
         border-color: colors.accent;
     }
@@ -458,7 +463,13 @@ export component DataTable inherits Rectangle {
     // content width stayed at the view width). Rows are view-wide; cells shift by `scroll-left`.
     in-out property <length> scroll-left: 0;
     property <length> max-scroll-left: max(0px, st.content-w - list.visible-width);
-    property <length> hbar-h: st.content-w > root.width ? 10px : 0px;
+    // Bars in gutters beside the rows (r457). Row count and height are known, so the vertical
+    // gutter shows only when needed; it counts the horizontal bar as there when the columns are
+    // wider than the view less a gutter (no loop between the two).
+    property <length> bar: ScrollMetrics.gutter;
+    property <bool> vbar-on: root.rows.length * st.row-h > root.height - root.header-h - (st.content-w > root.width - root.bar ? root.bar : 0px);
+    property <length> vbar-w: root.vbar-on ? root.bar : 0px;
+    property <length> hbar-h: st.content-w > root.width - root.vbar-w ? root.bar : 0px;
     function set-scroll-left(v: length) {
         root.scroll-left = clamp(v, 0px, root.max-scroll-left);
     }
@@ -501,7 +512,9 @@ export component DataTable inherits Rectangle {
         }
 
         Rectangle {
+            x: 0;
             y: 0;
+            width: root.width - root.vbar-w;
             height: root.header-h;
             background: colors.header-bg;
             clip: true;
@@ -559,9 +572,12 @@ export component DataTable inherits Rectangle {
         }
 
         list := ListView {
+            x: 0;
             y: root.header-h;
             height: root.height - root.header-h - root.hbar-h;
-            width: root.width;
+            width: root.width - root.vbar-w;
+            vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+            horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
             changed content-y => {
                 root.viewport();
             }
@@ -677,32 +693,33 @@ export component DataTable inherits Rectangle {
                 }
             }
         }
-        // Horizontal scrollbar.
-        if root.hbar-h > 0: Rectangle {
-            y: root.height - root.hbar-h;
-            height: root.hbar-h;
-            background: colors.header-bg;
-            property <float> ratio: list.visible-width / max(1px, st.content-w);
-            thumb := Rectangle {
-                x: root.max-scroll-left > 0 ? root.scroll-left / root.max-scroll-left * (parent.width - self.width) : 0;
-                y: 2px;
-                height: parent.height - 4px;
-                width: max(30px, parent.width * parent.ratio);
-                border-radius: 3px;
-                background: bar-ta.pressed || bar-ta.has-hover ? colors.muted : colors.border;
+        if root.vbar-on: ScrollBar {
+            x: list.width;
+            y: list.y;
+            width: root.bar;
+            height: list.height;
+            maximum: max(0px, list.content-height - list.visible-height);
+            page-size: list.visible-height;
+            value: list.content-y;
+            thumb: colors.thumb;
+            thumb-active: colors.thumb-active;
+            scroll(v) => {
+                list.content-y = v;
             }
-            bar-ta := TouchArea {
-                property <length> start;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down {
-                        self.start = root.scroll-left;
-                    }
-                }
-                moved => {
-                    if self.pressed && parent.width > thumb.width {
-                        root.set-scroll-left(self.start + (self.mouse-x - self.pressed-x) * root.max-scroll-left / (parent.width - thumb.width));
-                    }
-                }
+        }
+        if root.hbar-h > 0: ScrollBar {
+            horizontal: true;
+            x: 0;
+            y: root.height - root.hbar-h;
+            width: list.width;
+            height: root.hbar-h;
+            maximum: root.max-scroll-left;
+            page-size: list.visible-width;
+            value: -root.scroll-left;
+            thumb: colors.thumb;
+            thumb-active: colors.thumb-active;
+            scroll(v) => {
+                root.set-scroll-left(-v);
             }
         }
     }
@@ -758,6 +775,8 @@ export component DataTree inherits Rectangle {
             return reject;
         }
         list := ListView {
+            thumb: colors.thumb;
+            thumb-active: colors.thumb-active;
             changed content-y => {
                 root.viewport();
             }
@@ -884,6 +903,8 @@ export component DataJson inherits Rectangle {
             return reject;
         }
         list := ListView {
+            thumb: colors.thumb;
+            thumb-active: colors.thumb-active;
             for r[i] in root.rows: Rectangle {
                 property <bool> sel: root.selected[i];
                 height: r.lines * colors.font-size * 1.35 + 12px;

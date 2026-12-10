@@ -56,7 +56,7 @@ component ToolButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         id: item.id;
         color: root.active ? Theme.accent : area.has-hover && item.enabled ? Theme.fg : Theme.muted;
-        opacity: item.enabled ? 1 : 0.35;
+        opacity: item.enabled ? 1 : 0.55;
     }
     // Hover still fires while disabled (the hint explains the action).
     area := TouchArea { clicked => { if item.enabled { root.clicked(); } } }
@@ -153,7 +153,7 @@ export component ShellToolbar inherits Rectangle {
                 height: 1.75 * Theme.rem;
                 border-radius: Theme.radius;
                 background: prim-area.has-hover && root.primary.enabled ? Theme.run-hover : Theme.run;
-                opacity: root.primary.enabled ? 1 : 0.45;
+                opacity: root.primary.enabled ? 1 : 0.55;
                 accessible-role: button;
                 accessible-label: Messages.text(root.primary.label);
                 accessible-enabled: root.primary.enabled;
@@ -220,7 +220,7 @@ export component ShellToolbar inherits Rectangle {
                                 padding-left: 0.625 * Theme.rem;
                                 padding-right: 0.625 * Theme.rem;
                                 spacing: 0.5 * Theme.rem;
-                                opacity: item.enabled ? 1 : 0.45;
+                                opacity: item.enabled ? 1 : 0.55;
                                 Glyph { y: (parent.height - self.height) / 2; id: item.id; color: row-area.has-hover ? Theme.fg : Theme.muted; }
                                 Text { text: Messages.text(item.label); color: row-area.has-hover && item.enabled ? Theme.fg : Theme.subtext1; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                 if root.active(item.id): Text { text: "✓"; color: Theme.accent; vertical-alignment: center; }

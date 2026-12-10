@@ -40,19 +40,31 @@ fn find_all(ui: &AppWindow, label: &str, role: AccessibleRole) -> Vec<ElementHan
 fn title_bar_behaviour(ui: &AppWindow) {
     let sh = ui.global::<ShellUi>();
     let menus: Vec<_> = ElementHandle::find_by_element_type_name(ui, "MenuBarItem").collect();
-    assert_eq!(menus.len(), 6, "File, View, Query, Go to, Tools, Help");
+    assert_eq!(menus.len(), 7, "the logo slot, then File, View, Query, Go to, Tools, Help");
     let row_height = menus[0].size().height;
     let menus_end = menus.iter().map(|m| m.absolute_position().x + m.size().width).fold(0.0, f32::max);
-    // The drag area starts where the measured menus end: not over them, no dead gap.
-    let drag = ElementHandle::find_by_element_type_name(ui, "WindowMoveArea").next().expect("title bar drag area");
-    let (start, top) = (drag.absolute_position().x, drag.absolute_position().y);
-    assert!((start - menus_end).abs() < 1.0, "drag area at {start}, menus end at {menus_end}");
-    assert!(top.abs() < 1.0 && (drag.size().height - row_height).abs() < 1.0, "the bar is the menu row");
-    // The logo follows the menus (ruling 441, supersedes r361's "no logo"), centred in the row.
+    // Two drag areas: one over the blank first entry (with the logo), one from where the menus end.
+    let drags: Vec<_> = ElementHandle::find_by_element_type_name(ui, "WindowMoveArea").collect();
+    assert_eq!(drags.len(), 2, "logo slot + title area");
+    let (slot, area) = (&drags[0], &drags[1]);
+    let slot_end = menus[0].absolute_position().x + menus[0].size().width;
+    assert!(slot.absolute_position().x.abs() < 1.0 && (slot.size().width - slot_end).abs() < 1.0, "the logo slot covers the blank entry");
+    assert!((area.absolute_position().x - menus_end).abs() < 1.0, "drag area at {}, menus end at {menus_end}", area.absolute_position().x);
+    assert!(area.absolute_position().y.abs() < 1.0 && (area.size().height - row_height).abs() < 1.0, "the bar is the menu row");
+    // The logo leads the row, before File (ruling 458, supersedes 441), centred in its slot and the row.
     let logo = ElementHandle::find_by_element_id(ui, "TitleBar::logo").next().expect("title bar logo");
     let (lx, ly) = (logo.absolute_position().x, logo.absolute_position().y);
-    assert!(lx > menus_end && lx - menus_end <= 8.0, "logo at {lx}, menus end at {menus_end}");
+    assert!(lx > 0.0 && lx + logo.size().width <= menus[1].absolute_position().x, "logo at {lx}, File at {}", menus[1].absolute_position().x);
+    assert!((lx + logo.size().width / 2.0 - slot_end / 2.0).abs() < 1.0);
     assert!((ly + logo.size().height / 2.0 - row_height / 2.0).abs() < 1.0 && logo.size().width == 16.0);
+    // A double click on the logo, or on the title area, toggles maximize: the drag area takes the
+    // pointer, not the blank menu entry under the logo.
+    for (x, y) in [(lx + 8.0, ly + 8.0), (area.absolute_position().x + area.size().width / 2.0, row_height / 2.0)] {
+        let was = sh.get_maximized();
+        double_click_at(ui, x, y);
+        assert_eq!(sh.get_maximized(), !was, "double click at ({x}, {y})");
+        sh.invoke_toggle_maximize();
+    }
     // Its widgets take clicks in that row.
     let pill = button(ui, "Search or run command");
     assert!(pill.absolute_position().y < row_height);
@@ -68,6 +80,17 @@ fn title_bar_behaviour(ui: &AppWindow) {
     sh.invoke_toggle_maximize();
     assert_eq!(sh.get_maximized(), was);
     assert!(!find_all(ui, "Minimize", AccessibleRole::Button).is_empty());
+}
+
+fn double_click_at(ui: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+    for _ in 0..2 {
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    }
+    ui.window().dispatch_event(WindowEvent::PointerExited);
 }
 
 /// T3.1: Geist / Geist Mono come from the binary (`import` in app.slint), variable on `wght`.
@@ -186,11 +209,55 @@ fn collection_tab_behaviour(ui: &AppWindow, nav: &std::sync::Arc<Nav>, tabs: &st
     assert_eq!(saved.sort, vec![lumio_domain::grid::SortKey::desc("name")]);
     assert_eq!(saved.mode, "grid");
 
+    // The event loop's turn before the next input: pending change handlers run (the Grid tab's
+    // `focus-seq` → grid focus). Without it the first key press below would run that handler and move
+    // the focus from the open menu to the grid.
+    slint::platform::update_timers_and_animations();
     // Copy through the row menu → clipboard helper + status.
     tabs.grid_action(1, crate::controllers::grid_bridge::View::Table, GridAction::ContextMenu { row: 3, path: Some("name".into()), x: 10.0, y: 10.0 });
-    assert!(c.get_menu().iter().any(|r| r.id == "copy_value"));
+    assert!(crate::controllers::grid_menu::rows_with_children(ui).iter().any(|r| r.id == "copy_value"));
+    // 0.6.0 submenus: Copy / Export / Update / Delete ▸, their items not in the shown rows.
+    let parents: Vec<String> = c.get_menu().iter().filter(|r| r.sub).map(|r| r.label.key.to_string()).collect();
+    assert_eq!(parents, ["context_menu_copy", "context_menu_export", "context_menu_update", "context_menu_delete"]);
+    assert!(!c.get_menu().iter().any(|r| r.id == "copy_value" || r.child));
     c.invoke_menu_action("copy_value".into());
     assert_eq!(ui.get_status().key, "about_dialog_copied");
+    // The same menu by keyboard: Down / End / Up move the highlight over the clickable rows
+    // (wrapping, skipping headings and disabled rows); Right opens the highlighted parent's submenu,
+    // Left closes it, Up / Down move inside it, Return runs the highlighted row.
+    {
+        use slint::platform::Key;
+        tabs.grid_action(1, crate::controllers::grid_bridge::View::Table, GridAction::ContextMenu { row: 3, path: Some("name".into()), x: 10.0, y: 10.0 });
+        let sel: Vec<bool> = c.get_menu().iter().map(|r| r.enabled && !r.heading).collect();
+        let step = |from: i32, dir: i32| crate::controllers::grid_menu::step(&sel, from, dir);
+        assert_eq!(c.get_menu_active(), -1, "no highlight on open");
+        key(ui, Key::DownArrow, false);
+        assert_eq!(c.get_menu_active(), step(-1, 1));
+        key(ui, Key::End, false);
+        assert_eq!(c.get_menu_active(), step(sel.len() as i32, -1));
+        key(ui, Key::DownArrow, false);
+        assert_eq!(c.get_menu_active(), step(-1, 1), "wraps to the first row");
+        key(ui, Key::UpArrow, false);
+        assert_eq!(c.get_menu_active(), step(sel.len() as i32, -1), "wraps to the last row");
+        let copy = c.get_menu().iter().position(|r| r.sub && r.label.key == "context_menu_copy").expect("Copy ▸ listed") as i32;
+        c.set_menu_active(copy);
+        key(ui, Key::RightArrow, false);
+        assert_eq!(c.get_submenu_parent(), copy, "Right opens the submenu");
+        assert_eq!(c.get_submenu().row_data(0).map(|r| r.id.to_string()).as_deref(), Some("copy_value"));
+        assert_eq!(c.get_submenu_active(), 0, "on its first row");
+        key(ui, Key::LeftArrow, false);
+        assert_eq!(c.get_submenu_parent(), -1, "Left closes it");
+        assert_eq!(c.get_menu_active(), copy, "back on the parent row");
+        key(ui, Key::Return, false);
+        assert_eq!(c.get_submenu_parent(), copy, "Return on a parent opens its submenu");
+        key(ui, Key::DownArrow, false);
+        assert_eq!(c.get_submenu_active(), 1);
+        key(ui, Key::UpArrow, false);
+        assert_eq!(c.get_submenu_active(), 0);
+        ui.set_status(Default::default());
+        key(ui, Key::Return, false);
+        assert_eq!(ui.get_status().key, "about_dialog_copied", "Return runs the highlighted submenu row");
+    }
 
     // ---- toolbar ----
     // The sort field follows the header sort.
@@ -478,6 +545,59 @@ fn inline_edit_flow(ui: &AppWindow, nav: &std::sync::Arc<Nav>, tabs: &std::sync:
     docs_ctl.set_log(|_, _, _| {});
 }
 
+/// 0.6.0 `pendingEdits.commit`: a staged commit removes only the edits it attempted, and one commit
+/// per namespace runs at a time, even after switching collection and back. The answer is delivered by
+/// hand (no event loop).
+fn staged_commit_flow(ui: &AppWindow, nav: &std::sync::Arc<Nav>, tabs: &std::sync::Arc<CollectionTabs>, prefs: &std::sync::Arc<crate::prefs::Prefs>) {
+    use crate::controllers::collection_query::PageResult;
+    use crate::controllers::collection_tabs::Committed;
+    use crate::controllers::grid_bridge::{self as gb, View};
+    use lumio_domain::pending_edits::PendingEdit;
+    use lumio_grid::GridAction;
+    use serde_json::json;
+
+    let c = ui.global::<CollUi>();
+    let open = || {
+        nav.select_collection("s1", "shop", "staged");
+        let id = tabs.shown_id().expect("view");
+        let docs = (0..3).map(|i| serde_json::value::RawValue::from_string(format!(r#"{{"_id":{{"$numberInt":"{i}"}},"name":"n{i}"}}"#)).unwrap()).collect();
+        tabs.apply(ui, id, 1, Some(Ok(3)), Ok(PageResult { docs, used_skip: 0, loaded: None }), 1);
+        id
+    };
+    let stage = |id: u64, row: usize, text: &str| {
+        tabs.grid_action(id, View::Table, GridAction::EditCell { row, path: "name".into() });
+        tabs.grid_action(id, View::Table, GridAction::CommitEdit { row, path: "name".into(), text: text.into(), advance: false });
+    };
+    let ns = || ("s1".to_string(), "shop".to_string(), "staged".to_string());
+    prefs.set("stage-cell-edits", "true");
+    let id = open();
+    stage(id, 0, "a");
+    let a = PendingEdit { id_json: gb::copy_id(id, 0).unwrap(), path: "name".into(), before: Some(json!("n0")), after: json!("a") };
+    c.invoke_commit_pending();
+    assert!(c.get_busy(), "committing");
+    // edits_staged_during_a_commit_survive_it
+    stage(id, 1, "b");
+    assert_eq!(c.get_pending_count(), 2);
+    // a_second_commit_is_refused_after_a_view_switch
+    nav.select_collection("s1", "shop", "other");
+    let back = open();
+    assert_ne!(back, id, "a new view");
+    assert!(!c.get_busy());
+    c.invoke_commit_pending();
+    assert!(!c.get_busy(), "refused: the namespace's commit is still running");
+    tabs.pending_committed(ui, id, ns(), Committed { attempted: vec![a.clone()], written: vec![a], ..Committed::default() });
+    assert_eq!(c.get_pending_count(), 1, "the edit staged meanwhile stays");
+    assert!(c.get_table_rows().row_data(1).unwrap().iter().any(|cell| cell.6 == "b" && cell.3), "still drawn as pending");
+    // Free again once it answered.
+    tabs.apply(ui, back, 2, Some(Ok(3)), Ok(PageResult { docs: Vec::new(), used_skip: 0, loaded: None }), 1);
+    c.invoke_commit_pending();
+    assert!(c.get_busy(), "a new commit starts");
+    tabs.pending_committed(ui, back, ns(), Committed::default());
+    c.invoke_discard_pending();
+    prefs.set("stage-cell-edits", "false");
+    nav.select_collection("s1", "shop", "users");
+}
+
 /// DocPeek drawer of tab 1 (open on row 3): fields, edit with the change list, discard, pin.
 fn drawer_behaviour(ui: &AppWindow, tabs: &std::sync::Arc<CollectionTabs>, prefs: &std::sync::Arc<crate::prefs::Prefs>) {
     use crate::CollUi;
@@ -518,7 +638,7 @@ fn drawer_behaviour(ui: &AppWindow, tabs: &std::sync::Arc<CollectionTabs>, prefs
     c.invoke_peek_action("tab-fields".into());
     // Copy selected as CSV from the row menu.
     tabs.grid_action(1, crate::controllers::grid_bridge::View::Table, lumio_grid::GridAction::ContextMenu { row: 2, path: Some("name".into()), x: 0.0, y: 0.0 });
-    assert!(c.get_menu().iter().any(|r| r.id == "copy_csv" && r.label.key == "context_menu_copy_selected_csv"));
+    assert!(crate::controllers::grid_menu::rows_with_children(ui).iter().any(|r| r.id == "copy_csv" && r.label.key == "context_menu_copy_selected_csv"));
     ui.set_status(crate::Msg::default());
     c.invoke_menu_action("copy_csv".into());
     assert_eq!(ui.get_status().key, "about_dialog_copied");
@@ -823,6 +943,7 @@ fn connection_ui_behaviour_headless() {
     crate::controllers::server::ui_tests::host_tab_flow(&ui, &nav, &server);
     collection_tab_behaviour(&ui, &nav, &tabs, &prefs);
     inline_edit_flow(&ui, &nav, &tabs, &docs, &prefs);
+    staged_commit_flow(&ui, &nav, &tabs, &prefs);
     data_view_cache_flow(&ui, &nav, &tabs, &docs);
     collection_views_flow(&ui, &nav, &tabs, &docs);
     crate::controllers::server::ui_tests::watch_and_compare_flow(&ui, &nav, &server);
@@ -879,7 +1000,7 @@ fn collection_links_flow(ui: &AppWindow, b: &Bridge, nav: &std::sync::Arc<Nav>, 
 
     // ---- row menu → document form / duplicate / Watch -------------------------------------------
     tabs.grid_action(id, View::Table, GridAction::ContextMenu { row: 3, path: Some("name".into()), x: 5.0, y: 5.0 });
-    let enabled = |key: &str| c.get_menu().iter().any(|r| r.id == key && r.enabled);
+    let enabled = |key: &str| crate::controllers::grid_menu::rows_with_children(ui).iter().any(|r| r.id == key && r.enabled);
     for key in ["open", "watch_doc", "duplicate", "new_doc", "export_sel", "export_filter", "update_sel", "update_filter", "delete_filter"] {
         assert!(enabled(key), "row menu offers {key}");
     }

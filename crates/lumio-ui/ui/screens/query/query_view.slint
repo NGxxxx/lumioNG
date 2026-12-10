@@ -2,7 +2,8 @@
 // QuerySettingsPopover, SaveQueryDialog, MongoshCompatDialog and the pipeline builder): the shown query
 // work tab's content and the window-level dialogs.
 // State lives in controllers/query.
-import { Button, LineEdit, CheckBox, ComboBox, TextEdit, ScrollView, ListView } from "std-widgets.slint";
+import { Button, LineEdit, CheckBox, ComboBox, TextEdit } from "std-widgets.slint";
+import { ScrollView, ListView } from "../../components/scroll.slint";
 import { CodeEditor } from "@lumio-editor/code_editor.slint";
 import { DataTable, DataTree, DataJson, GridPalette } from "@lumio-grid/data_grid.slint";
 import { GridTheme } from "../../components/grid_palette.slint";
@@ -38,28 +39,31 @@ component ToolButton inherits Rectangle {
     horizontal-stretch: 0;
     min-width: root.icon != "" && !root.primary ? 1.625 * Theme.rem : t.preferred-width + (root.primary ? 1.25 * Theme.rem + 17px : 1 * Theme.rem);
     height: 1.625 * Theme.rem;
-    border-radius: Theme.radius;
-    background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : transparent;
-    opacity: root.enabled ? 1 : 0.4;
     property <color> fg: root.primary ? Theme.on-accent : (root.on || ta.has-hover) && root.enabled ? Theme.fg : Theme.muted;
-    if root.icon != "": Path {
-        x: root.primary ? 0.625 * Theme.rem : (parent.width - self.width) / 2;
-        width: root.primary ? 11px : 14px;
-        height: self.width;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        commands: root.icon;
-        fill: root.fill-icon ? root.fg : transparent;
-        stroke: root.fill-icon ? transparent : root.fg;
-        stroke-width: 1.4px;
-    }
-    t := Text {
-        x: root.primary ? 0.625 * Theme.rem + 17px : (parent.width - self.width) / 2;
-        text: root.icon != "" && !root.primary ? "" : root.text;
-        color: root.fg;
-        font-size: root.primary ? Theme.font-size * 12 / 13 : Theme.font-size;
-        font-weight: root.primary ? 600 : Theme.fw;
-        vertical-alignment: center;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-radius: Theme.radius;
+        background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : transparent;
+        opacity: root.enabled ? 1 : 0.55;
+        if root.icon != "": Path {
+            x: root.primary ? 0.625 * Theme.rem : (parent.width - self.width) / 2;
+            width: root.primary ? 11px : 14px;
+            height: self.width;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: root.icon;
+            fill: root.fill-icon ? root.fg : transparent;
+            stroke: root.fill-icon ? transparent : root.fg;
+            stroke-width: 1.4px;
+        }
+        t := Text {
+            x: root.primary ? 0.625 * Theme.rem + 17px : (parent.width - self.width) / 2;
+            text: root.icon != "" && !root.primary ? "" : root.text;
+            color: root.fg;
+            font-size: root.primary ? Theme.font-size * 12 / 13 : Theme.font-size;
+            font-weight: root.primary ? 600 : Theme.fw;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -73,6 +77,9 @@ component Seg inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     in property <bool> enabled: true;
+    // A segment of a toggle group: no border (bordered segments 1px apart read as doubled lines, and
+    // the result bar's rule runs 2px under them); the active one a selection fill.
+    in property <bool> flat;
     callback clicked();
     accessible-role: tab;
     accessible-label: root.text;
@@ -83,18 +90,22 @@ component Seg inherits Rectangle {
     horizontal-stretch: 0;
     min-width: label.preferred-width + 1 * Theme.rem;
     height: 1.25 * Theme.rem;
-    border-radius: Theme.radius-sm;
-    border-width: 1px;
-    border-color: root.active ? Theme.accent.mix(Theme.panel, 0.4) : Theme.border;
-    background: root.active ? Theme.hover : Theme.bg;
-    opacity: root.enabled ? 1 : 0.45;
     accessible-enabled: root.enabled;
-    label := Text {
-        text: root.text;
-        font-size: Theme.font-size * 11 / 13;
-        color: root.active ? Theme.tab-active-fg : Theme.subtext1;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: root.flat ? 0 : 1px;
+        border-color: root.active ? Theme.accent.mix(Theme.panel, 0.4) : Theme.surface1;
+        background: root.flat ? (root.active ? Theme.selected : ta.has-hover ? Theme.menu-hover : transparent)
+            : root.active ? Theme.hover : Theme.bg;
+        opacity: root.enabled ? 1 : 0.55;
+        label := Text {
+            text: root.text;
+            font-size: Theme.font-size * 11 / 13;
+            color: root.active ? Theme.tab-active-fg : Theme.subtext1;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -354,12 +365,14 @@ component TitleRow inherits Rectangle {
             spacing: 1px;
             Seg {
                 y: (parent.height - self.height) / 2;
+                flat: true;
                 text: "⌨ " + @tr("query_tab_editor_mode_script" => "Script");
                 active: QueryUi.mode == "script";
                 clicked => { QueryUi.set-mode("script"); }
             }
             if QueryUi.can-builder: Seg {
                 y: (parent.height - self.height) / 2;
+                flat: true;
                 text: "⚒ " + @tr("query_tab_editor_mode_builder" => "Builder");
                 active: QueryUi.mode == "builder";
                 clicked => { QueryUi.set-mode("builder"); }
@@ -701,11 +714,11 @@ component ResultPane inherits VerticalLayout {
                     edited(t) => { QueryUi.search-changed(t); }
                 }
             }
-            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_grid" => "Grid"); active: QueryUi.view == "grid"; clicked => { QueryUi.set-view("grid"); } }
-            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_tree" => "Tree"); active: QueryUi.view == "tree"; clicked => { QueryUi.set-view("tree"); } }
-            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("document_form_tab_json" => "JSON"); active: QueryUi.view == "json"; clicked => { QueryUi.set-view("json"); } }
-            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("query_tab_view_console" => "Console"); active: QueryUi.view == "console"; clicked => { QueryUi.set-view("console"); } }
-            if root.res: Seg { y: (parent.height - self.height) / 2; text: @tr("toolbar_explain" => "Explain"); active: QueryUi.view == "explain"; clicked => { QueryUi.set-view("explain"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; flat: true; text: @tr("query_tab_view_grid" => "Grid"); active: QueryUi.view == "grid"; clicked => { QueryUi.set-view("grid"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; flat: true; text: @tr("query_tab_view_tree" => "Tree"); active: QueryUi.view == "tree"; clicked => { QueryUi.set-view("tree"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; flat: true; text: @tr("document_form_tab_json" => "JSON"); active: QueryUi.view == "json"; clicked => { QueryUi.set-view("json"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; flat: true; text: @tr("query_tab_view_console" => "Console"); active: QueryUi.view == "console"; clicked => { QueryUi.set-view("console"); } }
+            if root.res: Seg { y: (parent.height - self.height) / 2; flat: true; text: @tr("toolbar_explain" => "Explain"); active: QueryUi.view == "explain"; clicked => { QueryUi.set-view("explain"); } }
         }
     }
 

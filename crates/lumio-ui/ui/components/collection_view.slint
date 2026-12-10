@@ -11,7 +11,7 @@ import { SortPopoverButton, FieldsPopoverButton } from "toolbar_popovers.slint";
 import { GridTheme } from "grid_palette.slint";
 
 // One segment of the Grid / Tree toggle (0.6.0 CollectionToolbar `.toggle-btn`): 1.5rem, 0.75rem text,
-// the active one a raised chip (`--menu-hover` with a `--c-surface1` ring).
+// the active one a selection fill. No ring of its own: the toggle's frame is the outline.
 component Segment inherits Rectangle {
     in property <string> text;
     in property <bool> active;
@@ -26,9 +26,7 @@ component Segment inherits Rectangle {
     horizontal-stretch: 0;
     height: 1.5 * Theme.rem;
     border-radius: Theme.radius-sm;
-    background: root.active ? Theme.menu-hover : transparent;
-    border-width: root.active ? 1px : 0;
-    border-color: Theme.surface1;
+    background: root.active ? Theme.selected : transparent;
     property <color> fg: root.active || ta.has-hover ? Theme.fg : Theme.muted;
     row := HorizontalLayout {
         alignment: center;
@@ -371,6 +369,7 @@ export component CollectionView inherits VerticalLayout {
                             MiniSelect {
                                 horizontal-stretch: 0;
                                 y: (parent.height - self.height) / 2;
+                                bordered: false;
                                 label: @tr("result_grid_depth_title" => "Maximum nesting depth shown as grid columns");
                                 values: ["1", "2", "3", "4", "5", "all"];
                                 labels: ["1", "2", "3", "4", "5", @tr("result_grid_depth_all" => "All")];

@@ -279,6 +279,8 @@ export global QueryUi {
     callback saved-click(int);
     // Row menu: "open" | "rename" | "delete" | "new-folder"; id -1 = the library root.
     callback saved-action(int, string);
+    // Right click on saved row (id, folder) at window position (x, y): Rust opens its menu.
+    callback saved-context-menu(int, bool, length, length);
 
     // ---- pipeline builder ----
     in property <[StageRow]> stages;

@@ -2,7 +2,7 @@
 // the Overview dashboard (health sentence, four live tiles with sparklines,
 // slow ops, profiler, details), the current operations with Kill, or the topology.
 // Sizes and colours from the components' `<style>`s (ruling 448).
-import { ScrollView } from "std-widgets.slint";
+import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
 import { BarButton } from "../../widgets.slint";
@@ -96,7 +96,7 @@ component Sparkline inherits Rectangle {
     }
 }
 
-component MetricTile inherits Card {
+component MetricTile inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <string> sub;
@@ -107,36 +107,39 @@ component MetricTile inherits Card {
     in property <int> samples;
     horizontal-stretch: 1;
     min-width: 9 * Theme.rem;
-    opacity: root.dim ? 0.55 : 1;
     accessible-role: groupbox;
     accessible-label: root.label;
-    Text { text: root.label; color: Theme.muted; font-size: 0.6875 * Theme.rem; }
-    if root.denied: Text { text: @tr("overview_not_permitted" => "Not permitted"); color: Theme.muted; font-size: 0.75 * Theme.rem; }
-    if !root.denied: Text {
-        text: root.value;
-        color: Theme.fg;
-        font-size: 1.375 * Theme.rem;
-        font-weight: 600;
-        overflow: elide;
-        accessible-role: text;
-        accessible-label: root.label + ": " + root.value;
-    }
-    if !root.denied && root.sub != "": Text { text: root.sub; color: Theme.muted; font-size: 0.6875 * Theme.rem; overflow: elide; }
-    if !root.denied && root.meter >= 0: Rectangle {
-        height: 0.25 * Theme.rem;
-        border-radius: 0.125 * Theme.rem;
-        background: (root.meter >= 0.8 ? Theme.warn : Theme.accent).with-alpha(root.meter >= 0.8 ? 0.22 : 0.18);
-        Rectangle {
-            x: 0;
-            width: parent.width * min(1, root.meter);
-            border-radius: parent.border-radius;
-            background: root.meter >= 0.8 ? Theme.warn : Theme.accent;
+    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    Card {
+        opacity: root.dim ? 0.55 : 1;
+        Text { text: root.label; color: Theme.muted; font-size: 0.6875 * Theme.rem; }
+        if root.denied: Text { text: @tr("overview_not_permitted" => "Not permitted"); color: Theme.muted; font-size: 0.75 * Theme.rem; }
+        if !root.denied: Text {
+            text: root.value;
+            color: Theme.fg;
+            font-size: 1.375 * Theme.rem;
+            font-weight: 600;
+            overflow: elide;
+            accessible-role: text;
+            accessible-label: root.label + ": " + root.value;
         }
-    }
-    Rectangle { vertical-stretch: 1; }
-    if !root.denied: Sparkline {
-        path: root.path;
-        label: @tr("overview_chart_label" => "{0}, last {1} samples", root.label, root.samples);
+        if !root.denied && root.sub != "": Text { text: root.sub; color: Theme.muted; font-size: 0.6875 * Theme.rem; overflow: elide; }
+        if !root.denied && root.meter >= 0: Rectangle {
+            height: 0.25 * Theme.rem;
+            border-radius: 0.125 * Theme.rem;
+            background: (root.meter >= 0.8 ? Theme.warn : Theme.accent).with-alpha(root.meter >= 0.8 ? 0.22 : 0.18);
+            Rectangle {
+                x: 0;
+                width: parent.width * min(1, root.meter);
+                border-radius: parent.border-radius;
+                background: root.meter >= 0.8 ? Theme.warn : Theme.accent;
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if !root.denied: Sparkline {
+            path: root.path;
+            label: @tr("overview_chart_label" => "{0}, last {1} samples", root.label, root.samples);
+        }
     }
 }
 

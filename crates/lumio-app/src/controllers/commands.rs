@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 use lumio_domain::commands::shortcut;
 use lumio_domain::shortcuts::{format_combo, matches_event, KeyPress, Platform};
 use lumio_domain::toolbar_layout::{toolbar_for, ToolbarStyle, ViewKey};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use super::collection_tabs::CollectionTabs;
 use super::docs::Docs;
@@ -234,6 +234,11 @@ pub fn goto_checked(id: &str, c: &CmdContext, view: CollectionView) -> bool {
     }
 }
 
+/// The model already holds exactly `rows`.
+fn same_rows<T: Clone + PartialEq + 'static>(model: &ModelRc<T>, rows: &[T]) -> bool {
+    model.row_count() == rows.len() && model.iter().zip(rows).all(|(a, b)| a == *b)
+}
+
 /// The header entries of the shown view; none for query, watch, compare or nothing shown.
 pub fn header_for(view: Option<ViewKey>) -> (Vec<&'static str>, Option<&'static str>, Vec<&'static str>) {
     match view {
@@ -361,12 +366,20 @@ impl Commands {
             enabled: command_enabled(id, &ctx),
         };
         let (icons, primary, more) = header_for(snap.view_key());
-        g.set_toolbar_items(ModelRc::new(VecModel::from(icons.into_iter().map(item).collect::<Vec<_>>())));
+        // Models are replaced only when a value changed (this runs every second).
+        let items: Vec<ToolbarItem> = icons.into_iter().map(item).collect();
+        if !same_rows(&g.get_toolbar_items(), &items) {
+            g.set_toolbar_items(ModelRc::new(VecModel::from(items)));
+        }
         g.set_toolbar_primary(primary.map(item).unwrap_or_default());
-        g.set_toolbar_more(ModelRc::new(VecModel::from(more.into_iter().map(item).collect::<Vec<_>>())));
-        g.set_toolbar_crumb(ModelRc::new(VecModel::from(parts)));
+        let more: Vec<ToolbarItem> = more.into_iter().map(item).collect();
+        if !same_rows(&g.get_toolbar_more(), &more) {
+            g.set_toolbar_more(ModelRc::new(VecModel::from(more)));
+        }
+        if !same_rows(&g.get_toolbar_crumb(), &parts) {
+            g.set_toolbar_crumb(ModelRc::new(VecModel::from(parts)));
+        }
         let view = snap.active().and_then(|a| snap.nav(a)).map_or(CollectionView::Data, |n| n.collection_view());
-        // Models are rebuilt only when a value changed (this runs every second).
         let enabled: Vec<bool> = MENU_IDS.iter().map(|id| command_enabled(id, &ctx)).collect();
         let checked: Vec<bool> = GOTO_IDS.iter().map(|id| goto_checked(id, &ctx, view)).collect();
         LAST_MENU.with(|l| {

@@ -32,7 +32,24 @@ use controllers::{appearance, collection_tabs::CollectionTabs, connections::Conn
 // The generated UI lives in lumio-ui (a separate rustc crate: build memory); its items stay `crate::X`.
 use lumio_ui::*;
 
+/// glibc raises its mmap threshold after a large block is freed, so later megabyte buffers (pages of
+/// big documents) come from the heap and stay resident after they are freed. A fixed threshold keeps
+/// them mmapped and returned: about 100 MB less after `big_docs` (r456).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn fix_mmap_threshold() {
+    const M_MMAP_THRESHOLD: i32 = -3;
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    // SAFETY: glibc's mallopt, called once before any other thread starts.
+    unsafe {
+        mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fix_mmap_threshold();
     shell::use_slint_menu_bar_on_windows();
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     let paths = Paths::for_identifier(APP_IDENTIFIER)?;
@@ -121,6 +138,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     docs.set_on_ddl(move |e| ddl_nav.ddl(e));
     #[cfg(debug_assertions)]
     controllers::dev_open::install(&nav, &sessions);
+    #[cfg(debug_assertions)]
+    controllers::dev_probe::install(&ui);
     Connections::new(b, sessions, vault.clone()).wire(&ui);
     // A locked master-password vault: ask for it before any saved connection is opened.
     vault.init();

@@ -167,7 +167,7 @@ impl CollectionTabs {
                 .map(|(i, (p, hidden))| menu_row(raw(format!("{} {p}", if *hidden { "  " } else { "✓" })), &format!("col:{i}"), p != "_id")),
         );
         rows.push(menu_row(msg("cmd_reset_layout", &[]), "reset_layout", true));
-        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None }, rows, x, y);
+        self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None, cell: None }, rows, x, y);
     }
 
     pub(super) fn toggle_column(self: &Arc<Self>, id: u64, index: usize) {

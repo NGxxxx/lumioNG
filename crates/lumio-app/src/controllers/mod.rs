@@ -17,6 +17,8 @@ pub mod connections;
 pub mod csfle_settings;
 #[cfg(debug_assertions)]
 pub mod dev_open;
+#[cfg(debug_assertions)]
+pub mod dev_probe;
 pub mod docs;
 pub mod palette;
 pub mod peek;
@@ -27,6 +29,7 @@ pub mod server;
 pub mod sessions;
 pub mod settings;
 pub mod shell;
+pub mod sidebar_menu;
 pub mod suggest;
 pub mod toasts;
 pub mod undo;

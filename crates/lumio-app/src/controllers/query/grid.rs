@@ -22,13 +22,17 @@ struct Views {
     full: RefCell<Rc<DocStore>>,
     search: RefCell<Option<Regex>>,
     depth: Cell<Option<usize>>,
-    /// Number of the first loaded row (row numbers), kept for [`reset_rows`].
+    /// Number of the first loaded row (row numbers).
     offset: Cell<usize>,
+    /// The run's rows and offset while a builder preview replaces them ([`set_preview_rows`]).
+    stash: RefCell<Option<(Rc<DocStore>, usize)>>,
 }
 
 thread_local! {
     static VIEWS: RefCell<HashMap<u64, Rc<Views>>> = RefCell::new(HashMap::new());
     static SHOWN: Cell<Option<u64>> = const { Cell::new(None) };
+    /// `QueryUi` holds the empty models already ([`show`] with no tab).
+    static EMPTY_BOUND: Cell<bool> = const { Cell::new(false) };
 }
 
 fn get(id: u64) -> Option<Rc<Views>> {
@@ -60,6 +64,7 @@ pub fn create(ui: &AppWindow, id: u64, depth: Option<usize>, on_action: impl Fn(
         search: RefCell::new(None),
         depth: Cell::new(depth),
         offset: Cell::new(0),
+        stash: RefCell::new(None),
     };
     VIEWS.with(|m| m.borrow_mut().insert(id, Rc::new(v)));
 }
@@ -71,14 +76,58 @@ pub fn remove(id: u64) {
     }
 }
 
-/// New result rows (Canonical ExtJSON texts); `row_offset` numbers the first row.
+/// New result rows (Canonical ExtJSON texts); `row_offset` numbers the first row. Drops a
+/// stashed run result (a new result replaces it).
 pub fn set_rows<S: AsRef<str>>(id: u64, rows: &[S], row_offset: usize) {
     let Some(v) = get(id) else { return };
-    *v.full.borrow_mut() = Rc::new(DocStore::from_raw(rows.iter().map(|r| r.as_ref())));
+    v.stash.borrow_mut().take();
+    load(&v, Rc::new(DocStore::from_raw(rows.iter().map(|r| r.as_ref()))), row_offset);
+}
+
+fn load(v: &Views, store: Rc<DocStore>, row_offset: usize) {
+    *v.full.borrow_mut() = store;
     v.offset.set(row_offset);
     v.table.set_row_offset(row_offset);
     v.tree.set_row_offset(row_offset);
+    install(v);
+}
+
+/// Builder preview rows: the run's rows are stashed (once) for [`restore_rows`].
+pub fn set_preview_rows<S: AsRef<str>>(id: u64, rows: &[S]) {
+    let Some(v) = get(id) else { return };
+    if v.stash.borrow().is_none() {
+        *v.stash.borrow_mut() = Some((v.full.borrow().clone(), v.offset.get()));
+    }
+    load(&v, Rc::new(DocStore::from_raw(rows.iter().map(|r| r.as_ref()))), 0);
+}
+
+/// Puts the rows stashed by [`set_preview_rows`] back; false when there are none.
+pub fn restore_rows(id: u64) -> bool {
+    let Some(v) = get(id) else { return false };
+    let Some((store, offset)) = v.stash.borrow_mut().take() else { return false };
+    load(&v, store, offset);
+    true
+}
+
+/// Rewrites the first loaded row `patch` returns a new text for (a written cell edit), keeping the
+/// numbering. Returns whether a row changed.
+/// During a builder preview the stashed run rows are patched (the preview shows other rows).
+pub fn patch_row(id: u64, patch: impl Fn(&str) -> Option<String>) -> bool {
+    let Some(v) = get(id) else { return false };
+    if let Some((store, _)) = v.stash.borrow_mut().as_mut() {
+        return patched(store, patch).map(|p| *store = p).is_some();
+    }
+    let full = v.full.borrow().clone();
+    let Some(p) = patched(&full, patch) else { return false };
+    *v.full.borrow_mut() = p;
     install(&v);
+    true
+}
+
+fn patched(full: &DocStore, patch: impl Fn(&str) -> Option<String>) -> Option<Rc<DocStore>> {
+    let (i, text) = (0..full.len()).find_map(|i| full.raw(i).and_then(|r| patch(r).map(|t| (i, t))))?;
+    let rows = (0..full.len()).map(|j| if j == i { text.as_str() } else { full.raw(j).unwrap_or("{}") });
+    Some(Rc::new(DocStore::from_raw(rows)))
 }
 
 fn install(v: &Views) {
@@ -94,12 +143,6 @@ fn install(v: &Views) {
     v.table.set_store(store.clone(), None, v.depth.get());
     v.tree.set_store(store.clone());
     v.json.set_store(store);
-}
-
-/// The same rows with changed content (a cell edit was written), numbered as before.
-pub fn reset_rows<S: AsRef<str>>(id: u64, rows: &[S]) {
-    let Some(offset) = get(id).map(|v| v.offset.get()) else { return };
-    set_rows(id, rows, offset);
 }
 
 /// Opens the results table's inline cell editor (a new set of rows closes it).
@@ -150,12 +193,25 @@ pub fn show(ui: &AppWindow, id: Option<u64>) {
     SHOWN.with(|s| s.set(v.as_ref().and(id)));
     let g = ui.global::<QueryUi>();
     let Some(v) = v else {
-        let empty = DataTableGrid::new();
-        g.set_table_header(empty.header_model());
-        g.set_table_rows(empty.rows_model());
-        g.set_table_edit(empty.edit_model());
+        if EMPTY_BOUND.with(|e| e.replace(true)) {
+            return;
+        }
+        // Replace every model: a stale one would keep the closed tab's store alive.
+        let (table, tree, json) = (DataTableGrid::new(), DataTreeGrid::new(), DataJsonGrid::new());
+        g.set_table_header(table.header_model());
+        g.set_table_rows(table.rows_model());
+        g.set_table_selected(table.selected_model());
+        g.set_table_state(table.state_model());
+        g.set_table_edit(table.edit_model());
+        g.set_tree_rows(tree.rows_model());
+        g.set_tree_selected(tree.selected_model());
+        g.set_tree_state(tree.state_model());
+        g.set_json_rows(json.rows_model());
+        g.set_json_selected(json.selected_model());
+        g.set_json_state(json.state_model());
         return;
     };
+    EMPTY_BOUND.with(|e| e.set(false));
     g.set_table_header(v.table.header_model());
     g.set_table_rows(v.table.rows_model());
     g.set_table_selected(v.table.selected_model());
@@ -174,7 +230,13 @@ pub fn doc(id: u64, row: usize) -> Option<lumio_domain::doc::Doc> {
     get(id)?.table.core().doc(row).map(|d| (*d).clone())
 }
 
-/// Every loaded row (the drawer compares them with what it shows).
+/// The loaded row whose `_id` (canonical ExtJSON) is `id_text`, parsed one at a time.
+pub fn find_doc(id: u64, id_text: &str) -> Option<lumio_domain::doc::Doc> {
+    let store = get(id)?.full.borrow().clone();
+    store.find_by_id(id_text)
+}
+
+/// Every loaded row (export).
 pub fn docs(id: u64) -> Vec<lumio_domain::doc::Doc> {
     let Some(v) = get(id) else { return Vec::new() };
     let store = v.full.borrow().clone();

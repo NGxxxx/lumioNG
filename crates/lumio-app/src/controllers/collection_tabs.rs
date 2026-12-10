@@ -29,7 +29,7 @@ use super::collection_toolbar as tb;
 use super::docs::Docs;
 use super::grid_bridge::{self as gb, View};
 use super::grid_layout::{layout_ns, load_layout, save_layout, SavedLayout, LAYOUT_KEY};
-use super::grid_menu::{menu_heading, menu_row};
+use super::grid_menu::{menu_heading, menu_row, menu_sub};
 use super::peek::{self, PeekState};
 use super::server::ServerTabs;
 use super::undo;
@@ -49,6 +49,8 @@ mod screens;
 mod toolbar;
 mod views;
 pub use drawer::RefDeliver;
+#[cfg(test)]
+pub(crate) use editing::Committed;
 
 use chips::EditorEvent;
 
@@ -103,6 +105,17 @@ struct CollView {
     /// Race guard: a load applies only if no newer load started meanwhile.
     generation: u64,
     loading: bool,
+    /// The running page load: aborted when a newer load starts or the view goes, so a dropped
+    /// "Show all" stops fetching.
+    load_task: Option<tokio::task::AbortHandle>,
+}
+
+impl Drop for CollView {
+    fn drop(&mut self) {
+        if let Some(h) = self.load_task.take() {
+            h.abort();
+        }
+    }
 }
 
 impl CollView {
@@ -121,6 +134,8 @@ struct MenuCtx {
     view: View,
     row: Option<usize>,
     path: Option<String>,
+    /// The clicked cell's value when the menu opened (the cell filters; the page may change meanwhile).
+    cell: Option<serde_json::Value>,
 }
 
 #[derive(Default)]
@@ -344,6 +359,12 @@ impl CollectionTabs {
         lock(&self.st).shown
     }
 
+    /// "Open document" on `row` of view `id` (the debug dev hook).
+    #[cfg(debug_assertions)]
+    pub(crate) fn dev_open_document(&self, id: u64, row: usize) {
+        self.open_document(id, row);
+    }
+
     /// 0.6.0 `setPendingFilter`: applied once, when the Data view of the namespace next shows.
     pub fn set_pending_filter(&self, s: &str, db: &str, coll: &str, f: String) {
         lock(&self.st).pending_filters.set(s, db, coll, &f);
@@ -430,10 +451,15 @@ impl CollectionTabs {
         on_tab!(on_set_page_size, |me, id, n| me.set_page_size(id, n));
         on_tab!(on_show_all, |me, id, confirmed| me.show_all(id, confirmed));
         on_tab!(on_back_to_paged, |me, id| me.back_to_paged(id));
+        super::grid_menu::wire(ui);
         on!(on_menu_action, |me, a| {
             if !super::grid_menu::dispatch(a.as_str()) {
                 me.menu_action(a.as_str());
             }
+        });
+        on!(on_menu_closed, |me| {
+            super::grid_menu::closed();
+            lock(&me.st).menu = None;
         });
         on_tab!(on_draft_changed, |me, id, kind, text| me.draft_changed(id, kind.as_str(), text.to_string()));
         on_tab!(on_run, |me, id| me.run(id));
@@ -557,6 +583,7 @@ impl CollectionTabs {
                     last_skip: 0,
                     generation: 0,
                     loading: false,
+                    load_task: None,
                 });
             }
             st.shown = Some(id);

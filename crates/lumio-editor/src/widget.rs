@@ -154,6 +154,22 @@ pub fn key_from_slint(text: &str) -> Option<Key> {
     Some(key)
 }
 
+/// Columns kept around the first visible one; the view is a few hundred columns wide at most.
+const COL_WINDOW: usize = 1024;
+const COL_MARGIN: usize = 256;
+
+/// The column window for a view whose first visible column is `first`, or `None` when `current`
+/// still covers it with room to spare.
+fn col_window_for(first: usize, current: &std::ops::Range<usize>) -> Option<std::ops::Range<usize>> {
+    let fits = first >= current.start + if current.start == 0 { 0 } else { COL_MARGIN / 2 }
+        && first.saturating_add(COL_WINDOW - COL_MARGIN) <= current.end;
+    if fits {
+        return None;
+    }
+    let start = first.saturating_sub(COL_MARGIN);
+    Some(start..start + COL_WINDOW)
+}
+
 /// Lazy model: `row_data` builds a row only when the ListView instantiates it (visible rows).
 pub struct LineModel {
     core: Rc<RefCell<EditorCore>>,
@@ -230,6 +246,7 @@ impl EditorWidget {
     /// [`Self::command`] and [`Self::search_changed`] (the macro does it).
     pub fn new(view: Box<dyn EditorView>, text: &str, theme: EditorTheme) -> Rc<Self> {
         let core = Rc::new(RefCell::new(EditorCore::new(text, theme)));
+        core.borrow_mut().col_window = 0..COL_WINDOW;
         let model = Rc::new(LineModel { core: core.clone(), notify: ModelNotify::default() });
         view.set_lines(ModelRc::from(model.clone()));
         let (colors, chrome) = theme_rows(&theme);
@@ -333,6 +350,16 @@ impl EditorWidget {
                 };
                 self.view.focus();
                 self.apply(fx);
+            }
+            // First visible column after a horizontal scroll: long lines keep a window of columns
+            // around it, moved (and the rows rebuilt) only when the view nears its edge.
+            "h-view" => {
+                let first = arg.max(0) as usize;
+                let w = self.core.borrow().col_window.clone();
+                if let Some(next) = col_window_for(first, &w) {
+                    self.core.borrow_mut().col_window = next;
+                    self.model.notify.reset();
+                }
             }
             "completion-scroll" => {
                 let n = self.core.borrow().completion.visible_len();
@@ -786,6 +813,19 @@ macro_rules! attach_code_editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_column_window_moves_only_near_its_edges() {
+        let w = 0..COL_WINDOW;
+        assert_eq!(col_window_for(0, &w), None);
+        // The window keeps COL_WINDOW - COL_MARGIN columns from the first visible one.
+        assert_eq!(col_window_for(COL_MARGIN, &w), None);
+        let next = col_window_for(COL_MARGIN + 1, &w).unwrap();
+        assert_eq!(next, 1..COL_WINDOW + 1);
+        assert_eq!(col_window_for(next.start + COL_MARGIN, &next), None, "the view sits inside");
+        let back = col_window_for(next.start + 1, &next).unwrap();
+        assert_eq!(back.start, (next.start + 1).saturating_sub(COL_MARGIN), "scrolling back re-centres");
+    }
 
     #[test]
     fn slint_key_text_mapping() {

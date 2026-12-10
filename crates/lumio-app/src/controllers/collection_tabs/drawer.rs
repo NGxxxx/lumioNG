@@ -152,12 +152,9 @@ impl CollectionTabs {
 
     /// After a page arrived: the drawer refreshes, keeps a dirty draft (stale), or closes.
     pub(super) fn peek_sync(self: &Arc<Self>, id: u64) {
-        let open = lock(&self.st).tab(id).is_some_and(|t| t.peek.open);
-        if !open {
-            return;
-        }
-        let docs = gb::page_docs(id);
-        let reload = lock(&self.st).tab(id).and_then(|t| t.peek.sync(&docs));
+        let Some(target) = lock(&self.st).tab(id).and_then(|t| t.peek.sync_target()) else { return };
+        let row = gb::find_doc(id, &target);
+        let reload = lock(&self.st).tab(id).and_then(|t| t.peek.sync_row(row));
         if let Some(d) = reload {
             self.peek_load(id, d, false);
         }
@@ -534,7 +531,7 @@ impl CollectionTabs {
         let choosing = m.choosing;
         lock(&self.st).ref_menu = Some(m);
         let (x, y) = lock(&self.st).ref_xy;
-        self.show_menu(MenuCtx { tab, view: View::Table, row: None, path: None }, rows, x, y);
+        self.show_menu(MenuCtx { tab, view: View::Table, row: None, path: None, cell: None }, rows, x, y);
         // "Choose another collection…" gets its filter box (`show_menu` hides it).
         self.b.with_ui(|ui| ui.global::<CollUi>().set_menu_filter_shown(choosing));
     }
@@ -543,7 +540,7 @@ impl CollectionTabs {
     pub(super) fn ref_filter_edited(&self) {
         let Some(m) = lock(&self.st).ref_menu.clone().filter(|m| m.choosing) else { return };
         let rows = self.ref_menu_rows(&m);
-        self.b.with_ui(|ui| ui.global::<CollUi>().set_menu(slint::ModelRc::new(slint::VecModel::from(rows))));
+        self.b.with_ui(|ui| crate::controllers::grid_menu::publish(&ui.global::<CollUi>(), rows));
     }
 
     /// A reference-menu row (`ref:` / `refc:` / `ref_*` ids); true when it was one.
@@ -667,7 +664,7 @@ impl CollectionTabs {
                     cur.searching = m.searching;
                 }
                 let rows = me.ref_menu_rows(&m);
-                ui.global::<CollUi>().set_menu(slint::ModelRc::new(slint::VecModel::from(rows)));
+                crate::controllers::grid_menu::publish(&ui.global::<CollUi>(), rows);
                 me.ref_search_step(m, colls, i + 1, seq);
             },
         );
