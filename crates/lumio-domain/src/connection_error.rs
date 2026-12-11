@@ -1,5 +1,5 @@
 //! Recognizes common raw MongoDB driver errors so the UI can show a short, actionable, localized
-//! message. Port of `legacy/web/src/lib/domain/connectionError.ts`.
+//! message. Port of the 0.6.0 `connectionError.ts`.
 //!
 //! Note: Rust `regex` case-insensitivity is Unicode-aware where JS (no `u` flag) is not; it only
 //! differs for exotic letters (e.g. KELVIN SIGN matching `k`), irrelevant for driver messages.

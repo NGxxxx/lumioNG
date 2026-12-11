@@ -150,7 +150,7 @@ impl Users {
         Arc::new(Users { b, sessions, confirm, st: Mutex::new(State::default()), log: Mutex::new(None) })
     }
 
-    /// Records each command run (ruling 29).
+    /// Records each command run.
     pub fn set_log(&self, f: impl Fn(&str, String, u64) + Send + Sync + 'static) {
         *lock(&self.log) = Some(Box::new(f));
     }
@@ -508,7 +508,7 @@ impl Users {
             .iter()
             .map(|r| {
                 let mut x = row(
-                    vec![r.role.clone(), r.db.clone(), if r.is_builtin { "✓".into() } else { "—".into() }, r.privileges.len().to_string()],
+                    vec![r.role.clone(), r.db.clone(), if r.is_builtin { "●".into() } else { "—".into() }, r.privileges.len().to_string()],
                     false,
                     false,
                     !read_only,

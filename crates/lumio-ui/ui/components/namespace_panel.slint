@@ -5,7 +5,7 @@ import { ListView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { SessionsUi, NsRow } from "../conn_ui.slint";
 import { Messages } from "../messages.slint";
-import { EnvBadge, StatusDot } from "../widgets.slint";
+import { EnvBadge, Icons, StatusDot } from "../widgets.slint";
 import { Tooltip } from "tooltip.slint";
 
 // Icon-only button of the session header (0.6.0 `.session-switch` / `.session-close`): shown while the
@@ -133,7 +133,7 @@ component TreeRow inherits Rectangle {
         }
         IconButton {
             y: (parent.height - self.height) / 2;
-            text: "✕";
+            icon: Icons.close;
             danger: true;
             label: @tr("namespace_panel_close_session" => "Close session");
             shown: area.has-hover;

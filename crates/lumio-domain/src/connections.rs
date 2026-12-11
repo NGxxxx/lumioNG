@@ -1,5 +1,5 @@
 //! Validation of a structured connection profile before connecting / saving.
-//! Port of `legacy/web/src/lib/domain/connections.ts`. Error texts are the legacy English ones.
+//! Port of the 0.6.0 `connections.ts`. Error texts are the legacy English ones.
 
 use crate::connuri::{oidc_needs_resource, string_enum, AuthMethod, ConnectionProfile, OidcMode, ProxyType, Scheme};
 use crate::js::trim;

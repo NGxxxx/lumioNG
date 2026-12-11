@@ -57,6 +57,9 @@ export global Messages {
         if m.key == "app_tab_watch_deployment" {
             return @tr("app_tab_watch_deployment" => "Watch: Whole deployment");
         }
+        if m.key == "app_task_failed" {
+            return @tr("app_task_failed" => "Internal error: {0}", m.arg);
+        }
         if m.key == "atlas_stored_keychain" {
             return @tr("atlas_stored_keychain" => "Secret stored in the system keychain.");
         }
@@ -546,6 +549,9 @@ export global Messages {
         if m.key == "context_menu_export_all_results" {
             return @tr("context_menu_export_all_results" => "All results to file…");
         }
+        if m.key == "context_menu_export_loaded_results" {
+            return @tr("context_menu_export_loaded_results" => "Loaded results ({0}) to file…", m.arg);
+        }
         if m.key == "context_menu_export_selected" {
             return @tr("context_menu_export_selected" => "Selected ({0}) to file…", m.arg);
         }
@@ -832,16 +838,16 @@ export global Messages {
             return @tr("explain_pane_improvement" => "{0}% fewer documents examined", m.arg);
         }
         if m.key == "explain_pane_verdict_collscan" {
-            return @tr("explain_pane_verdict_collscan" => "⚠ Collection scan — no index used");
+            return @tr("explain_pane_verdict_collscan" => "Collection scan — no index used");
         }
         if m.key == "explain_pane_verdict_ixscan" {
-            return @tr("explain_pane_verdict_ixscan" => "✓ Using index {0}", m.arg);
+            return @tr("explain_pane_verdict_ixscan" => "Using index {0}", m.arg);
         }
         if m.key == "explain_pane_verdict_ixscan_inefficient" {
-            return @tr("explain_pane_verdict_ixscan_inefficient" => "⚠ Using index {0}, but scanning far more documents than returned", m.arg);
+            return @tr("explain_pane_verdict_ixscan_inefficient" => "Using index {0}, but scanning far more documents than returned", m.arg);
         }
         if m.key == "explain_pane_verdict_other" {
-            return @tr("explain_pane_verdict_other" => "ⓘ {0}", m.arg);
+            return @tr("explain_pane_verdict_other" => "{0}", m.arg);
         }
         if m.key == "explain_pane_verdict_unrecognized" {
             return @tr("explain_pane_verdict_unrecognized" => "Explain output not recognized for this server/topology.");
@@ -1270,7 +1276,7 @@ export global Messages {
             return @tr("session_manager_test_fail_ssh" => "SSH tunnel failed: {0}", m.arg);
         }
         if m.key == "session_manager_test_ok" {
-            return @tr("session_manager_test_ok" => "✓ Connected");
+            return @tr("session_manager_test_ok" => "Connected");
         }
         if m.key == "session_reconnect_action" {
             return @tr("session_reconnect_action" => "Reconnect");
@@ -1496,6 +1502,9 @@ export global Messages {
         }
         if m.key == "watch_q_hint_ratio" {
             return @tr("watch_q_hint_ratio" => "Read {0} documents to return {1}. A more selective index would help.", m.arg, m.arg2);
+        }
+        if m.key == "watch_q_readonly_title" {
+            return @tr("watch_q_readonly_title" => "This connection is read-only");
         }
         if m.key == "welcome_paste_invalid" {
             return @tr("welcome_paste_invalid" => "That doesn't look like a mongodb:// or mongodb+srv:// connection string.");

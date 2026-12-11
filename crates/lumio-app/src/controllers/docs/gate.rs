@@ -27,7 +27,6 @@ pub type Action = Box<dyn FnOnce(&AppWindow) + Send>;
 
 /// What the count line says (DestructiveDialog's `countLine` cases).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // Coll / Db / Total: drop and truncate confirmations (collection dialogs)
 pub enum CountKind {
     None,
     /// deleteMany / updateMany: "N matching documents in db.coll".
@@ -145,9 +144,9 @@ impl Gate {
         self.b.with_ui(|ui| self.push(ui, fetch.is_some(), false, None));
         let Some(fetch) = fetch else { return };
         let me = self.clone();
-        self.b.run(async move { tokio::time::timeout(COUNT_TIMEOUT, fetch).await }, move |ui, res| {
+        self.b.run(async move { tokio::time::timeout(COUNT_TIMEOUT, fetch).await.ok() }, move |ui, res| {
             let counted = match res {
-                Ok(Ok(c)) => Some(c),
+                Some(Ok(c)) => Some(c),
                 _ => None,
             };
             let run_now = {

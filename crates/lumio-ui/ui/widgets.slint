@@ -2,6 +2,8 @@
 // form row, notice and error boxes.
 import { ComboBox } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { Icon, IconText, Icons } from "icons.slint";
+export { Icon, IconText, Icons }
 
 // A ComboBox bound to a VALUE (not an index): `values` are the persisted strings, `labels` what is
 // shown (same order, at most 8 entries). `value` is two-way bindable to a struct field.
@@ -36,6 +38,8 @@ export component Select inherits ComboBox {
 // Text-only button.
 export component LinkButton inherits Rectangle {
     in property <string> text;
+    // Vector icon (icons.slint) drawn instead of the text.
+    in property <string> icon;
     in property <bool> enabled: true;
     in property <length> font-size: Theme.font-size;
     in property <string> font-family;
@@ -46,11 +50,16 @@ export component LinkButton inherits Rectangle {
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => { root.clicked(); }
-    min-width: label.preferred-width;
+    min-width: root.icon != "" ? 12px : label.preferred-width;
     min-height: label.preferred-height;
 
+    if root.icon != "": Icon {
+        commands: root.icon;
+        color: root.enabled ? root.fg : root.disabled-fg;
+        y: (parent.height - self.height) / 2;
+    }
     label := Text {
-        text: root.text;
+        text: root.icon != "" ? "" : root.text;
         font-size: root.font-size;
         font-family: root.font-family;
         color: root.enabled ? root.fg : root.disabled-fg;
@@ -163,6 +172,10 @@ export component ErrorText inherits Text {
 // `.mode-btn` of the collection toolbar (1.875rem) and the pager's `.pg-btn` (1.375rem).
 export component BarButton inherits Rectangle {
     in property <string> text;
+    // Vector icon (icons.slint) drawn instead of the text.
+    in property <string> icon;
+    // A chevron after the text (dropdown buttons).
+    in property <bool> caret;
     in property <string> label: root.text;
     in property <bool> enabled: true;
     in property <length> pad: 0.625 * Theme.rem;
@@ -172,7 +185,7 @@ export component BarButton inherits Rectangle {
     in property <length> font-size: Theme.font-size;
     in property <string> font-family;
     callback clicked();
-    min-width: t.preferred-width + 2 * root.pad;
+    min-width: (root.icon != "" ? 12px : t.preferred-width) + 2 * root.pad + (root.caret ? 16px : 0);
     horizontal-stretch: 0;
     height: 1.5 * Theme.rem;
     // Accent-filled (`--run`, the popups' Save / Apply) has no ring, as 0.6.0.
@@ -184,8 +197,22 @@ export component BarButton inherits Rectangle {
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
+    if root.icon != "": Icon {
+        commands: root.icon;
+        color: root.enabled ? root.fg : Theme.surface1;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+    if root.caret: Icon {
+        commands: Icons.chevron-down;
+        color: root.enabled ? root.fg : Theme.surface1;
+        x: parent.width - root.pad - self.width;
+        y: (parent.height - self.height) / 2;
+    }
     t := Text {
-        text: root.text;
+        x: root.caret ? root.pad : 0;
+        width: root.caret ? parent.width - 2 * root.pad - 16px : parent.width;
+        text: root.icon != "" ? "" : root.text;
         color: root.enabled ? root.fg : Theme.surface1;
         font-size: root.font-size;
         font-family: root.font-family;
@@ -225,7 +252,7 @@ export component MiniInput inherits Rectangle {
         input.text = v;
         root.edited(v);
     }
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-width: 1px;
         border-color: root.invalid ? Theme.error : input.has-focus ? Theme.accent : Theme.surface1;
@@ -341,12 +368,11 @@ export component MiniSelect inherits Rectangle {
         color: Theme.subtext1;
         vertical-alignment: center;
     }
-    Text {
-        x: parent.width - self.width - 0.3125 * Theme.rem;
-        text: "⌄";
+    Icon {
+        x: parent.width - self.width - 0.375 * Theme.rem;
+        y: (parent.height - self.height) / 2;
+        commands: Icons.chevron-down;
         color: Theme.muted;
-        font-size: Theme.font-size * 0.85;
-        vertical-alignment: center;
     }
     TouchArea { mouse-cursor: pointer; clicked => { popup.show(); } }
     popup := PopupWindow {
@@ -391,7 +417,7 @@ export component PgButton inherits Rectangle {
     accessible-label: root.label;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-width: 1px;
         border-color: Theme.surface1;
@@ -403,3 +429,25 @@ export component PgButton inherits Rectangle {
     TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
+
+// Thin bar over the top edge of a result while it (re)loads (0.6.0 ResultGrid `.progress-bar`, 2px
+// `--accent`): `progress` < 0 slides a 30 % segment (1.1 s), 0..1 fills that share. Use it under an
+// `if`: the slide redraws every frame while it exists.
+export component LoadBar inherits Rectangle {
+    in property <float> progress: -1;
+    in property <string> label;
+    height: 2px;
+    accessible-role: progress-indicator;
+    accessible-label: root.label;
+    Rectangle {
+        clip: true;
+        Rectangle {
+            property <float> phase: mod(animation-tick(), 1100ms) / 1100ms;
+            y: 0px;
+            height: parent.height;
+            width: root.progress < 0 ? parent.width * 0.3 : parent.width * min(1, max(0, root.progress));
+            x: root.progress < 0 ? (self.phase * 1.3 - 0.3) * parent.width : 0px;
+            background: Theme.accent;
+        }
+    }
+}

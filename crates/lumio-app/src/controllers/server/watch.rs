@@ -12,13 +12,11 @@ use lumio_core::services::query;
 use lumio_core::services::watch::watch_stop;
 use lumio_core::state::AppState;
 use lumio_domain::change_events::{
-    doc_key, export_events, format_clock, matches_filter, trim_events,
+    doc_key, export_events, format_clock, trim_events,
     ChangeEvent, ChangeOp, EventFilter, KnownDocs, CHANGE_OPS,
 };
 use lumio_domain::doc::Doc;
-use lumio_domain::profile_entries::{
-    matches_query_filter, query_statement, QueryEntry, QueryFilter, QueryKind, QUERY_KINDS,
-};
+use lumio_domain::profile_entries::{query_statement, QueryEntry, QueryKind, QUERY_KINDS};
 use slint::ComponentHandle;
 
 use super::confirm::Confirm;
@@ -30,6 +28,7 @@ use crate::{AppWindow, Msg, ToastLevel, WatchUi};
 
 mod push;
 mod streams;
+mod tail;
 
 /// Legacy `WATCH_MAX_EVENTS` / `WATCH_MAX_CHARS`: older events drop off past either bound.
 pub const MAX_EVENTS: usize = 10_000;
@@ -179,11 +178,6 @@ impl Changes {
     fn filter(&self) -> EventFilter {
         EventFilter { ops: self.ops.clone(), text: self.text.clone() }
     }
-    fn visible(&self) -> Vec<&ChangeEvent> {
-        let f = self.filter();
-        let all = f.ops.len() == CHANGE_OPS.len() && f.text.trim().is_empty();
-        self.events.iter().filter(|e| all || matches_filter(e, &f)).collect()
-    }
 }
 
 struct Queries {
@@ -222,11 +216,6 @@ impl Queries {
             q_tab: "command",
         }
     }
-    fn visible(&self) -> Vec<&QueryEntry> {
-        let all = self.kinds.len() == QUERY_KINDS.len() && !self.needs_index && self.text.trim().is_empty();
-        let f = QueryFilter { kinds: self.kinds.clone(), needs_index: self.needs_index, text: self.text.clone() };
-        self.entries.iter().filter(|e| all || matches_query_filter(e, &f)).collect()
-    }
 }
 
 struct Tab {
@@ -242,7 +231,31 @@ struct State {
     /// Seqs of the rows on screen (index = row).
     visible: Vec<u64>,
     q_visible: Vec<u64>,
+    /// What the tables on screen were built from, and the newest seq they have looked at: new rows
+    /// are appended and trimmed ones dropped while these stay the same (`push::tail`).
+    rows_view: Option<push::ChangesView>,
+    q_rows_view: Option<push::QueriesView>,
+    last_seq: u64,
+    q_last_seq: u64,
+    /// The selected event / query the detail panes show (`(tab, seq, pre-images)`), and the event
+    /// range the history was listed for: they are rebuilt only when these change.
+    detail: Option<(Scope, Option<u64>, bool)>,
+    history: Option<(Option<u64>, u64)>,
+    q_detail: Option<(Scope, Option<u64>)>,
     dirty: bool,
+}
+
+impl State {
+    /// Another tab is shown (or the shown one closed): the next push rebuilds everything.
+    fn forget_shown(&mut self) {
+        self.visible.clear();
+        self.q_visible.clear();
+        self.rows_view = None;
+        self.q_rows_view = None;
+        self.detail = None;
+        self.history = None;
+        self.q_detail = None;
+    }
 }
 
 /// Called after a stream / profiler starts: `(session, mongosh statement, ms)` for the command log.
@@ -540,8 +553,7 @@ impl Watch {
     pub fn show(&self, s: Option<Scope>) {
         let mut st = lock(&self.st);
         if st.shown != s {
-            st.visible.clear();
-            st.q_visible.clear();
+            st.forget_shown();
         }
         let shown = s.is_some();
         st.shown = s;
@@ -556,6 +568,8 @@ impl Watch {
             if st.shown.as_ref() == Some(s) {
                 st.shown = None;
             }
+            // A tab reopened on the same scope counts its seqs from 1 again.
+            st.forget_shown();
             st.tabs.remove(s)
         };
         if let Some(t) = t {

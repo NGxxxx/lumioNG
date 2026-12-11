@@ -38,7 +38,7 @@ fn local(ms: i64) -> String {
 
 /// One table row of an entry.
 pub fn entry_cells(e: &AuditEntry) -> Vec<String> {
-    let result = if e.ok { "OK".to_string() } else { format!("✗ {}", e.error.clone().unwrap_or_default()) };
+    let result = if e.ok { "OK".to_string() } else { format!("× {}", e.error.clone().unwrap_or_default()) };
     vec![
         local(e.ts),
         e.os_user.clone(),
@@ -246,6 +246,6 @@ mod tests {
         assert_eq!(c[3], "deleteMany");
         assert!(c[5].contains("<str:4>"));
         assert_eq!(c[6], "3");
-        assert_eq!(c[7], "✗ denied");
+        assert_eq!(c[7], "× denied");
     }
 }

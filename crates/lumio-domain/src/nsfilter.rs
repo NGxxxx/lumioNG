@@ -1,4 +1,4 @@
-//! Namespace tree filtering. Port of `legacy/web/src/lib/domain/nsfilter.ts`.
+//! Namespace tree filtering. Port of the 0.6.0 `nsfilter.ts`.
 
 use crate::js::trim;
 use crate::namespaces::DbInfo;

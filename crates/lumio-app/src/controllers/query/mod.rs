@@ -22,6 +22,7 @@ mod run;
 pub mod ui_tests;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lumio_core::bson_json::RawDoc;
@@ -51,7 +52,7 @@ use outcome::Recipe;
 pub const PAGE_SIZE: usize = 50;
 /// Console lines longer than this are collapsed (ConsolePane's `LARGE`).
 const LONG_LINE: usize = 1500;
-const TIMEOUT_KEY: &str = "query-timeout-ms";
+use crate::controllers::collection_query::QUERY_TIMEOUT_KEY as TIMEOUT_KEY;
 const CAP_KEY: &str = "query-result-cap";
 const CAP_UNLIMITED_KEY: &str = "query-result-cap-unlimited";
 const SUPPRESS_KEY: &str = "suppress-destructive-warning";
@@ -116,6 +117,19 @@ pub struct Text {
     pub arg: String,
 }
 
+impl crate::bridge::PanicError for Text {
+    fn panicked() -> Self {
+        Text::raw(<String as crate::bridge::PanicError>::panicked())
+    }
+}
+
+/// A panicked run: its error, nothing to page.
+impl crate::bridge::Recover for RunDone {
+    fn panicked() -> Self {
+        RunDone { outcome: Err(crate::bridge::PanicError::panicked()), page: None, total: None, elapsed_ms: 0, cap: 0 }
+    }
+}
+
 impl Text {
     fn key(k: &str) -> Text {
         Text { key: k.into(), arg: String::new() }
@@ -161,8 +175,13 @@ struct ResultSnapshot {
     page: usize,
     total: usize,
     capped: bool,
+    /// The run's rows when capped, and whether the 48 MB byte cap (not the row cap) stopped it.
+    cap_rows: usize,
+    cap_bytes: bool,
     /// The single source collection `(db, coll)` of the rows (0.6.0 provenance: editable results).
     provenance: Option<(String, String)>,
+    /// A pipeline that reshapes documents made the rows: read-only, with a notice.
+    reshaped: bool,
 }
 
 pub struct Tab {
@@ -175,6 +194,11 @@ pub struct Tab {
     view: View,
     running: bool,
     gen: u64,
+    /// The page fetch in flight (its sequence number) and whether a builder preview is loading.
+    page_loading: Option<u64>,
+    preview_loading: bool,
+    /// Cancel token of the tab's current run or page fetch (Stop and closing the tab set it).
+    cancel: Arc<AtomicBool>,
     console: Vec<ConsoleEntry>,
     expanded: HashSet<usize>,
     elapsed_ms: Option<u64>,
@@ -246,6 +270,8 @@ pub struct RunDone {
     pub page: Option<Result<Vec<RawDoc>, Text>>,
     pub total: Option<Result<u64, Text>>,
     pub elapsed_ms: u64,
+    /// The row cap the script ran with (0 = unlimited).
+    pub cap: u64,
 }
 
 #[derive(Default)]
@@ -295,6 +321,8 @@ pub type LogHook = Box<dyn Fn(&str, String, u64) + Send + Sync>;
 
 /// An open query tab as the workspace snapshot sees it: (session, database, editor text).
 pub type OpenQueryTab = (String, String, String);
+/// `(tab id, session, db, editor text version)` of an open query tab ([`QueryTabs::open_tab_versions`]).
+pub type QueryTabVersion = (u64, String, String, u64);
 
 pub struct QueryTabs {
     b: Bridge,
@@ -438,7 +466,7 @@ impl QueryTabs {
     // ---- prefs ------------------------------------------------------------------------------
 
     fn timeout_ms(&self) -> u64 {
-        self.prefs.get(TIMEOUT_KEY).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n > 0.0).map_or(30_000, |n| n as u64)
+        crate::controllers::collection_query::query_timeout_ms(self.prefs.get(TIMEOUT_KEY).as_deref())
     }
     fn cap(&self) -> u64 {
         self.prefs.get(CAP_KEY).and_then(|v| v.parse::<f64>().ok()).filter(|n| *n > 0.0).map_or(1000, |n| n as u64)
@@ -499,6 +527,9 @@ impl QueryTabs {
                 view: View::Grid,
                 running: false,
                 gen: 0,
+                page_loading: None,
+                preview_loading: false,
+                cancel: Arc::default(),
                 console: Vec::new(),
                 expanded: HashSet::new(),
                 elapsed_ms: None,
@@ -561,7 +592,13 @@ impl QueryTabs {
         let found = {
             let mut st = lock(&self.st);
             let before = st.tabs.len();
-            st.tabs.retain(|t| t.id != id);
+            // Its run (script, page, count) stops too.
+            st.tabs.retain(|t| {
+                if t.id == id {
+                    t.cancel.store(true, Ordering::Relaxed);
+                }
+                t.id != id
+            });
             if st.shown == Some(id) {
                 st.shown = None;
             }
@@ -582,6 +619,15 @@ impl QueryTabs {
             (st.tabs.iter().map(|t| (t.id, t.session.clone(), t.db.clone())).collect(), st.shown.and_then(|id| st.tabs.iter().position(|t| t.id == id)))
         };
         (tabs.into_iter().map(|(id, session, db)| (session, db, editor::text(id))).collect(), active)
+    }
+
+    /// What [`Self::open_tabs`] captures, with each text's version instead of the text: `(tab id,
+    /// session, db, version)` per tab and the shown one. Cheap: the workspace autosave compares it
+    /// to skip an unchanged snapshot. UI thread only.
+    pub fn open_tab_versions(&self) -> (Vec<QueryTabVersion>, Option<usize>) {
+        let st = lock(&self.st);
+        let tabs = st.tabs.iter().map(|t| (t.id, t.session.clone(), t.db.clone(), editor::version(t.id))).collect();
+        (tabs, st.shown.and_then(|id| st.tabs.iter().position(|t| t.id == id)))
     }
 
     /// The last open tab of `session` holding `script` (workspace restore finds the tab it reopened).
@@ -726,7 +772,7 @@ impl QueryTabs {
     }
 
     /// The database runs go to: the selected one of the session the strip shows (0.6.0 `currentDb`);
-    /// "" when none is selected (r425). Only without `Nav` (unit tests) the tab's own.
+    /// "" when none is selected. Only without `Nav` (unit tests) the tab's own.
     fn current_db(&self, id: u64) -> String {
         let nav_db = self.nav().map(|n| n.work_db(id));
         pick_db(nav_db, || self.with_tab(id, |t| t.db.clone()).unwrap_or_default())
@@ -903,15 +949,15 @@ impl QueryTabs {
 
     // ---- format ----------------------------------------------------------------------------
 
-    /// Editor menu "Format" (0.6.0 `CodeEditor.format`): the whole script through js-beautify
-    /// (ruling 301), applied as one undoable edit when it changed. The result is dropped when the
+    /// Editor menu "Format" (0.6.0 `CodeEditor.format`): the whole script through js-beautify,
+    /// applied as one undoable edit when it changed. The result is dropped when the
     /// text changed while it was being formatted, so typing is never overwritten.
     fn format(&self, id: u64) {
         let src = editor::text(id);
         let input = src.clone();
-        let work = async move { tokio::task::spawn_blocking(move || lumio_core::script::format::beautify(&input)).await };
+        let work = async move { tokio::task::spawn_blocking(move || lumio_core::script::format::beautify(&input)).await.ok() };
         self.b.run(work, move |_, r| {
-            if let Ok(Ok(formatted)) = r {
+            if let Some(Ok(formatted)) = r {
                 apply_format(id, &src, &formatted);
             }
         });
@@ -962,6 +1008,7 @@ impl QueryTabs {
         grid::show(ui, tab.map(|t| t.id));
         let Some(t) = tab else {
             // No tab shown: drop the last tab's result texts so they are not kept until the next one.
+            g.set_loading(false);
             g.set_value_text(Default::default());
             g.set_console(ModelRc::default());
             g.set_flow(ModelRc::default());
@@ -980,6 +1027,7 @@ impl QueryTabs {
         g.set_session_live(info.as_ref().is_some_and(|i| i.live));
         g.set_db_label(pick_db(nav_db, || t.db.clone()).into());
         g.set_running(t.running);
+        g.set_loading(t.page_loading.is_some() || t.preview_loading);
         g.set_has_selection(t.has_selection);
         g.set_can_builder(t.can_builder);
         g.set_mode(if t.builder_mode { "builder" } else { "script" }.into());
@@ -996,7 +1044,10 @@ impl QueryTabs {
         g.set_value_text(t.result.value_text.as_str().into());
         g.set_error(to_msg(&t.error));
         g.set_capped(t.result.capped);
-        g.set_cap(self.cap() as i32);
+        g.set_reshaped(t.result.reshaped);
+        // The cap that applied to this run: the rows it kept, and why it stopped.
+        g.set_cap(t.result.cap_rows as i32);
+        g.set_cap_bytes(t.result.cap_bytes);
         g.set_elapsed(t.elapsed_ms.map(|ms| format!("{ms} ms")).unwrap_or_default().into());
         g.set_stale(false);
         let paged = t.result.recipe.as_ref().is_some_and(|r| r.fixed_limit.is_none());

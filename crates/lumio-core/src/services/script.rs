@@ -17,7 +17,7 @@ pub async fn run_script(
     state: State<'_, AppState>,
 ) -> Result<ScriptOutcome, AppError> {
     let client = state.client(&session_id).await?;
-    let cancel = state.begin_cancel(&session_id, CancelScope::Interactive).await;
+    let cancel = state.begin_interactive(&session_id).await;
     let meta = state.meta(&session_id).await?;
     let read_only = meta.read_only;
     let environment = meta.environment.clone();
@@ -45,6 +45,8 @@ pub async fn run_script(
     .map_err(|e| AppError::Query(e.to_string()))?;
     Ok(outcome)
 }
+/// Cancels the session's interactive ops started outside a query-tab run (a run has its own token,
+/// `state::with_run_cancel`).
 pub async fn cancel_script(session_id: String, state: State<'_, AppState>) -> Result<(), AppError> {
     state.request_cancel(&session_id, CancelScope::Interactive).await;
     Ok(())

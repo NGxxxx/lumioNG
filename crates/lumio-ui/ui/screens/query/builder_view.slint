@@ -5,12 +5,13 @@ import { Button, LineEdit, ComboBox, TextEdit, CheckBox } from "std-widgets.slin
 import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
-import { LinkButton } from "../../widgets.slint";
+import { LinkButton, Icon, IconText, Icons } from "../../widgets.slint";
 import { SuggestInput } from "../../components/suggest_input.slint";
 import { QueryUi, StageRow, StageOption, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
 
 component CardButton inherits Rectangle {
-    in property <string> text;
+    // Vector icon (icons.slint).
+    in property <string> icon;
     in property <string> label;
     in property <bool> enabled: true;
     callback clicked();
@@ -21,18 +22,19 @@ component CardButton inherits Rectangle {
     in property <bool> danger;
     // `.ic`: 1.5rem, borderless, muted (`--fg` on hover, `--error` for the delete).
     width: 1.5 * Theme.rem;
-    height: 1.5 * Theme.rem;
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // As tall as its row; the 1.5rem square is centred on it, in line with the row's text.
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
+        height: 1.5 * Theme.rem;
+        y: (parent.height - self.height) / 2;
         border-radius: Theme.radius-sm;
         background: ta.has-hover && root.enabled ? Theme.menu-hover : transparent;
         opacity: root.enabled ? 1 : 0.55;
-        Text {
-            text: root.text;
-            font-size: Theme.font-size;
+        Icon {
+            commands: root.icon;
             color: ta.has-hover && root.enabled ? (root.danger ? Theme.error : Theme.fg) : Theme.muted;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
         }
     }
     ta := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
@@ -41,6 +43,8 @@ component CardButton inherits Rectangle {
 // `.btn` of the builder bar: 1.75rem, `--c-surface1` border on the panel, 0.75rem text.
 component BarBtn inherits Rectangle {
     in property <string> text;
+    // A chevron after the text (dropdown buttons).
+    in property <bool> caret;
     in property <bool> enabled: true;
     in property <bool> pressed-look;
     callback clicked();
@@ -49,14 +53,28 @@ component BarBtn inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     horizontal-stretch: 0;
-    min-width: t.preferred-width + 1.25 * Theme.rem;
+    min-width: t.preferred-width + 1.25 * Theme.rem + (root.caret ? 16px : 0);
     height: 1.75 * Theme.rem;
     border-width: 1px;
     border-color: root.pressed-look ? Theme.fg : Theme.surface1;
     border-radius: Theme.radius;
     background: (ta.has-hover && root.enabled) || root.pressed-look ? Theme.menu-hover : Theme.panel;
     opacity: root.enabled ? 1 : 0.55;
-    t := Text { text: root.text; color: Theme.fg; font-size: Theme.font-size * 12 / 13; horizontal-alignment: center; vertical-alignment: center; }
+    t := Text {
+        width: parent.width - (root.caret ? 16px : 0);
+        x: 0;
+        text: root.text;
+        color: Theme.fg;
+        font-size: Theme.font-size * 12 / 13;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.caret: Icon {
+        commands: Icons.chevron-down;
+        color: Theme.fg;
+        x: parent.width - 0.625 * Theme.rem - self.width;
+        y: (parent.height - self.height) / 2;
+    }
     ta := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
@@ -86,7 +104,7 @@ component StageSelect inherits Rectangle {
         overflow: elide;
         vertical-alignment: center;
     }
-    Text { x: parent.width - self.width - 0.5 * Theme.rem; text: "⌄"; color: Theme.muted; vertical-alignment: center; }
+    Icon { x: parent.width - self.width - 0.5 * Theme.rem; y: (parent.height - self.height) / 2; commands: Icons.chevron-down; color: Theme.muted; }
     TouchArea { mouse-cursor: pointer; clicked => { popup.show(); } }
     popup := PopupWindow {
         x: 0;
@@ -102,7 +120,7 @@ component StageSelect inherits Rectangle {
             drop-shadow-color: #0006;
             VerticalLayout {
                 padding: 0.25 * Theme.rem;
-                // At most 20rem tall, scrolled to the current stage (ruling 449).
+                // At most 20rem tall, scrolled to the current stage.
                 picker-scroll := Flickable {
                     height: min(picker-rows.preferred-height, 20 * Theme.rem);
                     content-height: picker-rows.preferred-height;
@@ -186,7 +204,7 @@ component MatchForm inherits VerticalLayout {
             accessible-label: @tr("chips_value" => "Value");
             edited(t) => { QueryUi.match-chip-edited(i, chip.field, chip.op, t); }
         }
-        CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.match-chip-remove(i); } }
+        CardButton { icon: Icons.close; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.match-chip-remove(i); } }
     }
     HorizontalLayout {
         alignment: start;
@@ -221,7 +239,7 @@ component StructForm inherits VerticalLayout {
             label: @tr("builder_group_by" => "Group by") + " " + (i + 1);
             edited(t) => { QueryUi.form-edit(i, "a", t); }
         }
-        if r.removable: CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+        if r.removable: CardButton { icon: Icons.close; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
     }
     if root.kind == "group" && !QueryUi.form-check: HorizontalLayout {
         padding-left: Theme.rem;
@@ -258,7 +276,7 @@ component StructForm inherits VerticalLayout {
             accessible-label: @tr("builder_as" => "as") + " " + (i + 1);
             edited(t) => { QueryUi.form-edit(i, "c", t); }
         }
-        CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+        CardButton { icon: Icons.close; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
     }
     if root.kind == "group": HorizontalLayout {
         padding-left: Theme.rem;
@@ -283,7 +301,7 @@ component StructForm inherits VerticalLayout {
             current-index: r.idx;
             selected => { QueryUi.form-edit(i, "idx", self.current-index); }
         }
-        if r.removable: CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+        if r.removable: CardButton { icon: Icons.close; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
     }
     if root.kind == "sort": HorizontalLayout {
         alignment: start;
@@ -325,8 +343,9 @@ component StructForm inherits VerticalLayout {
             accessible-label: @tr("builder_mode_expr" => "compute") + " " + (i + 1);
             edited(t) => { QueryUi.form-edit(i, "c", t); }
         }
-        if prow.mode < 2: Rectangle { horizontal-stretch: 1; }
-        CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+        // Every mode keeps one stretching child: hidden rows (other stage kinds) still cap the form's width.
+        if prow.mode != 2 && prow.mode != 3: Rectangle { horizontal-stretch: 1; }
+        CardButton { icon: Icons.close; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
     }
     if root.kind == "project" || root.kind == "addFields": HorizontalLayout {
         alignment: start;
@@ -371,7 +390,7 @@ component StructForm inherits VerticalLayout {
             label: @tr("builder_unset_fields" => "Remove fields") + " " + (i + 1);
             edited(t) => { QueryUi.form-edit(i, "a", t); }
         }
-        if r.removable: CardButton { text: "×"; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
+        if r.removable: CardButton { icon: Icons.close; label: @tr("builder_remove" => "Remove"); clicked => { QueryUi.form-remove(i); } }
     }
     if root.kind == "unset": HorizontalLayout {
         alignment: start;
@@ -494,20 +513,20 @@ component StageCard inherits Rectangle {
                 accessible-label: root.stage.count-error ? @tr("builder_count_error" => "Couldn't count") : self.text;
             }
             // 0.6.0 order: ↑ ↓ ◉ ⧉ ×; cut / copy / paste are ours (before ×).
-            CardButton { text: "↑"; label: @tr("builder_move_up" => "Move up"); enabled: root.index > 0; clicked => { QueryUi.stage-action(root.index, "up"); } }
-            CardButton { text: "↓"; label: @tr("builder_move_down" => "Move down"); enabled: root.index < root.count - 1; clicked => { QueryUi.stage-action(root.index, "down"); } }
+            CardButton { icon: Icons.arrow-up; label: @tr("builder_move_up" => "Move up"); enabled: root.index > 0; clicked => { QueryUi.stage-action(root.index, "up"); } }
+            CardButton { icon: Icons.arrow-down; label: @tr("builder_move_down" => "Move down"); enabled: root.index < root.count - 1; clicked => { QueryUi.stage-action(root.index, "down"); } }
             CardButton {
-                text: root.stage.enabled ? "◉" : "○";
+                icon: root.stage.enabled ? Icons.circle-dot : Icons.circle;
                 label: root.stage.enabled ? @tr("builder_disable" => "Disable stage") : @tr("builder_enable" => "Enable stage");
                 clicked => { QueryUi.stage-action(root.index, "toggle"); }
             }
-            CardButton { text: "⧉"; label: @tr("builder_duplicate" => "Duplicate stage"); clicked => { QueryUi.stage-action(root.index, "duplicate"); } }
-            CardButton { text: "✂"; label: @tr("query_tab_menu_cut" => "Cut"); clicked => { QueryUi.stage-action(root.index, "cut"); } }
-            CardButton { text: "⎘"; label: @tr("query_tab_menu_copy" => "Copy"); clicked => { QueryUi.stage-action(root.index, "copy"); } }
-            CardButton { text: "⇩"; label: @tr("query_tab_menu_paste" => "Paste"); enabled: QueryUi.has-stage-clipboard; clicked => { QueryUi.stage-action(root.index, "paste"); } }
-            CardButton { text: "×"; danger: true; label: @tr("builder_delete" => "Delete stage"); clicked => { QueryUi.stage-action(root.index, "delete"); } }
+            CardButton { icon: Icons.duplicate; label: @tr("builder_duplicate" => "Duplicate stage"); clicked => { QueryUi.stage-action(root.index, "duplicate"); } }
+            CardButton { icon: Icons.cut; label: @tr("query_tab_menu_cut" => "Cut"); clicked => { QueryUi.stage-action(root.index, "cut"); } }
+            CardButton { icon: Icons.copy; label: @tr("query_tab_menu_copy" => "Copy"); clicked => { QueryUi.stage-action(root.index, "copy"); } }
+            CardButton { icon: Icons.paste; label: @tr("query_tab_menu_paste" => "Paste"); enabled: QueryUi.has-stage-clipboard; clicked => { QueryUi.stage-action(root.index, "paste"); } }
+            CardButton { icon: Icons.close; danger: true; label: @tr("builder_delete" => "Delete stage"); clicked => { QueryUi.stage-action(root.index, "delete"); } }
         }
-        if root.stage.warning.key != "": Text { text: "⚠ " + Messages.text(root.stage.warning); color: Theme.warn-fg; font-size: Theme.font-size * 11 / 13; wrap: word-wrap; }
+        if root.stage.warning.key != "": IconText { icon: Icons.warning; text: Messages.text(root.stage.warning); color: Theme.warn-fg; font-size: Theme.font-size * 11 / 13; wrap: true; }
         // `.body-top`: the picker and "Edit as JSON" / "Edit with form", under a rule.
         if root.selected: Rectangle { height: 1px; background: Theme.border; }
         if root.selected: HorizontalLayout {
@@ -578,7 +597,8 @@ export component BuilderPanel inherits Rectangle {
                 clicked => { QueryUi.stage-add(QueryUi.stage-options[root.add-pick].name); }
             }
             tpl-btn := BarBtn {
-                text: @tr("builder_templates" => "Templates") + " ▾";
+                text: @tr("builder_templates" => "Templates");
+                caret: true;
                 clicked => { tpl-popup.show(); }
             }
             BarBtn { text: @tr("builder_explain" => "Explain"); clicked => { QueryUi.explain(); } }

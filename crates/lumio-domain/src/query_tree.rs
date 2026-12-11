@@ -28,7 +28,7 @@ pub struct FolderOption {
 }
 
 /// `Intl.Collator(undefined, { sensitivity: "base" })` stand-in: case-insensitive; equal names
-/// keep their input order (stable sort). ASSUMPTION: accents are not folded (ICU would).
+/// keep their input order (stable sort). Assumption: accents are not folded (ICU would).
 fn base_compare(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase())
 }

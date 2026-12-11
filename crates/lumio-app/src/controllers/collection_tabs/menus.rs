@@ -112,6 +112,7 @@ impl CollectionTabs {
             let at = rows.iter().position(|r| r.id == "watch_doc").map_or(1, |i| i + 1);
             rows.insert(at, menu_row(msg("context_menu_expand_full_depth", &[]), "expand_full", true));
         }
+        crate::controllers::grid_menu::gate_writes(&mut rows, self.tab_read_only(id));
         let cell = path.as_deref().zip(doc.as_ref()).and_then(|(p, d)| get_by_path(d, p).cloned());
         self.show_menu(MenuCtx { tab: id, view, row: Some(row), path, cell }, rows, x, y);
     }
@@ -274,7 +275,7 @@ impl CollectionTabs {
     /// The toolbar's "More actions" menu (0.6.0 Toolbar overflow + the sidebar's collection items).
     pub(super) fn open_more(&self, id: u64, x: f32, y: f32) {
         let linked = self.links.get().is_some();
-        let rows = vec![
+        let mut rows = vec![
             menu_row(msg("menu_new_document", &[]), "new_doc", linked),
             menu_row(msg("bulk_dialog_title_update_filter", &[]), "update_filter", linked),
             menu_row(msg("bulk_dialog_title_delete_filter", &[]), "delete_filter", linked),
@@ -288,6 +289,13 @@ impl CollectionTabs {
             menu_row(msg("export_wizard_columns", &[]), "columns", true),
             menu_row(msg("cmd_reset_layout", &[]), "reset_layout", true),
         ];
+        crate::controllers::grid_menu::gate_writes(&mut rows, self.tab_read_only(id));
         self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None, cell: None }, rows, x, y);
+    }
+
+    /// The tab's session refuses writes.
+    fn tab_read_only(&self, id: u64) -> bool {
+        let session = lock(&self.st).tab(id).map(|t| t.session.clone());
+        session.is_some_and(|s| self.session_read_only(&s))
     }
 }

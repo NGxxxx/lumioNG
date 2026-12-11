@@ -817,7 +817,7 @@ impl Host {
                 ("replicaSet", name.clone(), String::new(), rows)
             }
             Some(Topo::Mongos(shards, bal)) => {
-                let rows = shards.iter().map(|s| row(vec![s.id.clone(), s.host.clone(), if s.draining { "✓".into() } else { "—".into() }], false, false, false)).collect();
+                let rows = shards.iter().map(|s| row(vec![s.id.clone(), s.host.clone(), if s.draining { "●".into() } else { "—".into() }], false, false, false)).collect();
                 let mode = bal.as_ref().map(|b| b.mode.clone().unwrap_or_else(|| "—".into())).unwrap_or_default();
                 ("mongos", String::new(), mode, rows)
             }

@@ -1,7 +1,7 @@
 //! Running a query tab's script: confirm gates, the run on the runtime, applying the outcome,
 //! history, cancel and result paging.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -9,7 +9,7 @@ use lumio_core::bson_json::RawDoc;
 use lumio_core::query_library::QueryNode;
 use lumio_core::script::outcome::ConsoleEntry;
 use lumio_core::services::{query, script};
-use lumio_core::state::AppState;
+use lumio_core::state::{with_run_cancel, AppState};
 use lumio_core::{Core, Sink};
 use lumio_domain::confirm_policy::{can_suppress, DestructiveOp};
 use lumio_domain::environment::Environment;
@@ -146,6 +146,7 @@ impl QueryTabs {
             return self.refresh();
         }
         let Some(gen) = self.begin_run(id) else { return };
+        let Some(token) = self.with_tab(id, |t| t.cancel.clone()) else { return };
         let (core, timeout) = (self.b.core.clone(), self.timeout_ms());
         let cap = if self.cap_unlimited() { 0 } else { self.cap() };
         // Printed lines: buffered on the script thread, appended on the UI thread at most once per
@@ -175,7 +176,8 @@ impl QueryTabs {
         };
         let (db, script) = (db.to_string(), script.to_string());
         let me = self.clone();
-        self.b.run(run_job(core, session.clone(), db.clone(), script.clone(), timeout, cap, confirmed, sink), move |ui, done| {
+        let work = with_run_cancel(token, run_job(core, session.clone(), db.clone(), script.clone(), timeout, cap, confirmed, sink));
+        self.b.run(work, move |ui, done| {
             // 0.6.0 logged a run once the script came back (not when it failed to run at all).
             if done.outcome.is_ok() {
                 me.log_run(&session, &script, done.elapsed_ms);
@@ -189,6 +191,9 @@ impl QueryTabs {
         let gen = self.with_tab(id, |t| {
             t.gen += 1;
             t.running = true;
+            t.page_loading = None;
+            t.preview_loading = false;
+            t.cancel = Arc::default();
             t.error = None;
             t.console.clear();
             t.expanded.clear();
@@ -229,7 +234,12 @@ impl QueryTabs {
                     t.explain.dirty = false;
                     t.result.mode = Some(r.mode);
                     t.result.capped = r.capped;
+                    t.result.cap_bytes = r.capped && cap_was_bytes(&r.shown, done.cap);
+                    if let Shown::Rows(rows) = &r.shown {
+                        t.result.cap_rows = rows.len();
+                    }
                     t.result.provenance = o.provenance.as_ref().map(|p| (p.db.clone(), p.coll.clone()));
+                    t.result.reshaped = o.reshaped;
                     match r.shown {
                         Shown::Rows(rows) => {
                             t.result.total = rows.len();
@@ -317,30 +327,38 @@ impl QueryTabs {
         );
     }
 
+    /// Stop: cancels the shown tab's run only (its own token), not other tabs or collection loads.
     pub(super) fn cancel(self: &Arc<Self>) {
         let Some(id) = self.active_id() else { return };
-        let Some(session) = self.with_tab(id, |t| t.session.clone()) else { return };
-        let core = self.b.core.clone();
-        self.b.run(async move { script::cancel_script(session, core.state::<AppState>()).await }, |_, _| {});
+        self.with_tab(id, |t| t.cancel.store(true, Ordering::Relaxed));
     }
 
     // ---- paging ----------------------------------------------------------------------------
 
     pub(super) fn page_to(self: &Arc<Self>, page: usize) {
         let Some(id) = self.active_id() else { return };
-        let Some((session, recipe, pages, gen)) = self.with_tab(id, |t| {
+        let Some((session, recipe, pages, gen, token)) = self.with_tab(id, |t| {
             let pages = page_count(t.result.total, PAGE_SIZE);
-            (t.session.clone(), t.result.recipe.clone(), pages, t.gen)
+            if !t.running {
+                t.cancel = Arc::default();
+            }
+            (t.session.clone(), t.result.recipe.clone(), pages, t.gen, t.cancel.clone())
         }) else {
             return;
         };
         let Some(recipe) = recipe.filter(|r| r.fixed_limit.is_none()) else { return };
         let page = clamp_page(page as f64, pages);
+        let seq = PAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        self.with_tab(id, |t| t.page_loading = Some(seq));
+        self.refresh();
         let (core, timeout) = (self.b.core.clone(), self.timeout_ms());
         let me = self.clone();
-        self.b.run(fetch_page(core, session, recipe.clone(), page, timeout), move |_, res| {
+        self.b.run(with_run_cancel(token, fetch_page(core, session, recipe.clone(), page, timeout)), move |_, res| {
             let mut rows_for_grid = None;
             me.with_tab(id, |t| {
+                if t.page_loading == Some(seq) {
+                    t.page_loading = None;
+                }
                 if t.gen != gen {
                     return;
                 }
@@ -362,6 +380,9 @@ impl QueryTabs {
     }
 }
 
+/// Numbers the page fetches, so only the newest one clears the tab's loading bar.
+static PAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+
 /// The runtime half of a run: the script, then (for a pure cursor) its first page and count.
 #[allow(clippy::too_many_arguments)]
 async fn run_job(core: Core, session: String, db: String, script_text: String, timeout: u64, cap: u64, confirmed: bool, sink: Sink<ConsoleEntry>) -> RunDone {
@@ -378,7 +399,7 @@ async fn run_job(core: Core, session: String, db: String, script_text: String, t
             page = Some(fetch_page(core, session, r, 1, timeout).await);
         }
     }
-    RunDone { outcome, page, total, elapsed_ms: started.elapsed().as_millis() as u64 }
+    RunDone { outcome, page, total, elapsed_ms: started.elapsed().as_millis() as u64, cap }
 }
 
 /// One page of a paged result (`fetchPagedPage`): a fixed `.limit(n)` is fetched whole.
@@ -403,4 +424,27 @@ async fn count(core: Core, session: String, r: Recipe, timeout: u64) -> Result<u
         query::count_documents(session, r.db, r.coll, Some(r.query), Some(timeout), core.state::<AppState>()).await
     };
     res.map_err(|e| Text::of_error(&e))
+}
+
+/// A capped result stopped at the 48 MB byte cap rather than at the row cap (`cap` 0 = unlimited):
+/// fewer rows than the cap came back.
+fn cap_was_bytes(shown: &Shown, cap: u64) -> bool {
+    match shown {
+        Shown::Rows(rows) => cap == 0 || (rows.len() as u64) < cap,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_byte_cap_is_told_apart_from_the_row_cap() {
+        let rows = |n: usize| Shown::Rows(vec!["{}".to_string(); n]);
+        assert!(!cap_was_bytes(&rows(1000), 1000), "stopped at the row cap");
+        assert!(cap_was_bytes(&rows(812), 1000), "fewer rows than the cap: the 48 MB cap");
+        assert!(cap_was_bytes(&rows(5000), 0), "unlimited rows: only the byte cap applies");
+        assert!(!cap_was_bytes(&Shown::Nothing, 1000));
+    }
 }

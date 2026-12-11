@@ -1,5 +1,5 @@
 //! Sort editor and fields chooser popovers of the collection toolbar (0.6.0 CollectionToolbar
-//! "Sort ▾" / "Fields ▾" dropdowns, ruling 225). A sort change reloads at once (0.6.0
+//! "Sort ▾" / "Fields ▾" dropdowns). A sort change reloads at once (0.6.0
 //! `addSort` / `toggleSortDirAt` / `moveSort` / `removeSort` / `clearSort`); the fields chooser
 //! edits a draft of the hidden columns that Apply turns into the server-side projection
 //! (0.6.0 `applyProjection`; `_id` stays locked).
@@ -14,7 +14,7 @@ use crate::bridge::lock;
 use crate::controllers::grid_bridge::{self as gb, View};
 use crate::controllers::grid_layout::{SavedLayout, LAYOUT_KEY};
 use crate::msg::{msg, raw};
-use crate::{AppWindow, CollUi, FieldChoice, SortKeyRow};
+use crate::{AppWindow, CollUi, FieldChoice, GridMenuRow, SortKeyRow};
 
 /// Most columns listed in the column chooser menu (the popup does not scroll).
 const CHOOSER_MAX: usize = 40;
@@ -157,14 +157,14 @@ impl CollectionTabs {
         out
     }
 
-    /// Column chooser: one row per column (✓ = shown); a click toggles it and reopens the menu.
+    /// Column chooser: one row per column (checked = shown); a click toggles it and reopens the menu.
     pub(super) fn open_columns(&self, id: u64, x: f32, y: f32) {
         let mut rows = vec![menu_heading(msg("export_wizard_columns", &[]))];
         rows.extend(
             self.chooser_columns(id)
                 .iter()
                 .enumerate()
-                .map(|(i, (p, hidden))| menu_row(raw(format!("{} {p}", if *hidden { "  " } else { "✓" })), &format!("col:{i}"), p != "_id")),
+                .map(|(i, (p, hidden))| GridMenuRow { check: if *hidden { 1 } else { 2 }, ..menu_row(raw(p.clone()), &format!("col:{i}"), p != "_id") }),
         );
         rows.push(menu_row(msg("cmd_reset_layout", &[]), "reset_layout", true));
         self.show_menu(MenuCtx { tab: id, view: View::Table, row: None, path: None, cell: None }, rows, x, y);

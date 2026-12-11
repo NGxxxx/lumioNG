@@ -53,6 +53,17 @@ pub enum CancelScope {
     Job,
 }
 
+tokio::task_local! {
+    /// The cancel token of one query-tab run (see [`with_run_cancel`]).
+    static RUN_CANCEL: Arc<AtomicBool>;
+}
+
+/// Runs `fut` with its own cancel token: the interactive queries and scripts it starts poll `cancel`
+/// instead of the session's shared flag, so Stop (or closing the tab) cancels this run only.
+pub async fn with_run_cancel<F: std::future::Future>(cancel: Arc<AtomicBool>, fut: F) -> F::Output {
+    RUN_CANCEL.scope(cancel, fut).await
+}
+
 #[derive(Default)]
 pub struct AppState {
     pub sessions: Mutex<HashMap<String, Session>>,
@@ -191,6 +202,15 @@ impl AppState {
         self.cancel_flag(session_id, scope).await.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// The flag an interactive op polls: the enclosing run's own token ([`with_run_cancel`], never
+    /// reset), else the session's flag, freshly reset.
+    pub async fn begin_interactive(&self, session_id: &str) -> Arc<AtomicBool> {
+        match RUN_CANCEL.try_with(Arc::clone) {
+            Ok(token) => token,
+            Err(_) => self.begin_cancel(session_id, CancelScope::Interactive).await,
+        }
+    }
+
     /// Fetches the session's cancel flag and resets it to `false`, ready for a new cancellable op.
     pub async fn begin_cancel(&self, session_id: &str, scope: CancelScope) -> Arc<AtomicBool> {
         let flag = self.cancel_flag(session_id, scope).await;
@@ -310,6 +330,19 @@ mod tests {
         state.request_cancel("s1", CancelScope::Interactive).await;
         let flag = state.begin_cancel("s1", CancelScope::Interactive).await;
         assert!(!flag.load(std::sync::atomic::Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn a_run_token_is_used_inside_its_scope_and_never_reset() {
+        let state = AppState::default();
+        let token = Arc::new(AtomicBool::new(true));
+        let inside = with_run_cancel(token.clone(), state.begin_interactive("s1")).await;
+        assert!(Arc::ptr_eq(&inside, &token));
+        assert!(inside.load(std::sync::atomic::Ordering::Relaxed), "a Stop that came first is kept");
+        // Outside a run: the session flag, reset; a run's token never touches it.
+        state.request_cancel("s1", CancelScope::Interactive).await;
+        let session = state.begin_interactive("s1").await;
+        assert!(!Arc::ptr_eq(&session, &token) && !session.load(std::sync::atomic::Ordering::Relaxed));
     }
 
     #[tokio::test]

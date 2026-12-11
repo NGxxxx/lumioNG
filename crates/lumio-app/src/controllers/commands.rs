@@ -27,9 +27,9 @@ use crate::msg::msg;
 use crate::{AppWindow, CollUi, ConnUi, Msg, NavUi, QueryUi, ServerUi, ShellUi, ToolbarItem};
 
 /// Commands the root key handler dispatches (General + Navigation groups of the shortcut sheet).
-/// Not here: Mod+T, Mod+K, F1 (menu `@keys`), Mod+S (the root key handler / document form, ruling 122),
-/// Mod+Z (collection tabs, ruling 105), Escape (Stop: every popup and field uses Escape), "?".
-/// `grid.focusFilter` (Mod+F) runs only while a collection tab is shown (ruling 227): elsewhere the
+/// Not here: Mod+T, Mod+K, F1 (menu `@keys`), Mod+S (the root key handler / document form),
+/// Mod+Z (collection tabs), Escape (Stop: every popup and field uses Escape), "?".
+/// `grid.focusFilter` (Mod+F) runs only while a collection tab is shown: elsewhere the
 /// key goes on to the focused widget (the query editor's search, the result grid's quick search).
 pub const GLOBAL_KEYS: [&str; 18] = [
     "file.refresh",
@@ -161,7 +161,7 @@ pub fn toolbar_label(id: &str) -> &'static str {
 }
 
 /// The header entries of `view` split into (icons, primary, ⋯ menu). `grid.focusFilter` ("Find") runs
-/// the Mod+F handler: the collection tab's quick search takes focus (ruling 300).
+/// the Mod+F handler: the collection tab's quick search takes focus.
 pub fn toolbar_parts(view: ViewKey) -> (Vec<&'static str>, Option<&'static str>, Vec<&'static str>) {
     let (mut icons, mut primary, mut more) = (Vec::new(), None, Vec::new());
     for e in toolbar_for(view) {
@@ -560,7 +560,7 @@ impl Commands {
             "tools.importSettings" => self.settings.import_settings(),
             "edit.undo" => self.tabs.command("undo"),
             "grid.focusFilter" => self.tabs.focus_search(),
-            // Palette entries for the host page's sections and Compare (Slint additions, ruling 34).
+            // Palette entries for the host page's sections and Compare (Slint additions).
             "server.ops" | "server.users" | "server.roles" => {
                 let Some(s) = &active else {
                     ui.global::<ConnUi>().set_manager_open(true);

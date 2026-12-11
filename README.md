@@ -12,16 +12,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/NGxxxx/lumioNG/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://github.com/LumioNGApp/lumioNG/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://lumiong.app">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/MCP.md">AI / MCP guide</a> ·
   <a href="#faq">FAQ</a> ·
-  <a href="https://github.com/NGxxxx/lumioNG/issues">Report a bug</a> ·
+  <a href="https://github.com/LumioNGApp/lumioNG/issues">Report a bug</a> ·
   <a href="#support-development">Support ♥</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/NGxxxx/lumioNG/releases/latest"><img src="https://img.shields.io/github/v/release/NGxxxx/lumioNG?label=download&color=2ea44f" alt="Latest release"></a>  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
+  <a href="https://github.com/LumioNGApp/lumioNG/releases/latest"><img src="https://img.shields.io/github/v/release/LumioNGApp/lumioNG?label=download&color=2ea44f" alt="Latest release"></a>  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555.svg" alt="Platforms: Windows, macOS, Linux">
   <img src="https://img.shields.io/badge/MongoDB-4.2%2B-47A248.svg" alt="MongoDB 4.2+"></p>
 
@@ -42,7 +43,7 @@ MongoDB Compass, Studio 3T, NoSQLBooster and Robo 3T.
 
 > [!NOTE]
 > **LumioNG is in early development.** Some features may have bugs or not work in every setup yet. Your feedback shapes what gets fixed first — please
-> [open an issue](https://github.com/NGxxxx/lumioNG/issues) when something breaks or feels wrong,
+> [open an issue](https://github.com/LumioNGApp/lumioNG/issues) when something breaks or feels wrong,
 > or suggest what you would like to see.
 
 ## Why LumioNG
@@ -51,7 +52,7 @@ MongoDB Compass, Studio 3T, NoSQLBooster and Robo 3T.
   a visual aggregation builder, schema analysis, collection compare and sync, SQL import/export,
   live monitoring, an audit log — are all included, with no Pro tier, no trial and no feature limits.
 - **Light and fast.** Pure Rust with a native [Slint](https://slint.dev) UI: no webview, no bundled
-  Chromium, no JVM, a single small executable. The grid virtualizes rows *and* columns, so result sets with
+  Chromium, no JVM, a single executable. The grid virtualizes rows *and* columns, so result sets with
   tens of thousands of documents still scroll smoothly.
 - **Table-first.** Documents read like a spreadsheet: typed columns, nested fields flattened to the
   depth you choose, inline editing and filter chips you type like `status:paid total>2500`.
@@ -65,14 +66,14 @@ MongoDB Compass, Studio 3T, NoSQLBooster and Robo 3T.
 
 ## Download
 
-Get the latest version from the **[Releases page](https://github.com/NGxxxx/lumioNG/releases/latest)**.
+Get the latest version from the **[Releases page](https://github.com/LumioNGApp/lumioNG/releases/latest)**.
 Every release has an installer and a portable (no-install) build for each platform:
 
 | Platform | Installer | Portable |
 |---|---|---|
 | **Windows 10 / 11** (x64) | `.exe` (setup) or `.msi` | `.zip` — unzip and run `LumioNG.exe` |
 | **macOS** (Apple Silicon and Intel) | `.dmg` | `.app.zip` |
-| **Linux** (x64) | `.deb` (Debian, Ubuntu, Mint) · `.rpm` (Fedora, RHEL, openSUSE) | `.AppImage` |
+| **Linux** (x64) | `.deb` (Debian, Ubuntu, Mint); other distributions use the AppImage | `.AppImage` |
 
 The builds are not code-signed yet. On Windows, choose **More info → Run anyway** in SmartScreen.
 On macOS, right-click the app and choose **Open** the first time (or run
@@ -101,8 +102,8 @@ update, replace and delete as it happens, with a field-level diff and each docum
 The **Queries** view tails the profiler: how long each query took, the plan it used
 (`IXSCAN` / `COLLSCAN`), documents read versus returned, and the full command.
 
-<p align="center"><img src="docs/assets/screenshots/watch.png" alt="MongoDB change stream viewer showing inserts and updates with a field-level diff" width="900"></p>
-<p align="center"><img src="docs/assets/screenshots/profiler.png" alt="MongoDB query profiler highlighting a COLLSCAN that read 201 documents to return 20" width="900"></p>
+<p align="center"><img src="docs/assets/screenshots/watch.png" alt="MongoDB change stream viewer showing live inserts and updates and the selected document" width="900"></p>
+<p align="center"><img src="docs/assets/screenshots/profiler.png" alt="MongoDB query profiler highlighting a COLLSCAN that read 261 documents to return 20" width="900"></p>
 
 ### Visual aggregation pipeline builder
 
@@ -140,7 +141,7 @@ every tool call as it happens. See the [MCP guide](docs/MCP.md).
 | **Schema & indexes** | Sampled schema with types and presence, database relationship diagram with inferred references, visual `$jsonSchema` validator editor, index management with usage stats and an index advisor for slow queries |
 | **Import / export** | JSON, JSONL, CSV, BSON and SQL, streamed with progress and cancel; import several files or a whole folder (e.g. a mongodump database directory) in one go |
 | **Compare & sync** | Diff two collections (even across clusters) by key and sync one into the other, with a dry run first |
-| **GridFS** | Browse buckets, preview images, text and PDFs, download files |
+| **GridFS** | Browse buckets, preview images and text, download any file |
 | **Security** | Hash-chained audit log of writes, client-side field level encryption (opt-in build), master-password vault, redacted diagnostics export |
 | **MongoDB Atlas** | Browse projects and clusters with a service account; manage Atlas Search and Vector Search indexes |
 | **Admin** | Create / rename / duplicate / truncate / drop, users and roles, replica-set and sharding status, current operations |
@@ -174,7 +175,7 @@ assistants, in a lightweight native app.
 LumioNG is in early development. Core browsing, querying and editing are the most tested; newer or
 less common features (some auth methods, Atlas, CSFLE, compare and sync) have had less real-world
 testing. Back up important data before bulk writes, use read-only connections for production, and
-please [report anything that breaks](https://github.com/NGxxxx/lumioNG/issues).
+please [report anything that breaks](https://github.com/LumioNGApp/lumioNG/issues).
 
 **Can I use it with AI assistants like Claude or Cursor?**
 Yes, through the built-in MCP server. Access is per connection, read-only by default and never
@@ -272,7 +273,7 @@ Donations never unlock features: everyone gets the same app.
 
 ## Contact
 
-- Bugs and feature requests: [GitHub issues](https://github.com/NGxxxx/lumioNG/issues)
+- Bugs and feature requests: [GitHub issues](https://github.com/LumioNGApp/lumioNG/issues)
 - Security vulnerabilities: see [SECURITY.md](SECURITY.md)
 - Everything else: [ngx.giang@proton.me](mailto:ngx.giang@proton.me)
 

@@ -1,7 +1,7 @@
 //! JSON view glue for `DataJson`: one block per document, pretty Canonical ExtJSON built only for
 //! the blocks the ListView instantiates.
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use lumio_domain::doc::Doc;
@@ -17,22 +17,76 @@ use crate::types::{EventData, EventKind, GridEvent, JsonRowData, StateData};
 /// (one Slint `Text` per block: a 50k-line document would be a huge single text layout).
 pub const MAX_BLOCK_LINES: usize = 400;
 
-/// Pretty JSON of `doc`, cut to `max_lines`; returns `(text, shown line count)`.
+/// Pretty JSON of `doc`, cut to `max_lines`; returns `(text, shown line count)`. Only the shown
+/// lines are formatted; `total` gives the document's whole line count when it is cut.
 pub fn block_text(doc: &Doc, max_lines: usize) -> (String, usize) {
-    let full = serde_json::to_string_pretty(doc).unwrap_or_default();
-    let total = full.lines().count();
-    if total <= max_lines {
-        return (full, total);
+    block_text_with(doc, max_lines, || pretty_line_count(doc))
+}
+
+fn block_text_with(doc: &Doc, max_lines: usize, total: impl FnOnce() -> usize) -> (String, usize) {
+    let mut w = LineCapped { out: Vec::new(), lines: 1, max: max_lines.max(1), cut: false };
+    let _ = serde_json::to_writer_pretty(&mut w, doc);
+    let text = String::from_utf8(w.out).unwrap_or_default();
+    if !w.cut {
+        return (text, w.lines);
     }
-    let mut out: String = full.lines().take(max_lines).collect::<Vec<_>>().join("\n");
-    out.push_str(&format!("\n… {} more lines", total - max_lines));
-    (out, max_lines + 1)
+    let mut out = text;
+    out.push_str(&format!("\n… {} more lines", total().saturating_sub(w.max)));
+    (out, w.max + 1)
+}
+
+/// Collects pretty JSON up to (not including) the newline that would start line `max + 1`, then
+/// fails the write so the serializer stops.
+struct LineCapped {
+    out: Vec<u8>,
+    lines: usize,
+    max: usize,
+    cut: bool,
+}
+
+impl std::io::Write for LineCapped {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        for (i, b) in buf.iter().enumerate() {
+            if *b == b'\n' {
+                if self.lines == self.max {
+                    self.out.extend_from_slice(&buf[..i]);
+                    self.cut = true;
+                    return Err(std::io::Error::other("line cap"));
+                }
+                self.lines += 1;
+            }
+        }
+        self.out.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Lines `serde_json::to_string_pretty(doc)` would have, without formatting it (strings never hold
+/// a raw newline: it is escaped).
+pub fn pretty_line_count(doc: &Doc) -> usize {
+    fn lines(v: &serde_json::Value) -> usize {
+        match v {
+            serde_json::Value::Object(m) if !m.is_empty() => 2 + m.values().map(lines).sum::<usize>(),
+            serde_json::Value::Array(a) if !a.is_empty() => 2 + a.iter().map(lines).sum::<usize>(),
+            _ => 1,
+        }
+    }
+    if doc.is_empty() {
+        1
+    } else {
+        2 + doc.values().map(lines).sum::<usize>()
+    }
 }
 
 #[derive(Default)]
 pub struct JsonCore {
     store: Rc<DocStore>,
     pub rows: RowNav,
+    /// Whole line counts of the cut documents of this store, by row (counted once per document).
+    totals: RefCell<HashMap<usize, usize>>,
 }
 
 impl JsonCore {
@@ -42,7 +96,7 @@ impl JsonCore {
 
     pub fn row(&self, i: usize) -> Option<JsonRowData> {
         let doc = self.store.get(i)?;
-        let (text, lines) = block_text(&doc, MAX_BLOCK_LINES);
+        let (text, lines) = block_text_with(&doc, MAX_BLOCK_LINES, || *self.totals.borrow_mut().entry(i).or_insert_with(|| pretty_line_count(&doc)));
         Some((i as i32, lines as i32, SharedString::from(text)))
     }
 }
@@ -100,6 +154,7 @@ impl DataJsonGrid {
         {
             let mut c = self.core.borrow_mut();
             c.store = store;
+            c.totals.get_mut().clear();
             c.rows.nav = NavState::default();
             c.rows.request_scroll(0.0, 0.0);
         }
@@ -221,6 +276,37 @@ mod tests {
         let (t, n) = block_text(&d, 3);
         assert_eq!(n, 4);
         assert!(t.ends_with("… 4 more lines"), "{t}");
+    }
+
+    #[test]
+    fn cut_blocks_match_the_full_pretty_text() {
+        let d = json!({"a": {"b": [1, {"c": "x\ny"}, []], "e": {}}, "f": [[1, 2], {"g": null}], "h": "z"}).as_object().unwrap().clone();
+        let full = serde_json::to_string_pretty(&d).unwrap();
+        let total = full.lines().count();
+        assert_eq!(pretty_line_count(&d), total);
+        assert_eq!(pretty_line_count(&Doc::new()), 1);
+        assert_eq!(block_text(&d, total), (full.clone(), total), "a block that fits is the whole text");
+        for max in 1..total {
+            let (t, n) = block_text(&d, max);
+            let head: Vec<&str> = full.lines().take(max).collect();
+            assert_eq!(t, format!("{}\n… {} more lines", head.join("\n"), total - max), "max {max}");
+            assert_eq!(n, max + 1);
+        }
+    }
+
+    #[test]
+    fn the_whole_line_count_is_taken_once_per_document() {
+        let big = json!({"a": (0..1000).collect::<Vec<_>>()}).as_object().unwrap().clone();
+        let g = DataJsonGrid::new();
+        g.set_docs(Rc::new(vec![big.clone(), big]));
+        let rows = g.rows_model();
+        let first = rows.row_data(0).unwrap();
+        assert_eq!(first.1 as usize, MAX_BLOCK_LINES + 1);
+        assert!(first.2.ends_with(&format!("… {} more lines", 1004 - MAX_BLOCK_LINES)));
+        assert_eq!(rows.row_data(0), Some(first), "drawn again: same block");
+        assert_eq!(g.core().totals.borrow().len(), 1, "only the drawn document is counted");
+        g.set_docs(Rc::new(Vec::new()));
+        assert!(g.core().totals.borrow().is_empty(), "a new page forgets the counts");
     }
 
     #[test]

@@ -17,13 +17,13 @@ type Handler = Box<dyn Fn(&str)>;
 
 /// A clickable menu row with action `id`.
 pub fn menu_row(label: crate::Msg, id: &str, enabled: bool) -> GridMenuRow {
-    GridMenuRow { label, id: id.into(), enabled, heading: false, pin: 0, sub: false, child: false }
+    GridMenuRow { label, id: id.into(), enabled, heading: false, pin: 0, sub: false, child: false, check: 0 }
 }
 
 /// A parent row `label` (▸) with its submenu `children` (0.6.0 `children`); the children keep their
 /// action ids.
 pub fn menu_sub(label: crate::Msg, children: Vec<GridMenuRow>) -> Vec<GridMenuRow> {
-    let parent = GridMenuRow { label, id: slint::SharedString::new(), enabled: true, heading: false, pin: 0, sub: true, child: false };
+    let parent = GridMenuRow { label, id: slint::SharedString::new(), enabled: true, heading: false, pin: 0, sub: true, child: false, check: 0 };
     std::iter::once(parent).chain(children.into_iter().map(|c| GridMenuRow { child: true, ..c })).collect()
 }
 
@@ -80,7 +80,31 @@ pub fn rows_with_children(ui: &AppWindow) -> Vec<GridMenuRow> {
 /// A section heading; with an empty label (`Msg::default()`) only the divider line. Every heading
 /// after the first row draws a divider above it.
 pub fn menu_heading(label: crate::Msg) -> GridMenuRow {
-    GridMenuRow { label, id: slint::SharedString::new(), enabled: false, heading: true, pin: 0, sub: false, child: false }
+    GridMenuRow { label, id: slint::SharedString::new(), enabled: false, heading: true, pin: 0, sub: false, child: false, check: 0 }
+}
+
+/// Row ids of every app context menu that write to the server (grid, "More actions", query results,
+/// sidebar).
+const WRITE_ACTIONS: &[&str] = &[
+    "edit", "new_doc", "duplicate", "update_sel", "update_filter", "delete", "delete_filter", "import",
+    "docs:new-db", "docs:new-coll", "docs:import", "docs:drop-db", "docs:insert", "docs:update-many",
+    "docs:rename", "docs:duplicate", "docs:delete-many", "docs:truncate", "docs:drop-coll",
+];
+
+/// On a read-only session: disables the write rows and, when there was one, heads the menu with
+/// the reason ("This connection is read-only"). Nothing changes otherwise.
+pub fn gate_writes(rows: &mut Vec<GridMenuRow>, read_only: bool) {
+    if !read_only {
+        return;
+    }
+    let mut any = false;
+    for r in rows.iter_mut().filter(|r| !r.heading && WRITE_ACTIONS.contains(&r.id.as_str())) {
+        r.enabled = false;
+        any = true;
+    }
+    if any {
+        rows.insert(0, menu_heading(crate::msg::msg("watch_q_readonly_title", &[])));
+    }
 }
 
 /// Keyboard step of the menu highlight (`CollUi.menu-step`): the next selectable row after `from` in
@@ -239,6 +263,32 @@ mod tests {
     fn a_child_without_a_parent_is_a_plain_row() {
         let (top, subs) = split(vec![GridMenuRow { child: true, ..menu_row(msg("peek_quick_look", &[]), "peek", true) }]);
         assert!(!top[0].child && subs[0].is_empty());
+    }
+
+    #[test]
+    fn read_only_sessions_disable_writes_with_the_reason_first() {
+        let rows = || {
+            [
+                vec![menu_row(msg("peek_quick_look", &[]), "peek", true), menu_row(msg("context_menu_edit_cell", &[]), "edit", true)],
+                menu_sub(msg("context_menu_delete", &[]), vec![menu_row(msg("context_menu_delete_selected", &[]), "delete", true)]),
+                vec![menu_row(msg("namespace_panel_menu_drop_coll", &[]), "docs:drop-coll", true)],
+            ]
+            .concat()
+        };
+        let mut writable = rows();
+        gate_writes(&mut writable, false);
+        assert_eq!(writable, rows(), "a writable session's menu is unchanged");
+        let mut ro = rows();
+        gate_writes(&mut ro, true);
+        assert!(ro[0].heading && ro[0].label.key == "watch_q_readonly_title", "the reason heads the menu");
+        let enabled: Vec<(String, bool)> = ro[1..].iter().map(|r| (r.id.to_string(), r.enabled)).collect();
+        assert_eq!(
+            enabled,
+            [("peek".into(), true), ("edit".into(), false), (String::new(), true), ("delete".into(), false), ("docs:drop-coll".into(), false)]
+        );
+        let mut reads = vec![menu_row(msg("peek_quick_look", &[]), "peek", true)];
+        gate_writes(&mut reads, true);
+        assert_eq!(reads.len(), 1, "no heading when nothing writes");
     }
 
     #[test]

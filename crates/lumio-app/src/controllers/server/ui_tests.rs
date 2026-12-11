@@ -297,7 +297,7 @@ pub fn tools_flow(ui: &AppWindow, server: &Arc<ServerTabs>) {
     // ---- Jobs indicator ----------------------------------------------------------------------------
     let job = server.jobs.register("orders.bin".into(), None);
     assert_eq!((t.get_jobs().row_count(), t.get_jobs_running()), (1, 1));
-    find(ui, "⟳ 1 task", AccessibleRole::Button).invoke_accessible_default_action();
+    find(ui, "1 task", AccessibleRole::Button).invoke_accessible_default_action();
     assert!(t.get_jobs_open());
     server.jobs.finish(job, "done", true);
     assert_eq!(t.get_jobs_running(), 0);
@@ -380,7 +380,7 @@ pub fn watch_and_compare_flow(ui: &AppWindow, nav: &Arc<Nav>, _server: &Arc<Serv
     assert_eq!(c.get_sync_error().key, "compare_err_pick_sides");
     assert!(!c.get_can_apply(), "a real sync needs a dry run first");
     find(ui, "Key field", AccessibleRole::TextInput).set_accessible_value("sku");
-    find(ui, "⇄ Reverse direction", AccessibleRole::Button).invoke_accessible_default_action();
+    find(ui, "Reverse direction", AccessibleRole::Button).invoke_accessible_default_action();
     assert!(c.get_reversed());
     assert_eq!(c.get_key(), "sku", "typed fields survive a redraw");
     // A second Compare tab is a separate tab.

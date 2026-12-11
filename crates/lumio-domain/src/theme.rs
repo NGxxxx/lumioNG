@@ -1,7 +1,7 @@
 //! Colour tokens for the two themes and the BSON display colours.
 //!
-//! Ported from `legacy/web/src/app.css` (the palette primitives and the app tokens that reference them)
-//! and `legacy/web/src/lib/domain/theme.ts` (badge / pill / value colours). Both themes override only
+//! Ported from the 0.6.0 `app.css` (the palette primitives and the app tokens that reference them)
+//! and `theme.ts` (badge / pill / value colours). Both themes override only
 //! the primitives; every app token is derived from them, exactly like the CSS did.
 
 /// An sRGB colour.
@@ -158,7 +158,7 @@ pub struct Palette {
     /// `--text-selection`: percent of the accent over the base.
     pub text_selection: u8,
     /// `--border` (and, mixed into the base, the cell / row rules). 0.6.0 used `--c-surface0`; raised
-    /// for visibility in r457 (separators, not component boundaries: those use `surface1`).
+    /// for visibility (separators, not component boundaries: those use `surface1`).
     pub border: Rgb,
 }
 
@@ -168,32 +168,32 @@ impl Palette {
     }
 }
 
-/// `:root` in app.css (light, theme key `latte`). Primitives marked r457 were raised to WCAG AA
+/// `:root` in app.css (light, theme key `latte`). Primitives noted with their 0.6.0 value were raised to WCAG AA
 /// (same hue, darker): text 4.5:1 and UI components 3:1 on the panel, app background and popover.
 pub const LIGHT: Palette = Palette {
     hues: [
         Rgb::hex(0xd4776b), // rosewater
         Rgb::hex(0xd86a6a), // flamingo
-        Rgb::hex(0xa94384), // pink (r457, 0.6.0 #c94f9c)
-        Rgb::hex(0x7053d1), // mauve (r457, 0.6.0 #7c5ce6)
+        Rgb::hex(0xa94384), // pink (0.6.0 #c94f9c)
+        Rgb::hex(0x7053d1), // mauve (0.6.0 #7c5ce6)
         Rgb::hex(0xc0323a), // red
         Rgb::hex(0xc9393e), // maroon
-        Rgb::hex(0xa45316), // peach (r457, 0.6.0 #d06a1c)
-        Rgb::hex(0x8b6200), // yellow (r457, 0.6.0 #b07c00)
+        Rgb::hex(0xa45316), // peach (0.6.0 #d06a1c)
+        Rgb::hex(0x8b6200), // yellow (0.6.0 #b07c00)
         Rgb::hex(0x186f4b), // green
-        Rgb::hex(0x0c766a), // teal (r457, 0.6.0 #0f8f80)
+        Rgb::hex(0x0c766a), // teal (0.6.0 #0f8f80)
         Rgb::hex(0x0b82ba), // sky
         Rgb::hex(0x0a76a0), // sapphire
-        Rgb::hex(0x575ad5), // blue (r457, 0.6.0 #5b5fe0)
-        Rgb::hex(0x6469bf), // lavender (r457, 0.6.0 #7b80ea)
+        Rgb::hex(0x575ad5), // blue (0.6.0 #5b5fe0)
+        Rgb::hex(0x6469bf), // lavender (0.6.0 #7b80ea)
         Rgb::hex(0x1a1b1e), // text
         Rgb::hex(0x3b3e45), // subtext1
         Rgb::hex(0x585b63), // subtext0
         Rgb::hex(0x64676e), // overlay2
-        Rgb::hex(0x696b72), // overlay1 (r457, 0.6.0 #6b6e75)
-        Rgb::hex(0x6f7176), // overlay0 (r457, 0.6.0 #86898f)
+        Rgb::hex(0x696b72), // overlay1 (0.6.0 #6b6e75)
+        Rgb::hex(0x6f7176), // overlay0 (0.6.0 #86898f)
         Rgb::hex(0xcfd0d5), // surface2
-        Rgb::hex(0x8e8e91), // surface1 (r457, 0.6.0 #e0e1e5)
+        Rgb::hex(0x8e8e91), // surface1 (0.6.0 #e0e1e5)
         Rgb::hex(0xebebee), // surface0
         Rgb::hex(0xffffff), // base
         Rgb::hex(0xf6f6f7), // mantle
@@ -206,7 +206,7 @@ pub const LIGHT: Palette = Palette {
     border: Rgb::hex(0xd4d4d7),
 };
 
-/// `:root[data-theme="mocha"]` in app.css (dark, the default theme); r457 raised the marked primitives
+/// `:root[data-theme="mocha"]` in app.css (dark, the default theme); the noted primitives were raised
 /// (lighter) like the light theme's.
 pub const DARK: Palette = Palette {
     hues: [
@@ -228,10 +228,10 @@ pub const DARK: Palette = Palette {
         Rgb::hex(0xc9ccd1), // subtext1
         Rgb::hex(0xa4a9b2), // subtext0
         Rgb::hex(0x8d929a), // overlay2
-        Rgb::hex(0x848991), // overlay1 (r457, 0.6.0 #7c818a)
-        Rgb::hex(0x7c8085), // overlay0 (r457, 0.6.0 #64686f)
+        Rgb::hex(0x848991), // overlay1 (0.6.0 #7c818a)
+        Rgb::hex(0x7c8085), // overlay0 (0.6.0 #64686f)
         Rgb::hex(0x34363c), // surface2
-        Rgb::hex(0x626468), // surface1 (r457, 0.6.0 #2a2c32)
+        Rgb::hex(0x626468), // surface1 (0.6.0 #2a2c32)
         Rgb::hex(0x1f2125), // surface0
         Rgb::hex(0x111214), // base
         Rgb::hex(0x0b0c0e), // mantle
@@ -598,7 +598,7 @@ mod tests {
         }
     }
 
-    // ---- r457: WCAG AA for every text, icon, boundary and scroll bar token, both themes ----
+    // ---- WCAG AA for every text, icon, boundary and scroll bar token, both themes ----
 
     #[test]
     fn placeholder_grey_is_at_least_4_5() {
@@ -749,8 +749,7 @@ mod tests {
         }
     }
 
-    // ---- the port itself: palettes must equal the 0.6.0 app.css while it is still in the tree, except the
-    // primitives r457 raised to WCAG AA (each keeps its 0.6.0 hue) ----
+    // ---- the primitives raised to WCAG AA: each keeps its 0.6.0 hue ----
 
     /// (theme, primitive, 0.6.0 value).
     const AA_RAISED: [(&str, Hue, &str); 13] = [
@@ -783,49 +782,17 @@ mod tests {
         (h * 60.0).rem_euclid(360.0)
     }
 
-    fn css_block(css: &str, selector: &str) -> std::collections::HashMap<String, String> {
-        let start = css.find(&format!("{selector} {{")).expect("selector in app.css");
-        let end = start + css[start..].find("\n}").expect("block end");
-        css[start..end]
-            .lines()
-            .filter_map(|l| {
-                let l = l.trim().strip_prefix("--")?;
-                let (name, value) = l.split_once(':')?;
-                let value = value.trim().strip_suffix(';')?.trim();
-                (value.len() == 7 && value.starts_with('#')).then(|| (name.trim().to_string(), value.to_ascii_lowercase()))
-            })
-            .collect()
-    }
-
     #[test]
-    fn palettes_match_legacy_app_css() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/web/src/app.css");
-        let Ok(css) = std::fs::read_to_string(&path) else {
-            eprintln!("skipped: {} not found (legacy/web removed)", path.display());
-            return;
-        };
-        let light = css_block(&css, ":root");
-        let mut dark = light.clone();
-        dark.extend(css_block(&css, ":root[data-theme=\"mocha\"]"));
-        for (name, p, css) in [("light", &LIGHT, &light), ("dark", &DARK, &dark)] {
-            for hue in Hue::ALL {
-                let css_value = css.get(hue.css_name());
-                match AA_RAISED.iter().find(|(t, h, _)| *t == name && *h == hue) {
-                    Some((_, _, old)) => {
-                        assert_eq!(css_value.map(String::as_str), Some(*old), "{name} {}: 0.6.0 value", hue.css_name());
-                        let (was, now) = (Rgb::hex(u32::from_str_radix(&old[1..], 16).unwrap()), p.get(hue));
-                        // Raised away from the background: darker in light, lighter in dark.
-                        assert_eq!(now.luminance() > was.luminance(), name == "dark", "{name} {}", hue.css_name());
-                        // Hue kept (greys have no stable hue: only chromatic primitives are checked).
-                        if chroma(was) >= 24 {
-                            assert!((hue_angle(was) - hue_angle(now)).abs() < 2.0, "{name} {}: hue kept", hue.css_name());
-                        }
-                    }
-                    None => assert_eq!(Some(&p.get(hue).to_hex()), css_value, "{name} {}", hue.css_name()),
-                }
+    fn aa_raised_primitives_move_away_from_the_background_and_keep_their_hue() {
+        for (name, hue, old) in AA_RAISED {
+            let p = if name == "dark" { &DARK } else { &LIGHT };
+            let (was, now) = (Rgb::hex(u32::from_str_radix(&old[1..], 16).unwrap()), p.get(hue));
+            // Raised away from the background: darker in light, lighter in dark.
+            assert_eq!(now.luminance() > was.luminance(), name == "dark", "{name} {}", hue.css_name());
+            // Hue kept (greys have no stable hue: only chromatic primitives are checked).
+            if chroma(was) >= 24 {
+                assert!((hue_angle(was) - hue_angle(now)).abs() < 2.0, "{name} {}: hue kept", hue.css_name());
             }
-            assert_eq!(Some(&p.on_accent.to_hex()), css.get("on-accent"), "{name} on-accent");
-            assert_eq!(Some(&p.popover.to_hex()), css.get("popover"), "{name} popover");
         }
     }
 }

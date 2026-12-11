@@ -70,7 +70,7 @@ export component ServerTable inherits VerticalLayout {
         background: root.look == TableLook.crud ? Theme.panel : root.ruled ? transparent : Theme.app-bg;
         HorizontalLayout {
             padding-left: root.ruled ? 0 : 0.5 * Theme.rem;
-            // Plus the rows' scroll bar gutter (r457), so the columns line up.
+            // Plus the rows' scroll bar gutter, so the columns line up.
             padding-right: (root.ruled ? 0 : 0.5 * Theme.rem) + ScrollMetrics.gutter;
             spacing: root.ruled ? 0 : 0.5 * Theme.rem;
             for c[i] in root.columns: Rectangle {

@@ -14,6 +14,8 @@ export struct GridMenuRow {
     pin: int,
     sub: bool,
     child: bool,
+    // Check mark slot (column chooser): 0 = none, 1 = unchecked, 2 = checked.
+    check: int,
 }
 
 // One filter chip (FilterChips): field, translated operator, value text; `slow` = no index leads
@@ -124,6 +126,11 @@ export global CollUi {
     in property <bool> deep-page;
     in-out property <bool> confirm-show-all-open;
     in property <int> confirm-show-all-count;
+    // Show all is loading (the pager stays paged until its rows arrive): documents read so far.
+    in property <bool> loading-all;
+    in property <int> load-done;
+    // Why the latest load failed (key "" = none).
+    in property <Msg> load-error;
 
     callback set-view(int);
     callback set-depth(string);
@@ -132,6 +139,8 @@ export global CollUi {
     // `confirmed`: the user already agreed to load a large result.
     callback show-all(bool);
     callback back-to-paged();
+    // Stops a running Show all; the page on screen stays.
+    callback cancel-load();
 
     // ---- toolbar (CollectionToolbar) ----
     // Drafts of the shown tab (Rust keeps one per tab, see `draft-changed`).
@@ -254,7 +263,6 @@ export global CollUi {
     in property <string> delete-expected;
     callback delete-confirm();
     in-out property <bool> peek-open;
-    in property <string> peek-text;
     callback peek-copy();
     // The full drawer (DocPeekDrawer): see PeekData; `peek-action` ids are listed in controllers/peek.rs.
     in property <PeekData> peek;

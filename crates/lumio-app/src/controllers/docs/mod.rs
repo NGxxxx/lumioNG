@@ -90,7 +90,7 @@ pub struct Docs {
     pub(crate) prefs: OnceLock<Arc<crate::prefs::Prefs>>,
     /// Session id → the server is Atlas / search capable.
     pub(crate) atlas: Mutex<std::collections::HashMap<String, bool>>,
-    /// Background-task list of the status bar (import / export runs, ruling 38).
+    /// Background-task list of the status bar (import / export runs).
     jobs: OnceLock<Arc<super::server::jobs::Jobs>>,
     /// Create-key half of the form's encrypt dialog.
     csfle: OnceLock<Arc<super::server::csfle::Csfle>>,

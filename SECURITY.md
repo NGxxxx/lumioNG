@@ -4,7 +4,7 @@
 
 Please **do not open a public issue** for a security problem. Report it privately through GitHub:
 go to the repository's **Security** tab and choose **Report a vulnerability**
-([direct link](https://github.com/NGxxxx/lumioNG/security/advisories/new)). If you cannot use
+([direct link](https://github.com/LumioNGApp/lumioNG/security/advisories/new)). If you cannot use
 GitHub, email [ngx.giang@proton.me](mailto:ngx.giang@proton.me) with "LumioNG security" in the
 subject.
 

@@ -39,7 +39,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let ui = EditorDemo::new()?;
-    // ASSUMPTION: "JetBrains Mono" is installed (it is on the dev machine; the legacy --mono stack
+    // Assumption: "JetBrains Mono" is installed (the 0.6.0 --mono stack
     // lists it). Slint 1.19 resolves the family by name; a generic "monospace" is not mapped.
     ui.set_font_family("JetBrains Mono".into());
     let theme = if light { EditorTheme::light() } else { EditorTheme::dark() };

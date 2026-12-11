@@ -1,13 +1,21 @@
 // App shell: menu bar, namespace sidebar, the tab strip (destination tab + work tabs, nav_ui.slint),
 // the shown pane, status bar, toasts and modal dialogs. State lives in Rust (src/controllers); this file only lays
 // out the components and forwards callbacks.
-// Every @tr uses a message key from legacy/web/messages or po/extra.json as its context
+// Every @tr uses a message key from po/en.json or po/extra.json as its context
 // (checked by the i18n::po_gen tests).
 import { Palette, LineEdit } from "std-widgets.slint";
-// Geist / Geist Mono variable fonts (OFL-1.1, fonts/OFL.txt), subset to Latin, Latin Extended and Vietnamese.
-import "../fonts/Geist[wght].ttf";
-import "../fonts/GeistMono[wght].ttf";
+// Geist / Geist Mono static fonts v1.800 / v1.700 (OFL-1.1, fonts/OFL.txt): only the weights the UI uses
+// (static faces shape cheaper than the variable font). `Theme.fw` 450 resolves to Medium (CSS weight matching).
+import "../fonts/Geist-Regular.ttf";
+import "../fonts/Geist-Medium.ttf";
+import "../fonts/Geist-SemiBold.ttf";
+import "../fonts/Geist-Bold.ttf";
+import "../fonts/GeistMono-Regular.ttf";
+import "../fonts/GeistMono-Medium.ttf";
+import "../fonts/GeistMono-SemiBold.ttf";
+import "../fonts/GeistMono-Bold.ttf";
 import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
 import { Messages, Msg } from "messages.slint";
 import { ConnUi, SessionsUi, VaultUi, ConnForm, SavedRow, DiagRow, NsRow } from "conn_ui.slint";
 import { TabBar } from "components/tab_bar.slint";
@@ -59,7 +67,7 @@ export component AppWindow inherits Window {
     default-font-family: "Geist";
     default-font-size: Theme.font-size;
     default-font-weight: Theme.fw;
-    // Own frame by default, resize edges unless maximized (ruling 360).
+    // Own frame by default, resize edges unless maximized.
     no-frame: !ShellUi.native-frame;
     resize-border-width: ShellUi.native-frame || ShellUi.maximized ? 0 : 6px;
     changed width => { ShellUi.sync-maximized(); }
@@ -94,7 +102,7 @@ export component AppWindow inherits Window {
             CollUi.menu-closed();
         }
     }
-    // Clipboard (Slint has no clipboard API in Rust, ruling 19): through a hidden TextInput.
+    // Clipboard (Slint has no clipboard API in Rust): through a hidden TextInput.
     public function copy-text(text: string) {
         clip.text = text;
         clip.select-all();
@@ -131,13 +139,13 @@ export component AppWindow inherits Window {
 
     // The built-in MenuBar must be a direct child of the Window (native on macOS, drawn by Slint elsewhere).
     // Every item runs a command id through controllers/commands.rs; `@keys` both shows and triggers the shortcut.
-    // The top-level titles are shared with the TitleBar laid over the menu row (ruling 361).
+    // The top-level titles are shared with the TitleBar laid over the menu row.
     property <[string]> menu-titles: [
         @tr("menu_file" => "File"), @tr("menu_view" => "View"), @tr("menu_query" => "Query"),
         @tr("menu_go_to" => "Go to"), @tr("menu_tools" => "Tools"), @tr("menu_help" => "Help"),
     ];
     MenuBar {
-        // Blank slot under the title bar's logo (ruling 458); the OS menu bar (macOS) gets none.
+        // Blank slot under the title bar's logo; the OS menu bar (macOS) gets none.
         // Disabled: keyboard navigation of the menu bar skips it and it opens nothing.
         if !ShellUi.native-menu-bar: Menu { title: ShellUi.menu-logo-slot; enabled: false; }
         Menu {
@@ -293,7 +301,7 @@ export component AppWindow inherits Window {
         }
         reject
       }
-      // Title bar laid over the MenuBar row (`menu-row` = its height); macOS: a row of its own (ruling 361).
+      // Title bar laid over the MenuBar row (`menu-row` = its height); macOS: a row of its own.
       property <length> menu-row: self.absolute-position.y;
       if !ShellUi.native-menu-bar: TitleBar {
           y: -keys.menu-row;
@@ -497,7 +505,7 @@ export component AppWindow inherits Window {
 
         StatusBar {
             status: root.status;
-            busy: CollUi.busy || QueryUi.running;
+            busy: CollUi.busy || QueryUi.running || QueryUi.loading;
             connected: SessionsUi.session-count > 0;
         }
       }
@@ -519,7 +527,7 @@ export component AppWindow inherits Window {
     // Grid context / header menu, opened by Rust at the click position (CollUi.menu-x/y).
     // Closes on an outside click only (the reference menu's filter box takes clicks); a row click
     // closes it explicitly before running the row. Moved up to fit; taller than the window, its
-    // rows scroll (ruling 449). A row with `sub` opens its children (CollUi.submenu, filled by Rust)
+    // rows scroll. A row with `sub` opens its children (CollUi.submenu, filled by Rust)
     // beside it like the 0.6.0 ContextMenu `.submenu`: one level, drawn in the same popup, which grows
     // to cover both so the mouse reaches either.
     // Height of the menu's filter row (the fluent LineEdit has a px minimum).
@@ -706,8 +714,14 @@ export component AppWindow inherits Window {
                                     height: 1px;
                                     background: Theme.surface1;
                                 }
-                                Text {
+                                if row.check == 2: Icon {
                                     x: 0.625 * Theme.rem;
+                                    y: (parent.height - self.height) / 2;
+                                    commands: Icons.check;
+                                    color: Theme.accent;
+                                }
+                                Text {
+                                    x: (row.check > 0 ? 1.625 : 0.625) * Theme.rem;
                                     y: row.heading && i > 0 ? 9px : 0px;
                                     width: parent.width - self.x - (row.pin > 0 || row.sub ? 2 : 0.625) * Theme.rem;
                                     height: parent.height - self.y;
@@ -718,12 +732,11 @@ export component AppWindow inherits Window {
                                     overflow: elide;
                                 }
                                 // 0.6.0 `.caret` of a parent row.
-                                if row.sub: Text {
+                                if row.sub: Icon {
                                     x: parent.width - self.width - 0.625 * Theme.rem;
-                                    height: parent.height;
-                                    text: "▸";
+                                    y: (parent.height - self.height) / 2;
+                                    commands: Icons.chevron-right;
                                     color: Theme.overlay1;
-                                    vertical-alignment: center;
                                 }
                                 // Hover highlights the row and opens its submenu (another row closes it).
                                 item-ta := TouchArea {
@@ -757,11 +770,12 @@ export component AppWindow inherits Window {
                                         grid-menu.close();
                                         CollUi.menu-pin(row.id);
                                     }
-                                    Text {
-                                        text: "📌";
+                                    Icon {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        commands: Icons.pin;
+                                        color: Theme.fg;
                                         opacity: row.pin == 2 || pin-ta.has-hover ? 1 : 0.55;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
                                     }
                                     pin-ta := TouchArea {
                                         clicked => {

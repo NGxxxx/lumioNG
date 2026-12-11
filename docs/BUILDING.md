@@ -22,7 +22,7 @@ builds; fontconfig / xkbcommon / xcb by the Slint winit backend. Other distros: 
 
 Visual Studio 2022 Build Tools with the "Desktop development with C++" workload (MSVC linker and Windows SDK),
 then Rust with the default `x86_64-pc-windows-msvc` toolchain. Kerberos uses the built-in SSPI.
-*Not yet built on Windows by this project outside CI; if a build script asks for libclang, install LLVM and set
+*If a build script asks for libclang, install LLVM and set
 `LIBCLANG_PATH`.*
 
 ### macOS
@@ -34,7 +34,7 @@ For the universal build: `rustup target add aarch64-apple-darwin x86_64-apple-da
 
 ```sh
 cargo run -p lumio-app                                     # run the app (debug)
-cargo build --release -p lumio-app                         # target/release/lumio-ng (≈ 30 MB, stripped)
+cargo build --release -p lumio-app                         # target/release/lumio-ng (≈ 75 MB, stripped)
 cargo run -p lumio-editor --example editor_demo            # editor widget demo
 
 cargo test --workspace                                     # all tests
@@ -98,7 +98,7 @@ dpkg-deb -c target/packages/lumio-ng_*_amd64.deb      # files: usr/bin/lumio-ng,
 Linux (Ubuntu 22.04, for an older glibc), Windows and macOS (universal), packages, adds portable zips (Windows exe,
 macOS `.app`) and uploads everything to a **draft** release with the notes from `.github/release-notes.md`.
 Review and publish the draft by hand. `.github/workflows/ci.yml` runs tests, clippy and the host-check on pushes
-to `main` and on pull requests.
+to `master` and on pull requests.
 
 Optional signing secrets (each step is skipped when its secrets are missing):
 

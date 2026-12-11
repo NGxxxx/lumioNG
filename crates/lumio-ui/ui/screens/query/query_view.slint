@@ -11,7 +11,7 @@ import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
 import { CollUi } from "../../coll_ui.slint";
 import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
-import { BarButton, LinkButton, MiniInput, PgButton, TinyCheck } from "../../widgets.slint";
+import { BarButton, Icon, IconText, Icons, LinkButton, LoadBar, MiniInput, PgButton, TinyCheck } from "../../widgets.slint";
 import { QueryUi, QueryEditorUi, ConsoleRow, FlowRow, HistoryRow, SavedQueryRow, StageRow, MatchChipRow, FormRow, TplQuestion } from "query_ui.slint";
 import { BuilderPanel } from "builder_view.slint";
 import { DocPeekDrawer } from "../../components/edit_dialogs.slint";
@@ -40,7 +40,7 @@ component ToolButton inherits Rectangle {
     min-width: root.icon != "" && !root.primary ? 1.625 * Theme.rem : t.preferred-width + (root.primary ? 1.25 * Theme.rem + 17px : 1 * Theme.rem);
     height: 1.625 * Theme.rem;
     property <color> fg: root.primary ? Theme.on-accent : (root.on || ta.has-hover) && root.enabled ? Theme.fg : Theme.muted;
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-radius: Theme.radius;
         background: root.primary ? (ta.has-hover && root.enabled ? Theme.run-hover : Theme.run) : (ta.has-hover && root.enabled) || root.on ? Theme.menu-hover : transparent;
@@ -75,6 +75,8 @@ component ToolButton inherits Rectangle {
 // One segment of a view switcher.
 component Seg inherits Rectangle {
     in property <string> text;
+    // Vector icon (icons.slint) before the text.
+    in property <string> icon;
     in property <bool> active;
     in property <bool> enabled: true;
     // A segment of a toggle group: no border (bordered segments 1px apart read as doubled lines, and
@@ -88,10 +90,10 @@ component Seg inherits Rectangle {
     // 0.6.0 `.view-toggle button` / `.mode-toggle button`: 1.25rem, 0.6875rem, `--gray-c4` border on
     // `--bg`; the active one `--hover` with the `--toggle-on-ring`.
     horizontal-stretch: 0;
-    min-width: label.preferred-width + 1 * Theme.rem;
+    min-width: label.preferred-width + 1 * Theme.rem + (root.icon != "" ? 16px : 0);
     height: 1.25 * Theme.rem;
     accessible-enabled: root.enabled;
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-radius: Theme.radius-sm;
         border-width: root.flat ? 0 : 1px;
@@ -99,7 +101,15 @@ component Seg inherits Rectangle {
         background: root.flat ? (root.active ? Theme.selected : ta.has-hover ? Theme.menu-hover : transparent)
             : root.active ? Theme.hover : Theme.bg;
         opacity: root.enabled ? 1 : 0.55;
+        if root.icon != "": Icon {
+            commands: root.icon;
+            color: label.color;
+            x: (parent.width - label.preferred-width - 16px) / 2;
+            y: (parent.height - self.height) / 2;
+        }
         label := Text {
+            x: root.icon != "" ? (parent.width - self.preferred-width + 16px) / 2 : 0;
+            width: root.icon != "" ? self.preferred-width : parent.width;
             text: root.text;
             font-size: Theme.font-size * 11 / 13;
             color: root.active ? Theme.tab-active-fg : Theme.subtext1;
@@ -254,7 +264,7 @@ component SettingsPopover inherits Rectangle {
 
 // Title row (0.6.0 QueryTab `.bar`, 1.875rem): title, db, then right-aligned run actions (Run query,
 // icon buttons), the Script / Builder toggle and the run settings. Ours in addition: the session the
-// tab runs on (r424), "Run statement at cursor" and the template list (0.6.0 had it in the menu).
+// tab runs on, "Run statement at cursor" and the template list (0.6.0 had it in the menu).
 component TitleRow inherits Rectangle {
     height: 1.875 * Theme.rem;
     background: Theme.panel;
@@ -291,7 +301,7 @@ component TitleRow inherits Rectangle {
             border-color: Theme.warn-fg;
             border-radius: Theme.radius;
             background: Theme.warn-bg;
-            ro := Text { text: @tr("query_tab_readonly" => "🔒 Read-only"); color: Theme.warn-fg; font-size: Theme.font-size * 11 / 13; horizontal-alignment: center; vertical-alignment: center; }
+            ro := IconText { x: 0.375 * Theme.rem; width: self.preferred-width; icon: Icons.lock; text: @tr("query_tab_readonly" => "Read-only"); color: Theme.warn-fg; font-size: Theme.font-size * 11 / 13; }
         }
         Rectangle { horizontal-stretch: 1; }
         HorizontalLayout {
@@ -366,14 +376,16 @@ component TitleRow inherits Rectangle {
             Seg {
                 y: (parent.height - self.height) / 2;
                 flat: true;
-                text: "⌨ " + @tr("query_tab_editor_mode_script" => "Script");
+                icon: Icons.keyboard;
+                text: @tr("query_tab_editor_mode_script" => "Script");
                 active: QueryUi.mode == "script";
                 clicked => { QueryUi.set-mode("script"); }
             }
             if QueryUi.can-builder: Seg {
                 y: (parent.height - self.height) / 2;
                 flat: true;
-                text: "⚒ " + @tr("query_tab_editor_mode_builder" => "Builder");
+                icon: Icons.builder;
+                text: @tr("query_tab_editor_mode_builder" => "Builder");
                 active: QueryUi.mode == "builder";
                 clicked => { QueryUi.set-mode("builder"); }
             }
@@ -476,7 +488,7 @@ component ConsolePane inherits VerticalLayout {
                     clicked => { QueryUi.console-toggle(i); }
                 }
                 LinkButton {
-                    text: "⧉";
+                    icon: Icons.copy;
                     accessible-label: @tr("query_tab_console_copy" => "Copy");
                     clicked => { QueryUi.console-copy(i); }
                 }
@@ -493,7 +505,6 @@ component Verdict inherits Rectangle {
     in property <string> text;
     in property <string> time;
     property <bool> amber: root.kind == "collscan" || root.kind == "ixscan-inefficient";
-    // (the verdict text carries its own ⚠)
     background: root.kind == "collscan" ? Theme.warn.mix(Theme.panel, 0.07) : root.kind == "ixscan-inefficient" ? Theme.warn-bg : Theme.bg;
     border-radius: Theme.radius;
     height: row.preferred-height;
@@ -503,10 +514,11 @@ component Verdict inherits Rectangle {
         padding-left: 0.625 * Theme.rem;
         padding-right: 0.625 * Theme.rem;
         spacing: 0.75 * Theme.rem;
-        Text {
+        IconText {
             horizontal-stretch: 1;
+            icon: root.amber ? Icons.warning : root.kind == "ixscan" ? Icons.check : Icons.info;
             text: root.text;
-            wrap: word-wrap;
+            wrap: true;
             color: root.amber ? Theme.warn-fg : Theme.fg;
         }
         if root.time != "": Text { text: root.time; color: Theme.muted; }
@@ -647,7 +659,7 @@ component ExplainPane inherits ScrollView {
                 accessible-label: @tr("explain_pane_raw_json" => "Raw explain output");
                 accessible-expanded: root.raw-open;
                 accessible-action-default => { root.raw-open = !root.raw-open; }
-                raw-t := Text { x: 0; text: (root.raw-open ? "▾ " : "▸ ") + @tr("explain_pane_raw_json" => "Raw explain output"); color: Theme.fg; vertical-alignment: center; }
+                raw-t := IconText { x: 0; width: self.preferred-width; icon: root.raw-open ? Icons.chevron-down : Icons.chevron-right; text: @tr("explain_pane_raw_json" => "Raw explain output"); }
                 TouchArea { mouse-cursor: pointer; clicked => { root.raw-open = !root.raw-open; } }
             }
             if root.raw-open: TextInput {
@@ -739,9 +751,21 @@ component ResultPane inherits VerticalLayout {
         height: 1.75 * Theme.rem;
         Text {
             x: 0.625 * Theme.rem;
-            text: @tr("query_tab_capped_notice" => "Showing first {0} results.", QueryUi.cap);
+            text: QueryUi.cap-bytes ? @tr("query_tab_capped_bytes_notice" => "Showing first {0} results (cut at the 48 MB size limit).", QueryUi.cap) : @tr("query_tab_capped_notice" => "Showing first {0} results.", QueryUi.cap);
             color: Theme.warn-fg;
             vertical-alignment: center;
+        }
+    }
+    if root.res && QueryUi.reshaped && QueryUi.display == "docs": Rectangle {
+        background: Theme.warn-bg;
+        height: 1.75 * Theme.rem;
+        Text {
+            x: 0.625 * Theme.rem;
+            width: parent.width - 1.25 * Theme.rem;
+            text: @tr("query_tab_reshaped_readonly" => "Read-only: this pipeline reshapes documents, so its rows cannot be edited or deleted in the collection.");
+            color: Theme.warn-fg;
+            vertical-alignment: center;
+            overflow: elide;
         }
     }
     if root.res && QueryUi.stale: Rectangle {
@@ -839,6 +863,11 @@ component ResultPane inherits VerticalLayout {
         if root.res && !QueryUi.running && QueryUi.view == "explain": ExplainPane {
             width: parent.width;
             height: parent.height;
+        }
+        if root.res && QueryUi.loading && !QueryUi.running: LoadBar {
+            y: 0;
+            width: parent.width;
+            label: @tr("common_loading" => "Loading…");
         }
         // DocPeek drawer of the results (pinned: the grids make room; unpinned: floats over them).
         if root.res && QueryUi.peek.open && root.docs: DocPeekDrawer {

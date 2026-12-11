@@ -1,6 +1,6 @@
 //! Remembered grid layout per `session/db/collection`, stored in prefs.json under the 0.6.0 key
 //! `lumio.gridLayout.v1` (one JSON object: namespace → layout). Port of `stores/gridLayout.ts`, same
-//! format plus a new optional `order` field (column reorder is new, ruling 16) and the `"json"` mode
+//! format plus a new optional `order` field (column reorder is new) and the `"json"` mode
 //! (the JSON view is new). Tolerant of bad data: malformed parts are dropped, a wrongly shaped entry
 //! reads as "nothing saved".
 

@@ -103,6 +103,7 @@ pub fn init(ui: &AppWindow, prefs: &Arc<Prefs>) {
             let Some(ui) = weak.upgrade() else { return };
             let key = ui_size::parse(Some(v.as_str()));
             apply_ui_size(&ui, key);
+            super::settings::sync_row_heights(&ui);
             ui.set_ui_size_key(key.into());
             prefs.set(ui_size::PREF_KEY, key);
         });
@@ -119,7 +120,7 @@ mod tests {
     }
 
     /// lumio-editor keeps its own copy of the primitives (it does not depend on lumio-domain); the
-    /// WCAG AA raises of ruling 457 must reach the editors too.
+    /// WCAG AA raises must reach the editors too.
     #[test]
     fn editor_palette_follows_the_app_theme() {
         for (e, p) in [(EditorTheme::light(), &LIGHT), (EditorTheme::dark(), &DARK)] {

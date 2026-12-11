@@ -13,8 +13,10 @@ export struct TreeRowData {
     badge: string,
     // 0 read-only display, 1 one-line text, 2 bool, 3 multi-line text.
     input: int,
-    // Edit text of a leaf ("true"/"false" for a bool).
+    // Edit text of a leaf ("true"/"false" for a bool); a long string's is a capped preview.
     text: string,
+    // The long string's preview is cut (the whole value shows in its editor).
+    cut: bool,
     // Display text of a value without an input cell.
     summary: string,
     expandable: bool,
@@ -72,9 +74,11 @@ export global DocFormUi {
     // JSON preview dialog of a nested-JSON string ("" = closed).
     in-out property <string> preview-text;
     // The long string being edited in the field tree (row; -1 none) and its whole value: the other
-    // long strings show a capped preview (r456).
+    // long strings show a capped preview.
     in-out property <int> long-edit: -1;
     in-out property <string> long-edit-text;
+    // Height of that editor (set when it opens, then by its resize grip).
+    in-out property <length> long-edit-h;
     callback long-text(int) -> string;
 
     callback toggle(int);

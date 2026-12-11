@@ -38,6 +38,13 @@ pub(crate) struct Committed {
     pub error: Option<Msg>,
 }
 
+/// A panicked commit: nothing written, the error shown (the edits stay staged).
+impl crate::bridge::Recover for Committed {
+    fn panicked() -> Self {
+        Committed { error: Some(<Msg as crate::bridge::PanicError>::panicked()), ..Default::default() }
+    }
+}
+
 impl CollectionTabs {
     /// Opens the editor for `path` of document `row` (0.6.0 `startEdit`): in the cell, or the dialog
     /// for long strings and objects / arrays (a staged value is edited further).

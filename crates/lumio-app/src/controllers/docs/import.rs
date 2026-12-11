@@ -522,7 +522,7 @@ impl Docs {
         };
         g.set_progress_known(false);
         g.set_current_table("".into());
-        // Status-bar background task (ruling 38); SQL and batch imports can be cancelled from there.
+        // Status-bar background task; SQL and batch imports can be cancelled from there.
         let target = if !batch.is_empty() && format.is_none() {
             db.clone()
         } else if format == Some(ImportFormat::Sql) {

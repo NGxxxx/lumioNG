@@ -294,7 +294,7 @@ export component CompareView inherits VerticalLayout {
         spacing: 0.75 * Theme.rem;
         Text { text: @tr("compare_sync_heading" => "Sync"); color: Theme.fg; font-weight: 600; vertical-alignment: center; }
         Text { text: @tr("compare_writes_into" => "Writes into") + " " + CompareUi.writes-into; color: CompareUi.target-prod ? Theme.error : Theme.fg; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-        Button { text: "⇄ " + @tr("compare_reverse" => "Reverse direction"); clicked => { CompareUi.reverse(); } }
+        Button { text: @tr("compare_reverse" => "Reverse direction"); clicked => { CompareUi.reverse(); } }
     }
     HorizontalLayout {
         spacing: 0.75 * Theme.rem;

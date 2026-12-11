@@ -1,6 +1,6 @@
-//! Pure logic ported from `legacy/web/src/lib/domain`. No Slint, no tokio, no MongoDB driver.
+//! Pure logic ported from the 0.6.0 `src/lib/domain` (tag `v0.6.0`). No Slint, no tokio, no MongoDB driver.
 
-// Wave 2: query/console/io
+// query/console/io
 pub mod bulk;
 pub mod completion;
 pub mod destructive_counts;
@@ -29,7 +29,7 @@ pub mod script_scan;
 pub mod skeleton;
 pub mod stage_forms;
 
-// Phase 4: grid
+// grid
 pub mod bsonnum;
 pub mod bsontree;
 pub mod cell_preview;
@@ -52,7 +52,7 @@ pub mod selection;
 pub mod tree_flatten;
 pub mod undo;
 
-// Phase 3: connections
+// connections
 pub mod breadcrumb;
 pub mod connect_plan;
 pub mod connection_diag;
@@ -69,7 +69,7 @@ pub mod session;
 pub mod uri;
 pub mod vault;
 
-// Wave 2: filters/refs/server
+// filters/refs/server
 pub mod about_info;
 pub mod atlas;
 pub mod audit;
@@ -113,6 +113,6 @@ pub mod users;
 pub mod view_presets;
 pub mod workspace_snapshot;
 
-// Phase 2: shell
+// shell
 pub mod theme;
 pub mod ui_size;

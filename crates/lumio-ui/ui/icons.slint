@@ -1,0 +1,80 @@
+// Stroked 16×16 icons (SVG path commands). The UI draws these instead of symbol characters (▾ ✓ ✕ ⚠ ⋯…):
+// the bundled Geist fonts have none of them and the system fallback differs per OS (boxes on Windows).
+import { Theme } from "theme.slint";
+
+export global Icons {
+    out property <string> chevron-down: "M3 5.5l5 5 5-5";
+    out property <string> chevron-right: "M5.5 3l5 5-5 5";
+    out property <string> check: "M2.5 8.5l3.5 3.5 7.5-8";
+    out property <string> close: "M3.5 3.5l9 9M12.5 3.5l-9 9";
+    out property <string> plus: "M8 3v10M3 8h10";
+    out property <string> more: "M2.5 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0M7 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0M11.5 8a1 1 0 1 0 2 0a1 1 0 1 0-2 0";
+    out property <string> menu: "M2.5 4.5h11M2.5 8h11M2.5 11.5h11";
+    out property <string> history: "M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5M8 5v3l2 1.5";
+    out property <string> copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3";
+    out property <string> duplicate: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3M9.5 7.5v4M7.5 9.5h4";
+    out property <string> arrow-up: "M8 13V3M4 7l4-4 4 4";
+    out property <string> arrow-down: "M8 3v10M4 9l4 4 4-4";
+    out property <string> cut: "M2.5 11.5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M9.5 11.5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M6 10l6.5-7.5M10 10L3.5 2.5";
+    out property <string> paste: "M5.5 3h-2v11h9V3h-2M5.5 2h5v2.5h-5z";
+    out property <string> warning: "M8 2l6.5 11.5h-13zM8 6.5v3.5M8 11.8v.2";
+    out property <string> info: "M1.5 8a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M8 7.5v4M8 4.8v.2";
+    out property <string> lock: "M3.5 7.5h9v6.5h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5";
+    out property <string> pin: "M6 2.5h4M7 2.5v4L4.5 9.5h7L9 6.5v-4M8 9.5V14";
+    out property <string> external: "M9.5 2.5h4v4M13.5 2.5L8 8M11.5 9.5v4h-9v-9h4";
+    out property <string> keyboard: "M1.5 4h13v8h-13zM4 6.5h1M7.5 6.5h1M11 6.5h1M5 9.5h6";
+    out property <string> builder: "M2.5 2.5h4v4h-4zM9.5 2.5h4v4h-4zM6 9.5h4v4H6zM4.5 6.5V8h7V6.5M8 8v1.5";
+    out property <string> refresh: "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3";
+    out property <string> box: "M2.5 2.5h11v11h-11z";
+    out property <string> box-check: "M2.5 8.5l3.5 3.5 7.5-8";
+    out property <string> circle: "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0";
+    out property <string> circle-dot: "M2.5 8a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0-11 0M6.5 8a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0";
+    out property <string> swap: "M2.5 5.5H13M10.5 3L13 5.5 10.5 8M13.5 10.5H3M5.5 8L3 10.5 5.5 13";
+    out property <string> heart: "M8 13.8L2.4 8.2a3.3 3.3 0 0 1 5.6-4.7 3.3 3.3 0 0 1 5.6 4.7z";
+}
+
+// One icon, stroked in `color`; set `commands` to an `Icons` path.
+export component Icon inherits Path {
+    in property <color> color;
+    in property <length> size: 12px;
+    width: root.size;
+    height: root.size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    stroke: root.color;
+    stroke-width: 1.5px;
+}
+
+// An icon before a text (notices, verdicts, statuses). With `wrap`, the icon stays on the first line.
+export component IconText inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in property <color> color: Theme.fg;
+    in property <color> icon-color: root.color;
+    in property <length> font-size: Theme.font-size;
+    in property <int> font-weight: Theme.fw;
+    in property <bool> wrap;
+    spacing: 0.375 * Theme.rem;
+    Rectangle {
+        width: root.font-size;
+        // One line of the same font: the icon is centred on the first line of the text, whatever the font's metrics.
+        line := Text { text: " "; font-size: root.font-size; font-weight: root.font-weight; visible: false; }
+        Icon {
+            commands: root.icon;
+            color: root.icon-color;
+            size: root.font-size * 0.9;
+            x: 0;
+            y: (root.wrap ? line.preferred-height : parent.height) / 2 - self.height / 2;
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.color;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        wrap: root.wrap ? word-wrap : no-wrap;
+        overflow: root.wrap ? clip : elide;
+        vertical-alignment: root.wrap ? top : center;
+        horizontal-stretch: 1;
+    }
+}

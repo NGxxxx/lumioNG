@@ -44,7 +44,7 @@ export struct GridPalette {
     yellow: color,
     blue: color,
     red: color,
-    // Scroll bar thumb, idle / hovered or dragged (r457).
+    // Scroll bar thumb, idle / hovered or dragged.
     thumb: color,
     thumb-active: color,
 }
@@ -197,12 +197,17 @@ component GridCell inherits Rectangle {
         accessible-role: button;
         accessible-label: root.copy-label;
         accessible-action-default => { root.copy(); }
-        Text {
-            text: "⧉";
-            color: copy-ta.has-hover ? colors.fg : colors.muted;
-            font-size: colors.font-size * 0.9;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        // Copy icon (vector: the fonts have no symbol glyphs on every OS).
+        Path {
+            width: 11px;
+            height: 11px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            commands: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3";
+            stroke: copy-ta.has-hover ? colors.fg : colors.muted;
+            stroke-width: 1.5px;
         }
     }
     copy-ta := TouchArea {
@@ -463,7 +468,7 @@ export component DataTable inherits Rectangle {
     // content width stayed at the view width). Rows are view-wide; cells shift by `scroll-left`.
     in-out property <length> scroll-left: 0;
     property <length> max-scroll-left: max(0px, st.content-w - list.visible-width);
-    // Bars in gutters beside the rows (r457). Row count and height are known, so the vertical
+    // Bars in gutters beside the rows. Row count and height are known, so the vertical
     // gutter shows only when needed; it counts the horizontal bar as there when the columns are
     // wider than the view less a gutter (no loop between the two).
     property <length> bar: ScrollMetrics.gutter;
@@ -813,12 +818,17 @@ export component DataTree inherits Rectangle {
                     spacing: 6px;
                     Rectangle {
                         width: 14px;
-                        if r.expandable: Text {
-                            text: r.open ? "▾" : "▸";
-                            color: colors.muted;
-                            font-size: colors.font-size;
-                            vertical-alignment: center;
-                            horizontal-alignment: center;
+                        // Chevron (vector: the fonts have no symbol glyphs on every OS).
+                        if r.expandable: Path {
+                            width: 12px;
+                            height: 12px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            viewbox-width: 16;
+                            viewbox-height: 16;
+                            commands: r.open ? "M3 5.5l5 5 5-5" : "M5.5 3l5 5-5 5";
+                            stroke: colors.muted;
+                            stroke-width: 1.5px;
                         }
                         if r.expandable: TouchArea {
                             clicked => {

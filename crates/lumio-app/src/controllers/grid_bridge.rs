@@ -77,7 +77,7 @@ struct TabViews {
     json_fresh: Cell<bool>,
     /// Column widths last seen (to tell user resizes from computed defaults).
     widths: RefCell<HashMap<String, f32>>,
-    /// Types / presence of the loaded page's first documents (header badges, ruling 221).
+    /// Types / presence of the loaded page's first documents (header badges).
     schema: RefCell<Option<lumio_domain::schema::CollectionSchema>>,
     /// `export_columns` of the loaded page; every `push` asks for it (the chips' field types), and
     /// building it parses 200 documents (≈ 150 ms on `big_docs`).
@@ -106,7 +106,7 @@ pub fn create(id: u64, layout: &TableLayout, sort: Vec<SortKey>, on_action: impl
     let table = DataTableGrid::new();
     let tree = DataTreeGrid::new();
     let json = DataJsonGrid::new();
-    // Dates in the OS time zone (ruling 12).
+    // Dates in the OS time zone.
     table.set_tz_offset(crate::local_time::utc_offset_minutes);
     tree.set_tz_offset(crate::local_time::utc_offset_minutes);
     let h = ROW_H.with(Cell::get);

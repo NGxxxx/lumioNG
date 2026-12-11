@@ -7,7 +7,7 @@ import { ScrollView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi } from "../conn_ui.slint";
-import { Select, LinkButton, FormRow, Notice, ErrorText } from "../widgets.slint";
+import { ErrorText, FormRow, IconText, Icons, LinkButton, Notice, Select } from "../widgets.slint";
 import { CsfleSettings, CsfleFormUi } from "csfle_settings.slint";
 
 component TabButton inherits Rectangle {
@@ -98,7 +98,7 @@ export component ConnectionForm inherits VerticalLayout {
     property <bool> tunneled: ConnUi.form.ssh-enabled || ConnUi.form.proxy-type == "http";
     property <bool> external-auth: auth == "ldap" || auth == "aws" || auth == "kerberos" || auth == "oidc";
     property <bool> tls-forced: auth == "x509" || auth == "ldap";
-    property <string> secret-note: ConnUi.secret-storage == "keychain" ? @tr("conn_secret_keychain" => "🔒 Saved passwords are kept in the system keychain")
+    property <string> secret-note: ConnUi.secret-storage == "keychain" ? @tr("conn_secret_keychain" => "Saved passwords are kept in the system keychain")
         : ConnUi.secret-storage == "file" ? @tr("conn_secret_file" => "System keychain unavailable — saved passwords are kept obfuscated in the settings file") : "";
 
     function copy-uri(with-password: bool) {
@@ -383,7 +383,7 @@ export component ConnectionForm inherits VerticalLayout {
                         label: @tr("conn_aws_session_token" => "Session token:");
                         LineEdit { text <=> ConnUi.form.aws-session-token; input-type: InputType.password; accessible-label: @tr("conn_aws_session_token" => "Session token:"); }
                     }
-                    if root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                    if root.secret-note != "": FormRow { label: ""; IconText { icon: ConnUi.secret-storage == "file" ? Icons.warning : Icons.lock; text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: true; } }
                 }
 
                 // ---- OIDC ----
@@ -466,7 +466,7 @@ export component ConnectionForm inherits VerticalLayout {
                         label: @tr("session_manager_label_password" => "Password:");
                         LineEdit { text <=> ConnUi.form.password; input-type: InputType.password; enabled: root.auth != "none"; accessible-label: @tr("session_manager_label_password" => "Password:"); }
                     }
-                    if root.auth != "none" && root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                    if root.auth != "none" && root.secret-note != "": FormRow { label: ""; IconText { icon: ConnUi.secret-storage == "file" ? Icons.warning : Icons.lock; text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: true; } }
                 }
 
                 // ---- X.509 ----
@@ -588,7 +588,7 @@ export component ConnectionForm inherits VerticalLayout {
                             label: @tr("session_manager_label_ssh_password" => "SSH Password:");
                             LineEdit { text <=> ConnUi.form.ssh-password; input-type: InputType.password; accessible-label: @tr("session_manager_label_ssh_password" => "SSH Password:"); }
                         }
-                        if root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                        if root.secret-note != "": FormRow { label: ""; IconText { icon: ConnUi.secret-storage == "file" ? Icons.warning : Icons.lock; text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: true; } }
                     }
                     if ConnUi.form.ssh-auth-method == "key": VerticalLayout {
                         spacing: 0.625 * Theme.rem;
@@ -639,7 +639,7 @@ export component ConnectionForm inherits VerticalLayout {
                         label: @tr("session_manager_label_proxy_password" => "Proxy password:");
                         LineEdit { text <=> ConnUi.form.proxy-password; input-type: InputType.password; accessible-label: @tr("session_manager_label_proxy_password" => "Proxy password:"); }
                     }
-                    if root.secret-note != "": FormRow { label: ""; Text { text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: word-wrap; } }
+                    if root.secret-note != "": FormRow { label: ""; IconText { icon: ConnUi.secret-storage == "file" ? Icons.warning : Icons.lock; text: root.secret-note; color: ConnUi.secret-storage == "file" ? Theme.warn-fg : Theme.muted; font-size: Theme.font-size * 0.9; wrap: true; } }
                 }
             }
 

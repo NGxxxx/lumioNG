@@ -1,6 +1,7 @@
 //! UI preferences (`prefs.json`, shared with 0.6.0 — same file, same keys; port of `prefs.svelte.ts`):
 //! read once at start-up, writes land in memory at once and
-//! are saved by a single writer task (so two quick changes cannot reach the disk out of order).
+//! are saved by a single writer task (so two quick changes cannot reach the disk out of order). A
+//! write only signals the task, which copies the map once per burst of changes, off the UI thread.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,13 +14,15 @@ use tokio::sync::mpsc;
 type Map = HashMap<String, String>;
 
 pub struct Prefs {
-    map: Mutex<Map>,
+    map: Arc<Mutex<Map>>,
     /// `prefs.json` could not be read: saving would replace it with a partial map, so never save.
     load_failed: bool,
-    /// Bumped on every change; `saved` is the last generation written to disk.
-    changed: AtomicU64,
+    /// Bumped (under the map lock) on every change to save; `saved` is the last generation written
+    /// to disk.
+    changed: Arc<AtomicU64>,
     saved: Arc<AtomicU64>,
-    tx: mpsc::UnboundedSender<(u64, Map)>,
+    /// "Something changed": the writer saves the map as it is then.
+    tx: mpsc::UnboundedSender<()>,
 }
 
 impl Prefs {
@@ -33,16 +36,19 @@ impl Prefs {
                 (Map::new(), true)
             }
         };
-        let (tx, mut rx) = mpsc::unbounded_channel::<(u64, Map)>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
         let saved = Arc::new(AtomicU64::new(0));
+        let changed = Arc::new(AtomicU64::new(0));
+        let map = Arc::new(Mutex::new(map));
         {
-            let (core, saved) = (core.clone(), saved.clone());
+            let (core, saved, changed, map) = (core.clone(), saved.clone(), changed.clone(), map.clone());
             rt.spawn(async move {
-                while let Some(mut job) = rx.recv().await {
-                    while let Ok(newer) = rx.try_recv() {
-                        job = newer; // only the latest snapshot matters
-                    }
-                    let (generation, snapshot) = job;
+                while rx.recv().await.is_some() {
+                    while rx.try_recv().is_ok() {} // one save covers every change so far
+                    let (generation, snapshot) = {
+                        let map = map.lock().unwrap_or_else(|e| e.into_inner());
+                        (changed.load(Ordering::SeqCst), map.clone())
+                    };
                     match prefs_save(core.clone(), snapshot).await {
                         Ok(()) => {
                             saved.fetch_max(generation, Ordering::SeqCst);
@@ -52,7 +58,7 @@ impl Prefs {
                 }
             });
         }
-        Arc::new(Prefs { map: Mutex::new(map), load_failed, changed: AtomicU64::new(0), saved, tx })
+        Arc::new(Prefs { map, load_failed, changed, saved, tx })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Map> {
@@ -70,32 +76,30 @@ impl Prefs {
 
     /// Stores `value` and schedules a save; an unchanged value does not rewrite the file.
     pub fn set(&self, key: &str, value: &str) {
-        let snapshot = {
+        {
             let mut map = self.lock();
             if map.get(key).map(String::as_str) == Some(value) {
                 return;
             }
             map.insert(key.to_owned(), value.to_owned());
-            map.clone()
-        };
-        if self.load_failed {
-            return;
+            if self.load_failed {
+                return;
+            }
+            self.changed.fetch_add(1, Ordering::SeqCst);
         }
-        let generation = self.changed.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self.tx.send((generation, snapshot));
+        let _ = self.tx.send(());
     }
 
     /// Replaces every stored setting with `entries` and schedules a save (View › Reset to default,
     /// Tools › Import settings). An explicit replace also saves when `prefs.json` could not be read
     /// at start-up.
     pub fn replace_all(&self, entries: Map) {
-        let snapshot = {
+        {
             let mut map = self.lock();
             *map = entries;
-            map.clone()
-        };
-        let generation = self.changed.fetch_add(1, Ordering::SeqCst) + 1;
-        let _ = self.tx.send((generation, snapshot));
+            self.changed.fetch_add(1, Ordering::SeqCst);
+        }
+        let _ = self.tx.send(());
     }
 
     /// Waits (briefly) until every change is on disk. Called once after the event loop ends, before the
@@ -158,6 +162,25 @@ mod tests {
         prefs.flush();
         let saved: Map = serde_json::from_str(&std::fs::read_to_string(config.join("prefs.json")).unwrap()).unwrap();
         assert_eq!(saved, Map::from([("__migrated_v1".to_string(), "1".to_string())]));
+        let _ = std::fs::remove_dir_all(config.parent().unwrap());
+    }
+
+    #[test]
+    fn a_burst_of_changes_ends_on_disk_as_the_latest_values() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let (core, config) = temp_core("burst");
+        std::fs::write(config.join("prefs.json"), "{}").unwrap();
+        let prefs = Prefs::load(&rt, &core);
+        for i in 0..500 {
+            prefs.set("n", &i.to_string());
+            prefs.set(&format!("k{}", i % 7), &i.to_string());
+        }
+        prefs.flush();
+        assert_eq!(prefs.saved.load(Ordering::SeqCst), prefs.changed.load(Ordering::SeqCst));
+        let saved: Map = serde_json::from_str(&std::fs::read_to_string(config.join("prefs.json")).unwrap()).unwrap();
+        assert_eq!(saved.get("n").map(String::as_str), Some("499"));
+        assert_eq!(saved.get("k0").map(String::as_str), Some("497"));
+        assert_eq!(saved.len(), 8);
         let _ = std::fs::remove_dir_all(config.parent().unwrap());
     }
 

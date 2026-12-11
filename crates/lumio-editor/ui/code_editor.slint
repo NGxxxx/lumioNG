@@ -16,7 +16,7 @@
 
 import { ListView } from "std-widgets.slint";
 
-// Scroll bar in a gutter beside the lines (r457; a copy of lumio-grid's `ScrollBar`, which this crate
+// Scroll bar in a gutter beside the lines (a copy of lumio-grid's `ScrollBar`, which this crate
 // cannot import). The fluent bars were drawn over the text with a near-invisible thumb.
 component ScrollBar {
     in property <bool> horizontal;
@@ -279,7 +279,7 @@ export component CodeEditor inherits Rectangle {
 
     property <length> gutter-width: max(2, ("" + root.view.line-count).character-count) * root.char-width + 20px;
     property <length> text-left: root.gutter-width + 6px;
-    // Scroll bar gutters (r457): line count and widths are known, so no binding loop.
+    // Scroll bar gutters: line count and widths are known, so no binding loop.
     property <length> bar: 10px;
     property <length> text-w: root.text-left + (root.view.max-line-len + 2) * root.char-width;
     property <length> vbar-w: root.view.line-count * root.line-height > menu-area.height - (root.text-w > root.width - root.bar ? root.bar : 0px) ? root.bar : 0px;
@@ -434,7 +434,7 @@ export component CodeEditor inherits Rectangle {
         mouse-drag-pan-enabled: false;
         // No wrapping (like the legacy editor's default): long lines scroll horizontally.
         content-width: max(self.width, root.text-w);
-        // Rows draw only a window of columns around the view (very long lines, r456).
+        // Rows draw only a window of columns around the view (very long lines).
         changed content-x => {
             root.command("h-view", root.char-width > 0 ? floor(max(0px, -self.content-x) / root.char-width) : 0);
         }

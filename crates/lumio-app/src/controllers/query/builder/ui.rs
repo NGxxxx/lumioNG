@@ -321,6 +321,7 @@ impl QueryTabs {
         let Some(Some((session, db, coll, pipeline, seq, i))) = self.with_tab(id, |t| {
             let i = t.builder.selected?;
             t.builder.preview_seq += 1;
+            t.preview_loading = false; // an older preview's answer is dropped
             Some((t.session.clone(), t.db.clone(), t.builder.coll.clone(), t.builder.preview_pipeline(i), t.builder.preview_seq, i))
         }) else {
             return;
@@ -330,6 +331,8 @@ impl QueryTabs {
         if db.is_empty() || coll.is_empty() {
             return;
         }
+        self.with_tab(id, |t| t.preview_loading = true);
+        self.refresh();
         let (core, timeout) = (self.b.core.clone(), self.timeout_ms());
         let me = self.clone();
         self.b.run(
@@ -343,6 +346,7 @@ impl QueryTabs {
                 if me.with_tab(id, |t| t.builder.preview_seq) != Some(seq) {
                     return;
                 }
+                me.with_tab(id, |t| t.preview_loading = false);
                 match res {
                     Ok(rows) => {
                         me.with_tab(id, |t| {

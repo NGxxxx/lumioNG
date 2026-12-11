@@ -121,6 +121,17 @@ export component BulkDialog inherits Modal {
             color: Theme.fg;
             vertical-alignment: center;
         }
+        if BulkUi.counting: Text {
+            text: @tr("destructive_counting" => "Counting documents…");
+            color: Theme.muted;
+            vertical-alignment: center;
+        }
+    }
+    // Why the run button waits (it needs the count, or a failed count).
+    if BulkUi.scope == "filter" && BulkUi.count == "" && !BulkUi.count-failed && !BulkUi.counting && !BulkUi.running: Text {
+        text: @tr("bulk_dialog_count_first" => "Count the matching documents first; {0} is enabled after that.", BulkUi.mode == "update" ? @tr("common_update" => "Update") : @tr("common_delete" => "Delete"));
+        color: Theme.muted;
+        wrap: word-wrap;
     }
     if BulkUi.result.key != "" || BulkUi.result.arg != "": Text { text: DocsMessages.text(BulkUi.result); color: Theme.ok-fg; wrap: word-wrap; }
     if BulkUi.error.key != "" || BulkUi.error.arg != "": ErrorText { text: DocsMessages.text(BulkUi.error); }

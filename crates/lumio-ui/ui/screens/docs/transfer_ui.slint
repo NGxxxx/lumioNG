@@ -126,9 +126,11 @@ export struct ExportRow {
 export global ExportUi {
     // "pick" (collections to a folder) | "scoped" (one collection to a file).
     in property <string> mode: "pick";
-    // Scoped export of rows already in memory (query results without a source collection, r222):
+    // Scoped export of rows already in memory (query results without a source collection):
     // no BSON, no metadata sidecar.
     in property <bool> memory;
+    // A query tab's result (streamed from its find / pipeline): no metadata sidecar.
+    in property <bool> no-metadata;
     in property <string> ns;
     in property <string> summary;
     in property <bool> has-picker;

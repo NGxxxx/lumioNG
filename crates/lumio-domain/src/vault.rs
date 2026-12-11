@@ -1,5 +1,5 @@
 //! Pure helpers for the master-password vault (the file fallback of saved secrets).
-//! Port of `legacy/web/src/lib/domain/vault.ts`.
+//! Port of the 0.6.0 `vault.ts`.
 //!
 //! The TS functions take `unknown` / arbitrary objects and match fields by name (every `*Enc`
 //! field, the `{ kind, message }` error shape). They take `serde_json::Value` here to keep exactly

@@ -22,7 +22,8 @@ pub enum DevStep {
     Db(String),
     Coll { db: String, coll: String, view: Option<CollectionView> },
     Query(Option<String>),
-    Watch { db: String, coll: Option<String> },
+    /// `watch:` opens the change stream view, `watchq:` the profiler (Queries) view.
+    Watch { db: String, coll: Option<String>, queries: bool },
     Compare { db: String, coll: String },
     NewDoc { db: String, coll: String },
     Dialog(String),
@@ -41,11 +42,13 @@ pub enum DevStep {
     Rss(String),
 }
 
-/// `ui:` steps: collection view / filter / sort, grid row actions (peek, menu, inline edit), the
-/// database page's stats and diagram, the validator editor, the query tab's run / builder / panes.
-const UI_STEPS: [&str; 25] = [
+/// `ui:` steps: collection view / filter / sort, grid row actions (peek, menu, inline edit), Watch
+/// (select / pause a change, start the profiler, select a query), the
+/// database page's stats and diagram, the validator editor, the query tab's run / builder (select a stage) / panes.
+const UI_STEPS: [&str; 33] = [
     "tree", "filter-json", "quick", "sort", "peek", "peekjson", "menu", "edit", "stats", "diagram", "validator", "run", "builder", "history", "explain", "qlog",
-    "settings", "qtree", "open", "dest", "cycle", "cview", "view", "fjson", "ftree",
+    "settings", "qtree", "open", "dest", "cycle", "cview", "view", "fjson", "ftree", "rows", "showall", "count",
+    "wselect", "wtoggle", "qstart", "qselect", "stage",
 ];
 
 // `close` dismisses the start-up session manager and any modal (screenshots).
@@ -87,10 +90,13 @@ fn step(raw: &str) -> Result<DevStep, String> {
         }
         ("query", None) => Ok(DevStep::Query(None)),
         ("query", Some(stmt)) => Ok(DevStep::Query(Some(stmt.to_string()))),
-        ("watch", Some(r)) => match r.split_once('.') {
-            Some(_) => namespace(r).map(|(db, c)| DevStep::Watch { db, coll: Some(c) }),
-            None => Ok(DevStep::Watch { db: name(r, "database")?, coll: None }),
-        },
+        ("watch" | "watchq", Some(r)) => {
+            let queries = head == "watchq";
+            match r.split_once('.') {
+                Some(_) => namespace(r).map(|(db, c)| DevStep::Watch { db, coll: Some(c), queries }),
+                None => Ok(DevStep::Watch { db: name(r, "database")?, coll: None, queries }),
+            }
+        }
         ("compare", Some(r)) => namespace(r).map(|(db, coll)| DevStep::Compare { db, coll }),
         ("doc", Some(r)) => match r.strip_prefix("new:") {
             Some(ns) => namespace(ns).map(|(db, coll)| DevStep::NewDoc { db, coll }),
@@ -206,7 +212,7 @@ pub fn apply(nav: &Arc<Nav>, b: &Bridge, session: Option<&str>, step: &DevStep) 
             let stmt = stmt.clone().unwrap_or_else(|| lumio_domain::query_statement::aggregate_template(""));
             nav.open_query(Some(s), None, &stmt, None);
         }
-        DevStep::Watch { db, coll } => nav.open_watch(Some(s), Some(db.clone()), coll.clone(), None, "changes"),
+        DevStep::Watch { db, coll, queries } => nav.open_watch(Some(s), Some(db.clone()), coll.clone(), None, if *queries { "queries" } else { "changes" }),
         DevStep::Compare { db, coll } => nav.open_compare(Some(s), db, coll),
         DevStep::NewDoc { db, coll } => {
             nav.open_document(Some(s), db, coll, crate::controllers::nav::DocMode::Insert, None);
@@ -277,6 +283,7 @@ fn ui_step(nav: &Arc<Nav>, b: &Bridge, name: &str, arg: &str) {
                 "run" => q.invoke_run(),
                 "explain" => q.invoke_explain(),
                 "builder" => q.invoke_set_mode("builder".into()),
+                "stage" => q.invoke_stage_select(arg.parse().unwrap_or(0)),
                 "history" => q.invoke_command("history".into()),
                 "qlog" => q.invoke_set_bottom("log".into()),
                 "settings" => q.set_settings_open(true),
@@ -285,6 +292,25 @@ fn ui_step(nav: &Arc<Nav>, b: &Bridge, name: &str, arg: &str) {
                 "view" => c.invoke_set_view(arg.parse().unwrap_or(0)),
                 "fjson" => ui.global::<crate::DocFormUi>().invoke_show_json(),
                 "ftree" => ui.global::<crate::DocFormUi>().invoke_show_tree(),
+                "rows" => c.invoke_set_page_size(arg.parse().unwrap_or(50)),
+                "showall" => c.invoke_show_all(arg == "confirmed"),
+                "wselect" => ui.global::<crate::WatchUi>().invoke_select(arg.parse().unwrap_or(0)),
+                "wtoggle" => ui.global::<crate::WatchUi>().invoke_toggle(),
+                "qstart" => ui.global::<crate::WatchUi>().invoke_q_start(),
+                "qselect" => ui.global::<crate::WatchUi>().invoke_q_select(arg.parse().unwrap_or(0)),
+                "count" => {
+                    use slint::Model;
+                    eprintln!(
+                        "DEV count: rows {} total {} all {} page-size {} busy {} loading-all {} read {}",
+                        c.get_table_rows().row_count(),
+                        c.get_total(),
+                        c.get_all_shown(),
+                        c.get_page_size(),
+                        c.get_busy(),
+                        c.get_loading_all(),
+                        c.get_load_done()
+                    );
+                }
                 _ => {}
             }
         }),
@@ -331,8 +357,8 @@ mod tests {
                 DevStep::Coll { db: s("shop"), coll: s("orders"), view: Some(CollectionView::Schema) },
                 DevStep::Query(None),
                 DevStep::Query(Some(s("db.a.find()"))),
-                DevStep::Watch { db: s("shop"), coll: None },
-                DevStep::Watch { db: s("shop"), coll: Some(s("orders")) },
+                DevStep::Watch { db: s("shop"), coll: None, queries: false },
+                DevStep::Watch { db: s("shop"), coll: Some(s("orders")), queries: false },
                 DevStep::Compare { db: s("shop"), coll: s("orders") },
                 DevStep::NewDoc { db: s("shop"), coll: s("orders") },
                 DevStep::Dialog(s("about")),
@@ -391,7 +417,8 @@ mod tests {
     #[test]
     fn collection_names_with_dots_split_on_the_first_dot() {
         assert_eq!(parse("coll:shop.system.views/data").unwrap(), [DevStep::Coll { db: s("shop"), coll: s("system.views"), view: Some(CollectionView::Data) }]);
-        assert_eq!(parse("watch:shop.a.b").unwrap(), [DevStep::Watch { db: s("shop"), coll: Some(s("a.b")) }]);
+        assert_eq!(parse("watch:shop.a.b").unwrap(), [DevStep::Watch { db: s("shop"), coll: Some(s("a.b")), queries: false }]);
+        assert_eq!(parse("watchq:shop.orders").unwrap(), [DevStep::Watch { db: s("shop"), coll: Some(s("orders")), queries: true }]);
         assert_eq!(parse("doc:new:d.c.x").unwrap(), [DevStep::NewDoc { db: s("d"), coll: s("c.x") }]);
     }
 

@@ -138,7 +138,7 @@ pub fn flatten_editable_doc<'a, S: AsRef<str>>(
 }
 
 fn collect_expandable_paths(value: &Value, path: String, acc: &mut HashSet<String>) {
-    if !child_count_of(value).is_some_and(|(n, _)| n > 0) {
+    if child_count_of(value).is_none_or(|(n, _)| n == 0) {
         return;
     }
     for (k, _, v) in children_of(value) {
@@ -228,7 +228,7 @@ pub fn existing_keys_at(root: &Value, segments: &[PathSegment]) -> Vec<String> {
 }
 
 /// Immutably rebuild `root` along `segments`, applying `at_target` to the node at that path.
-/// ASSUMPTION: where JS would throw (an index into a non-array) the node is left unchanged; a key
+/// Assumption: where JS would throw (an index into a non-array) the node is left unchanged; a key
 /// into a non-object starts from an empty object (JS `{...undefined}`).
 fn rebuild_along(root: Option<&Value>, segments: &[PathSegment], at_target: &dyn Fn(Option<&Value>) -> Value) -> Value {
     let Some((seg, rest)) = segments.split_first() else { return at_target(root) };
@@ -297,7 +297,7 @@ pub fn insert_at_path(root: &Value, segments: &[PathSegment], key: Option<&str>,
             arr.push(value.clone());
             Value::Array(arr)
         }
-        // ASSUMPTION: appending to a non-array throws in JS; leave the node unchanged.
+        // Assumption: appending to a non-array throws in JS; leave the node unchanged.
         (None, n) => n.cloned().unwrap_or(Value::Null),
         (Some(k), n) => {
             let mut obj = match n {

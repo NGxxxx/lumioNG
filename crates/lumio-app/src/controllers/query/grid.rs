@@ -69,6 +69,15 @@ pub fn create(ui: &AppWindow, id: u64, depth: Option<usize>, on_action: impl Fn(
     VIEWS.with(|m| m.borrow_mut().insert(id, Rc::new(v)));
 }
 
+/// Row height of every open tab's views (density / UI size changed).
+pub fn set_row_height(h: f32) {
+    let all: Vec<Rc<Views>> = VIEWS.with(|v| v.borrow().values().cloned().collect());
+    for v in all {
+        v.table.set_row_height(h);
+        v.tree.set_row_height(crate::controllers::collection_tabs::tree_row_height(h));
+    }
+}
+
 pub fn remove(id: u64) {
     VIEWS.with(|v| v.borrow_mut().remove(&id));
     if SHOWN.with(Cell::get) == Some(id) {

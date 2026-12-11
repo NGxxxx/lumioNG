@@ -653,6 +653,70 @@ globalThis.__DBNAME = "testdb";
         assert_eq!(tag, "cursorRef");
     }
 
+    /// `(tag, reshaped, pure)` of `__finalize(<expr>)`.
+    fn finalized(expr: &str) -> (String, bool, bool) {
+        let rt = Runtime::new().unwrap();
+        let ctx = Context::full(&rt).unwrap();
+        ctx.with(|ctx| {
+            ctx.eval::<(), _>(STUBS).unwrap();
+            ctx.eval::<(), _>(PRELUDE).unwrap();
+            ctx.eval::<(), _>(format!("globalThis.__r = __finalize({expr});")).unwrap();
+            (ctx.eval("__r.t").unwrap(), ctx.eval("__r.reshaped === true").unwrap(), ctx.eval("__r.pure === true").unwrap())
+        })
+    }
+
+    #[test]
+    fn pipelines_that_keep_source_documents_stay_editable() {
+        for p in [
+            "[]",
+            r#"[{"$match":{"a":1}},{"$sort":{"a":-1}},{"$skip":5},{"$limit":10}]"#,
+            r#"[{"$sample":{"size":3}}]"#,
+            r#"[{"$project":{"a":1,"b.c":true}}]"#,
+            r#"[{"$project":{"secret":0,"_id":1}}]"#,
+            r#"[{"$unset":"secret"}]"#,
+            r#"[{"$unset":["a","b.c"]}]"#,
+        ] {
+            assert_eq!(finalized(&format!("db.c.aggregate({p})")), ("cursorRef".into(), false, false), "{p}");
+        }
+        assert!(!finalized("db.c.find({a:1})").1, "find is never reshaped");
+    }
+
+    #[test]
+    fn reshaping_pipelines_are_read_only() {
+        for p in [
+            r#"[{"$group":{"_id":"$a"}}]"#,
+            r#"[{"$lookup":{"from":"u","localField":"u","foreignField":"_id","as":"user"}}]"#,
+            r#"[{"$addFields":{"x":1}}]"#,
+            r#"[{"$set":{"x":1}}]"#,
+            r#"[{"$unwind":"$tags"}]"#,
+            r#"[{"$replaceRoot":{"newRoot":"$sub"}}]"#,
+            r#"[{"$replaceWith":"$sub"}]"#,
+            r#"[{"$facet":{"a":[]}}]"#,
+            r#"[{"$bucket":{"groupBy":"$a","boundaries":[0,10]}}]"#,
+            r#"[{"$sortByCount":"$a"}]"#,
+            r#"[{"$count":"n"}]"#,
+            r#"[{"$unionWith":"other"}]"#,
+            r#"[{"$project":{"_id":0,"a":1}}]"#,
+            r#"[{"$project":{"a":"$b"}}]"#,
+            r#"[{"$project":{"a":{"b":1}}}]"#,
+            r#"[{"$project":{}}]"#,
+            r#"[{"$unset":"_id"}]"#,
+            r#"[{"$unset":["a","_id.x"]}]"#,
+            r#"[{"$match":{}},{"$group":{"_id":null}}]"#,
+            r#"[{"$match":{},"$sort":{"a":1}}]"#,
+        ] {
+            assert_eq!(finalized(&format!("db.c.aggregate({p})")), ("cursorRef".into(), true, false), "{p}");
+        }
+    }
+
+    #[test]
+    fn an_opened_reshaping_cursor_materializes_without_provenance() {
+        let (tag, reshaped, pure) = finalized(r#"(function(){ var c = db.c.aggregate([{"$group":{"_id":"$a"}}]); c.hasNext(); return c; })()"#);
+        assert_eq!((tag.as_str(), reshaped, pure), ("cursor", true, false));
+        let (tag, reshaped, pure) = finalized(r#"(function(){ var c = db.c.aggregate([{"$match":{}}]); c.hasNext(); return c; })()"#);
+        assert_eq!((tag.as_str(), reshaped, pure), ("cursor", false, true));
+    }
+
     #[test]
     fn impure_cursor_returned_directly_still_materializes_via_to_array() {
         // When the original (impure) cursor instance is returned directly, __finalize must fall through to the materialize/toArray path.

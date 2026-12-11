@@ -45,6 +45,7 @@ component BarButton inherits Rectangle {
     property <color> ink: area.has-hover || root.on ? Theme.fg : Theme.muted;
     row := HorizontalLayout {
         x: 0.5 * Theme.rem;
+        width: parent.width - 1 * Theme.rem;
         spacing: 0.3125 * Theme.rem;
         if root.live: LiveDot { y: (parent.height - self.height) / 2; on: true; }
         if root.icon != "": Path {

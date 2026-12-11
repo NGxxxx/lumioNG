@@ -96,7 +96,7 @@ impl Confirm {
         });
     }
 
-    /// Asks for a file path (typed: no file dialogs, ruling 19); `run` gets the trimmed path.
+    /// Asks for a file path (typed: no file dialogs); `run` gets the trimmed path.
     pub fn ask_path(&self, ui: &AppWindow, title: Msg, initial: String, run: impl FnOnce(&AppWindow, String) + Send + 'static) {
         *lock(&self.path) = Some(Box::new(run));
         let g = ui.global::<ServerUi>();

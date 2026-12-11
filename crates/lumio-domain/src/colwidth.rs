@@ -10,7 +10,7 @@ use crate::js::{longer_than_utf16, utf16_len};
 use crate::schema::{get_by_segments, ColumnField};
 
 /// Approximate px per character at the grid font size.
-// ASSUMPTION: kept from the web app (13px UI font); re-tune once the Slint font is chosen.
+// Kept from 0.6.0 (13px UI font).
 const CHAR_PX: f32 = 7.0;
 /// Cell horizontal padding + a little breathing room.
 const PAD_PX: f32 = 20.0;

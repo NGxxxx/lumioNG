@@ -1,5 +1,9 @@
 {
-  "$comment": "Keys the Slint app adds on top of legacy/web/messages. Run scripts/messages_to_po.sh after editing.",
+  "$comment": "Keys the Slint app adds on top of po/en.json and po/vi.json (the 0.6.0 catalogs). Run scripts/messages_to_po.sh after editing.",
+  "about_dialog_label_website": {
+    "en": "Website",
+    "vi": "Trang web"
+  },
   "app_grid_show_hidden": {
     "en": "Show hidden columns ({count})",
     "vi": "Hiện các cột đã ẩn ({count})"
@@ -11,6 +15,18 @@
   "app_projection_invalid": {
     "en": "Fields can only hide fields, e.g. {\"bigField\": 0} (_id stays shown).",
     "vi": "Fields chỉ dùng để ẩn field, ví dụ {\"bigField\": 0} (_id luôn hiện)."
+  },
+  "query_tab_capped_bytes_notice": {
+    "en": "Showing first {cap} results (cut at the 48 MB size limit).",
+    "vi": "Hiển thị {cap} kết quả đầu (bị cắt ở giới hạn 48 MB)."
+  },
+  "context_menu_export_loaded_results": {
+    "en": "Loaded results ({count}) to file…",
+    "vi": "Các kết quả đã tải ({count}) ra file…"
+  },
+  "app_task_failed": {
+    "en": "Internal error: {message}",
+    "vi": "Lỗi nội bộ: {message}"
   },
   "app_sort_placeholder": {
     "en": "Sort",
@@ -219,5 +235,25 @@
   "app_tab_watch_deployment": {
     "en": "Watch: Whole deployment",
     "vi": "Theo dõi: Toàn bộ server"
+  },
+  "query_tab_reshaped_readonly": {
+    "en": "Read-only: this pipeline reshapes documents, so its rows cannot be edited or deleted in the collection.",
+    "vi": "Chỉ đọc: pipeline này biến đổi document nên không thể sửa hoặc xóa các dòng trong collection."
+  },
+  "bulk_dialog_count_first": {
+    "en": "Count the matching documents first; {action} is enabled after that.",
+    "vi": "Hãy đếm các document khớp trước; sau đó mới bật {action}."
+  },
+  "app_tree_resize_editor": {
+    "en": "Drag to resize",
+    "vi": "Kéo để đổi kích thước"
+  },
+  "app_show_all_progress": {
+    "en": "Loading all documents… {done} of {total}",
+    "vi": "Đang tải tất cả document… {done} / {total}"
+  },
+  "app_show_all_progress_unknown": {
+    "en": "Loading all documents… {done} read",
+    "vi": "Đang tải tất cả document… đã đọc {done}"
   }
 }

@@ -43,6 +43,7 @@ fn outcome(result: ResultDisplay, console: &[&str]) -> ScriptOutcome {
         console: console.iter().map(|t| ConsoleEntry { level: "log".into(), text: t.to_string() }).collect(),
         result,
         provenance: Some(Provenance { db: "shop".into(), coll: "orders".into() }),
+        reshaped: false,
         capped: false,
         error: None,
         explain_hint: None,
@@ -50,7 +51,7 @@ fn outcome(result: ResultDisplay, console: &[&str]) -> ScriptOutcome {
 }
 
 fn done(o: ScriptOutcome) -> RunDone {
-    RunDone { outcome: Ok(o), page: None, total: None, elapsed_ms: 12 }
+    RunDone { outcome: Ok(o), page: None, total: None, elapsed_ms: 12, cap: 1000 }
 }
 
 fn rows(n: usize) -> Vec<String> {
@@ -73,12 +74,25 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     assert!(!g.get_can_builder(), "find() has no builder");
     find(ui, "Query #1", AccessibleRole::Tab);
 
+    // ---- View › Density / UI size reach the open result grids -----------------------------------
+    let row_h = || g.get_table_state().row_data(0).map(|s| s.4).unwrap_or_default(); // row-h
+    let theme = ui.global::<crate::Theme>();
+    let font = theme.get_font_size();
+    theme.set_font_size(font + 3.0);
+    crate::controllers::settings::sync_row_heights(ui);
+    assert_eq!(row_h(), crate::controllers::collection_tabs::row_height(font + 3.0));
+    theme.set_font_size(font);
+    crate::controllers::settings::sync_row_heights(ui);
+    assert_eq!(row_h(), crate::controllers::collection_tabs::row_height(font));
+
     // ---- Format: the real formatter's output applied as one edit; stale results are dropped ----
     let src = editor::text(id);
     let formatted = lumio_core::script::format::beautify("db.orders.find({a:1})").unwrap();
     assert!(!super::apply_format(id, "db.other.find()", &formatted), "the text changed meanwhile");
     assert!(!super::apply_format(id, &src, &src), "unchanged text is not rewritten");
+    let version = q.open_tab_versions().0[0].3;
     editor::set_text(id, "db.orders.find({a:1})");
+    assert!(q.open_tab_versions().0[0].3 > version, "a text change bumps the version the autosave compares");
     assert!(super::apply_format(id, "db.orders.find({a:1})", &formatted));
     assert_eq!(editor::text(id), "db.orders.find({\n  a: 1\n})");
     editor::set_text(id, &src);
@@ -137,6 +151,8 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     assert_eq!(g.get_table_rows().row_count(), 3);
     assert_eq!(g.get_elapsed(), "12 ms");
     assert!(g.get_capped());
+    // The notice states this run's cap: 3 rows kept under a 1000-row cap, so the 48 MB cap stopped it.
+    assert_eq!((g.get_cap(), g.get_cap_bytes()), (3, true));
     assert_eq!(g.get_console().row_count(), 1);
     assert_eq!(q.history.entries().len(), 1, "the run is in the history");
     assert!(prefs.get("lumio.queryHistory.v1").is_some_and(|h| h.contains("db.orders.find")), "0.6.0 key");
@@ -164,6 +180,15 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     for item in ["peek", "open", "follow", "refresh", "copy_value", "copy_id", "copy_json", "copy_csv", "export_sel", "export_all", "delete"] {
         assert!(menu.contains(&item.to_string()), "{item} in {menu:?}");
     }
+    // The capped run holds only its first rows: "All" says "Loaded results (3)".
+    assert!(crate::controllers::grid_menu::rows_with_children(ui).iter().any(|r| r.id == "export_all" && r.label.key == "context_menu_export_loaded_results" && r.label.arg == "3"));
+    // "Selected" writes the selected rows as shown (not the source documents re-read by `_id`).
+    c.invoke_menu_action("export_sel".into());
+    let e = ui.global::<crate::ExportUi>();
+    assert!(e.get_memory());
+    assert_eq!((e.get_file().as_str(), e.get_summary().as_str()), ("orders.json", "Export 1 selected document"));
+    e.invoke_close();
+    q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 1, path: Some("status".into()), x: 0.0, y: 0.0 });
     ui.set_status(crate::Msg::default());
     c.invoke_menu_action("copy_csv".into());
     assert_eq!(ui.get_status().key, "about_dialog_copied", "the query's handler got the click");
@@ -190,10 +215,12 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     let seq = g.get_search_focus_seq();
     q.grid_action(id, 0, lumio_grid::GridAction::FocusSearch);
     assert_eq!(g.get_search_focus_seq(), seq + 1);
-    // Results without a source collection export the loaded rows (ruling 222).
+    // Results without a source collection export the loaded rows.
     let mut o = outcome(ResultDisplay::Docs { rows: rows(2) }, &[]);
     o.provenance = None;
-    q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([])", done(o));
+    o.reshaped = true;
+    q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([{ $group: { _id: '$status' } }])", done(o));
+    assert!(g.get_reshaped(), "a reshaping pipeline says why its rows are read-only");
     q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
     assert!(crate::controllers::grid_menu::rows_with_children(ui).iter().any(|r| r.id == "export_all" && r.enabled));
     assert!(c.get_menu().iter().any(|r| r.id == "copy_value"), "Copy items inline without a source collection (0.6.0)");
@@ -216,6 +243,7 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
         limit: None,
     });
     q.apply_run(ui, id, 0, "shop", "db.orders.find({ status: 'x' })", done(o));
+    assert!(!g.get_reshaped());
 
     // ---- explain: the plan, a suggested index, the confirmation ---------------------------
     g.invoke_set_view("explain".into());
@@ -251,25 +279,33 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
         fixed_limit: None,
     };
     let page: Vec<lumio_core::bson_json::RawDoc> = rows(50).into_iter().map(|r| serde_json::value::RawValue::from_string(r).unwrap()).collect();
-    q.apply_run(ui, id, 0, "shop", "db.orders.find()", RunDone { outcome: Ok(outcome(cursor, &[])), page: Some(Ok(page)), total: Some(Ok(120)), elapsed_ms: 3 });
+    q.apply_run(ui, id, 0, "shop", "db.orders.find()", RunDone { outcome: Ok(outcome(cursor, &[])), page: Some(Ok(page)), total: Some(Ok(120)), elapsed_ms: 3, cap: 1000 });
     assert!(g.get_paged());
     assert_eq!((g.get_page(), g.get_page_count(), g.get_total()), (1, 3, 120));
     assert_eq!(g.get_table_rows().row_count(), 50);
-    // "All results to file…" never exports just the loaded page: a paged aggregate reads its whole
-    // result first (no dialog from the 50 rows), a fixed `.limit(5)` exports its 5 rows.
+    // "All results to file…" never exports just the loaded page: a paged result streams its whole
+    // find / pipeline (skip kept, no metadata sidecar), a fixed `.limit(5)` exports its 5 rows.
     let c = ui.global::<crate::CollUi>();
     let e = ui.global::<crate::ExportUi>();
     let page = || -> Vec<lumio_core::bson_json::RawDoc> { rows(50).into_iter().map(|r| serde_json::value::RawValue::from_string(r).unwrap()).collect() };
     let agg = ResultDisplay::CursorQuery { cursor_kind: "agg".into(), db: "shop".into(), coll: "orders".into(), query: "[]".into(), sort: None, projection: None, base_skip: 0, fixed_limit: None };
-    q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([])", RunDone { outcome: Ok(outcome(agg, &[])), page: Some(Ok(page())), total: Some(Ok(120)), elapsed_ms: 3 });
+    q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([])", RunDone { outcome: Ok(outcome(agg, &[])), page: Some(Ok(page())), total: Some(Ok(120)), elapsed_ms: 3, cap: 1000 });
     assert_eq!((g.get_total(), g.get_table_rows().row_count()), (120, 50));
-    e.set_summary("".into());
     q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
     c.invoke_menu_action("export_all".into());
-    assert_eq!(e.get_summary(), "", "not opened on the loaded page");
+    assert_eq!(e.get_summary(), "Export 120 selected documents", "the whole result, not the loaded page");
+    assert!(!e.get_memory() && e.get_no_metadata());
+    assert_eq!(e.get_file(), "orders.json");
+    e.invoke_close();
+    let skipped = ResultDisplay::CursorQuery { cursor_kind: "find".into(), db: "shop".into(), coll: "orders".into(), query: "{}".into(), sort: None, projection: Some(r#"{"status":1}"#.into()), base_skip: 20, fixed_limit: None };
+    q.apply_run(ui, id, 0, "shop", "db.orders.find({}, {status: 1}).skip(20)", RunDone { outcome: Ok(outcome(skipped, &[])), page: Some(Ok(page())), total: Some(Ok(120)), elapsed_ms: 3, cap: 1000 });
+    q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
+    c.invoke_menu_action("export_all".into());
+    assert_eq!(e.get_summary(), "Export 100 selected documents", "the skipped rows are not exported");
+    e.invoke_close();
     let limited = ResultDisplay::CursorQuery { cursor_kind: "find".into(), db: "shop".into(), coll: "orders".into(), query: "{}".into(), sort: None, projection: None, base_skip: 0, fixed_limit: Some(5) };
     let five: Vec<lumio_core::bson_json::RawDoc> = page().into_iter().take(5).collect();
-    q.apply_run(ui, id, 0, "shop", "db.orders.find().limit(5)", RunDone { outcome: Ok(outcome(limited, &[])), page: Some(Ok(five)), total: None, elapsed_ms: 3 });
+    q.apply_run(ui, id, 0, "shop", "db.orders.find().limit(5)", RunDone { outcome: Ok(outcome(limited, &[])), page: Some(Ok(five)), total: None, elapsed_ms: 3, cap: 1000 });
     q.grid_action(id, 0, lumio_grid::GridAction::ContextMenu { row: 0, path: None, x: 0.0, y: 0.0 });
     c.invoke_menu_action("export_all".into());
     assert_eq!(e.get_summary(), "Export 5 selected documents", "the 5 results, not every match");
@@ -374,6 +410,13 @@ pub fn query_tab_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>, prefs:
     assert_eq!(g.get_stages().row_count(), 2);
     assert!(editor::text(id).contains("$limit"), "{}", editor::text(id));
     find(ui, "$limit", AccessibleRole::Groupbox);
+    // The card buttons send their own actions (a mix-up with their icon paths compiles fine).
+    press(ui, "Duplicate stage");
+    assert_eq!(g.get_stages().row_count(), 3, "Duplicate adds a card");
+    press(ui, "Cut");
+    assert_eq!((g.get_stages().row_count(), g.get_has_stage_clipboard()), (2, true), "Cut removes a card into the clipboard");
+    press(ui, "Paste");
+    assert_eq!(g.get_stages().row_count(), 3, "Paste puts it back");
     // Preview of a card replaces the result until "Show full result".
     q.apply_run(ui, id, 0, "shop", "db.orders.aggregate([])", done(outcome(ResultDisplay::Docs { rows: rows(4) }, &[])));
     q.show_preview(id, rows(2), 1, 2);
@@ -589,7 +632,7 @@ pub fn session_switch_flow(ui: &AppWindow, nav: &Arc<Nav>, q: &Arc<QueryTabs>) {
     assert!(!g.get_running());
 
     // A rebound tab on a session with no database selected: "select a database first", nothing executes
-    // (never the tab's old database, which may name another server's, r425).
+    // (never the tab's old database, which may name another server's).
     editor::set_text(id, &editor_text);
     nav.session_opened("s4", false);
     nav.session_connected("s4");

@@ -7,6 +7,7 @@ import { CollUi, PeekData, PeekField } from "../coll_ui.slint";
 import { Messages } from "../messages.slint";
 import { Modal, ModalFooter, DialogButton } from "modal.slint";
 import { ConfirmDialog } from "dialogs.slint";
+import { Icon, IconText, Icons } from "../widgets.slint";
 
 export component EditValueDialog inherits Modal {
     title: @tr("grid_edit_value_title" => "Edit value");
@@ -192,7 +193,7 @@ export component PeekButton inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     property <color> fg: root.primary ? Theme.on-accent : root.danger ? Theme.danger : root.ghost ? (root.on ? Theme.accent : ta.has-hover ? Theme.fg : Theme.muted) : Theme.fg;
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-radius: Theme.radius;
         border-width: root.primary || root.ghost ? 0 : 1px;
@@ -261,7 +262,7 @@ export component DocPeekDrawer inherits Rectangle {
     property <bool> bulk: root.data.selection > 1 && root.data.changes.length == 0 && !root.data.is-ref;
 
     // 0.6.0 `.drawer`: popover, a `--c-surface1` rule on the left, a shadow while floating.
-    // Painted by a child: a shadow on the root makes Slint inline the drawer at every use (r452).
+    // Painted by a child: a shadow on the root makes Slint inline the drawer at every use.
     accessible-role: groupbox;
     accessible-label: @tr("peek_title" => "Document");
     Rectangle {
@@ -324,15 +325,13 @@ export component DocPeekDrawer inherits Rectangle {
                     Rectangle { horizontal-stretch: 1; }
                     if !root.data.is-ref && root.data.text != "": PeekButton {
                         ghost: true;
-                        text: "⧉";
-                        icon: "M9.5 2.5 H13.5 V6.5 M13.5 2.5 L8 8 M11.5 9.5 V13.5 H2.5 V4.5 H6.5";
+                        icon: Icons.external;
                         label: @tr("peek_open_tab" => "Open in tab");
                         clicked => { root.action("open-tab"); }
                     }
                     PeekButton {
                         ghost: true;
-                        text: "📌";
-                        icon: "M6 2.5 H10 M7 2.5 V6.5 L4.5 9.5 H11.5 L9 6.5 V2.5 M8 9.5 V14";
+                        icon: Icons.pin;
                         label: root.data.pinned ? @tr("peek_unpin" => "Unpin") : @tr("peek_pin" => "Pin");
                         on: root.data.pinned;
                         clicked => { root.action(root.data.pinned ? "unpin" : "pin"); }
@@ -505,13 +504,22 @@ export component DocPeekDrawer inherits Rectangle {
                             padding-left: (0.25 + f.depth * 0.875) * Theme.rem;
                             padding-right: 0.25 * Theme.rem;
                             spacing: 0.375 * Theme.rem;
-                            Text {
-                                text: (f.expandable ? (f.open ? "▾ " : "▸ ") : "") + f.key;
-                                color: Theme.muted;
-                                font-size: Theme.font-size * 12.5 / 13;
-                                vertical-alignment: center;
-                                overflow: elide;
+                            HorizontalLayout {
                                 width: max(6 * Theme.rem, parent.width * 0.4);
+                                spacing: 0.25 * Theme.rem;
+                                if f.expandable: Icon {
+                                    y: (parent.height - self.height) / 2;
+                                    commands: f.open ? Icons.chevron-down : Icons.chevron-right;
+                                    color: Theme.muted;
+                                }
+                                Text {
+                                    text: f.key;
+                                    color: Theme.muted;
+                                    font-size: Theme.font-size * 12.5 / 13;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
                             }
                             Text {
                                 text: f.value;
@@ -573,11 +581,11 @@ export component DocPeekDrawer inherits Rectangle {
                     accessible-role: button;
                     accessible-label: diff-label.text;
                     accessible-action-default => { root.action("diff"); }
-                    diff-label := Text {
+                    diff-label := IconText {
                         x: 0;
-                        text: (root.data.diff-open ? "▾ " : "▸ ") + (root.data.changes.length == 1 ? @tr("peek_changes_one" => "1 change") : @tr("peek_changes_other" => "{0} changes", root.data.changes.length));
-                        color: Theme.fg;
-                        vertical-alignment: center;
+                        width: self.preferred-width;
+                        icon: root.data.diff-open ? Icons.chevron-down : Icons.chevron-right;
+                        text: (root.data.changes.length == 1 ? @tr("peek_changes_one" => "1 change") : @tr("peek_changes_other" => "{0} changes", root.data.changes.length));
                     }
                     TouchArea { mouse-cursor: pointer; clicked => { root.action("diff"); } }
                 }

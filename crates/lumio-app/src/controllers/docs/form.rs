@@ -135,8 +135,9 @@ fn offset(ms: i64) -> i32 {
     crate::local_time::utc_offset_minutes(ms)
 }
 
-/// Characters of a long string shown in its field-tree preview (a 4.5rem box shows a few hundred);
-/// a click edits the whole value. Megabyte strings were copied and shaped on every push (r456).
+/// Characters of a long string shown in its field-tree preview (at most 12 wrapped lines show);
+/// a click edits the whole value. Megabyte strings were copied and shaped on every push.
+/// Read-only summaries (code, symbols…) are capped the same way.
 const MULTILINE_PREVIEW: usize = 2000;
 
 fn multiline_preview(text: &str) -> std::borrow::Cow<'_, str> {
@@ -171,7 +172,8 @@ fn row_data(r: &Row, hit: bool, csfle: Option<(&serde_json::Value, &HashSet<Stri
             Input::Multiline => multiline_preview(&r.text).as_ref().into(),
             _ => r.text.as_str().into(),
         },
-        summary: r.summary.replace('\n', "⏎").into(),
+        cut: r.input == Input::Multiline && r.text.chars().nth(MULTILINE_PREVIEW).is_some(),
+        summary: multiline_preview(&r.summary).replace('\n', "↵").into(),
         expandable: r.expandable,
         open: r.open,
         locked: r.locked,

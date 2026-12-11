@@ -1,4 +1,4 @@
-//! Phase 4 performance gate measurement (roadmap): 25,000 docs × 40 fields.
+//! Grid performance gate measurement: 25,000 docs × 40 fields.
 //!
 //! Run (release, prints a report):
 //!   cargo test -p lumio-grid --release --test perf -- --ignored --nocapture

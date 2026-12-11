@@ -446,7 +446,8 @@ impl Docs {
                 let me2 = me.clone();
                 let (s2, d2) = (session.clone(), db.clone());
                 let all = colls.clone();
-                me.b.run(
+                me.b.run_busy(
+                    "common_running",
                     async move {
                         let mut failed = Vec::new();
                         for c in colls {
@@ -1029,7 +1030,7 @@ impl Docs {
                 let core = me.b.core.clone();
                 let me2 = me.clone();
                 let (s, d) = (session.clone(), db.clone());
-                me.b.run(async move { admin::drop_database(s, d, core.state::<AppState>()).await }, move |ui, res| match res {
+                me.b.run_busy("common_running", async move { admin::drop_database(s, d, core.state::<AppState>()).await }, move |ui, res| match res {
                     Ok(()) => {
                         me2.sessions.refresh_session(&session);
                         me2.fire_ddl(Ddl::DroppedDatabase { session: session.clone(), db: db.clone() });

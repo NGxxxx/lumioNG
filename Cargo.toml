@@ -3,10 +3,12 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 license = "AGPL-3.0-only"
 edition = "2021"
 authors = ["NG", "LumioNG contributors"]
+homepage = "https://lumiong.app"
+repository = "https://github.com/LumioNGApp/lumioNG"
 
 # Dev/test builds: line tables only (backtraces keep file:line) and no debug info for dependencies —
 # the Slint-generated UI code otherwise needs several GB of RAM per rustc and bloats target/.
@@ -17,15 +19,82 @@ debug = "line-tables-only"
 debug = false
 
 # The Slint-generated UI crate: its line tables only point into the generated OUT_DIR/app.rs, and
-# dropping them lowers its peak rustc RSS by ≈ 120 MB (the build's peak; HANDOFF ruling 331).
+# dropping them lowers its peak rustc RSS by ≈ 120 MB (the build's peak).
 [profile.dev.package.lumio-ui]
 debug = false
 
-# Release profile tuned for a small binary. Keep the default panic="unwind": the script engine
-# relies on catch_unwind to survive a QuickJS host panic instead of taking the whole app down.
+# Release profile: size-optimised by default, speed-optimised for the code that runs per
+# frame, thin LTO so the build fits a 16 GB machine (fat LTO needs ≈ 9.2 GB in one rustc). Keep the default
+# panic="unwind": the script engine relies on catch_unwind to survive a QuickJS host panic.
 [profile.release]
 opt-level = "s"
-lto = true
+lto = "thin"
 codegen-units = 1
 strip = true
+
+# The Slint-generated UI: 16 codegen units keep its rustc peak near 6 GB.
+[profile.release.package.lumio-ui]
+codegen-units = 16
+
+# Per-frame code (Slint core / FemtoVG renderer / text stack, grid, editor, domain) at opt-level 3.
+[profile.release.package.i-slint-core]
+opt-level = 3
+[profile.release.package.i-slint-common]
+opt-level = 3
+[profile.release.package.i-slint-renderer-femtovg]
+opt-level = 3
+[profile.release.package.i-slint-backend-winit]
+opt-level = 3
+[profile.release.package.i-slint-backend-selector]
+opt-level = 3
+[profile.release.package.vtable]
+opt-level = 3
+[profile.release.package.femtovg]
+opt-level = 3
+[profile.release.package.glow]
+opt-level = 3
+[profile.release.package.lyon_path]
+opt-level = 3
+[profile.release.package.lyon_geom]
+opt-level = 3
+[profile.release.package.lyon_algorithms]
+opt-level = 3
+[profile.release.package.euclid]
+opt-level = 3
+[profile.release.package.fontique]
+opt-level = 3
+[profile.release.package.parley]
+opt-level = 3
+[profile.release.package.parley_engine]
+opt-level = 3
+[profile.release.package.harfrust]
+opt-level = 3
+[profile.release.package.skrifa]
+opt-level = 3
+[profile.release.package.read-fonts]
+opt-level = 3
+[profile.release.package.font-types]
+opt-level = 3
+[profile.release.package.swash]
+opt-level = 3
+[profile.release.package.zeno]
+opt-level = 3
+[profile.release.package.icu_segmenter]
+opt-level = 3
+[profile.release.package.unicode-linebreak]
+opt-level = 3
+[profile.release.package.unicode-segmentation]
+opt-level = 3
+[profile.release.package.unicode-bidi]
+opt-level = 3
+[profile.release.package.unicode-script]
+opt-level = 3
+[profile.release.package.ropey]
+opt-level = 3
+[profile.release.package.lumio-grid]
+opt-level = 3
+[profile.release.package.lumio-editor]
+opt-level = 3
+[profile.release.package.lumio-domain]
+opt-level = 3
 

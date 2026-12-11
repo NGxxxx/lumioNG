@@ -1,7 +1,7 @@
 //! Window size / position / maximized, kept across runs in prefs.json (key `window-state`, JSON).
 //! The first run after 0.6.0 reads the Tauri window-state plugin's `.window-state.json` once.
 //!
-//! ASSUMPTION (not verified against the plugin source, which is not on this machine):
+//! Assumed format:
 //! `tauri-plugin-window-state` v2 writes `{ "<label>": { "width", "height", "x", "y", "prev_x",
 //! "prev_y", "maximized", "visible", "decorated", "fullscreen" } }` with PHYSICAL pixels, and the
 //! 0.6.0 window label was "main". Unknown or missing fields are ignored; an unreadable file is

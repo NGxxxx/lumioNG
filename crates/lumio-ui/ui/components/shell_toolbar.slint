@@ -5,6 +5,7 @@
 import { Theme } from "../theme.slint";
 import { Messages, Msg } from "../messages.slint";
 import { Tooltip } from "tooltip.slint";
+import { Icon, Icons } from "../widgets.slint";
 import { ShellUi, ToolbarItem } from "shell_dialogs.slint";
 export { ToolbarItem }
 import { QueryUi } from "../screens/query/query_ui.slint";
@@ -160,6 +161,7 @@ export component ShellToolbar inherits Rectangle {
                 accessible-action-default => { if root.primary.enabled { ShellUi.run(root.primary.id); } }
                 prim-row := HorizontalLayout {
                     x: 0.75 * Theme.rem;
+                    width: parent.width - 1.5 * Theme.rem;
                     spacing: 0.375 * Theme.rem;
                     Glyph { y: (parent.height - self.height) / 2; id: root.primary.id; color: Theme.on-accent; }
                     Text { text: Messages.text(root.primary.label); color: Theme.on-accent; font-weight: 600; vertical-alignment: center; }
@@ -186,7 +188,7 @@ export component ShellToolbar inherits Rectangle {
             accessible-role: button;
             accessible-label: @tr("toolbar_more" => "More actions");
             accessible-action-default => { menu.show(); }
-            Text { text: "⋯"; color: more-area.has-hover ? Theme.fg : Theme.muted; horizontal-alignment: center; vertical-alignment: center; }
+            Icon { commands: Icons.more; color: more-area.has-hover ? Theme.fg : Theme.muted; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
             more-area := TouchArea { clicked => { menu.show(); } }
             Tooltip {
                 text: @tr("toolbar_more" => "More actions");
@@ -223,7 +225,7 @@ export component ShellToolbar inherits Rectangle {
                                 opacity: item.enabled ? 1 : 0.55;
                                 Glyph { y: (parent.height - self.height) / 2; id: item.id; color: row-area.has-hover ? Theme.fg : Theme.muted; }
                                 Text { text: Messages.text(item.label); color: row-area.has-hover && item.enabled ? Theme.fg : Theme.subtext1; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                if root.active(item.id): Text { text: "✓"; color: Theme.accent; vertical-alignment: center; }
+                                if root.active(item.id): Icon { commands: Icons.check; color: Theme.accent; y: (parent.height - self.height) / 2; }
                                 if item.hint != "": Text { text: item.hint; color: Theme.muted; font-family: Theme.mono; font-size: 0.6875 * Theme.rem; vertical-alignment: center; }
                             }
                             row-area := TouchArea {

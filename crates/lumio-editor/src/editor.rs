@@ -90,7 +90,7 @@ pub struct EditorCore {
     after_escape: bool,
     completion_source: Option<Box<dyn CompletionSource>>,
     /// Columns a line view keeps (the horizontally visible part plus a margin; all by default):
-    /// a 1 MB line is not shaped whole each time its row is drawn (r456).
+    /// a 1 MB line is not shaped whole each time its row is drawn.
     pub col_window: Range<usize>,
 }
 

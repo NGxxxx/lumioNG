@@ -2,7 +2,7 @@
 //! lumio-ui's `build.rs`). English is the source language of every `@tr(...)`, so it needs no catalog.
 //!
 //! The 0.6.0 choice lived in the webview's localStorage and cannot be read, so the start-up language
-//! comes from the OS locale (roadmap compatibility contract, item 6).
+//! comes from the OS locale.
 
 pub mod catalog;
 #[cfg(test)]

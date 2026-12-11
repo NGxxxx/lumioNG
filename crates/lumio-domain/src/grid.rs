@@ -159,7 +159,7 @@ pub fn columns(docs: &[Value]) -> Vec<String> {
 /// One-line cell text: `preview_cell` (120 units, dates in UTC) with newlines shown as `⏎`,
 /// since a Slint `Text` would otherwise wrap to several lines.
 pub fn cell_text(v: &Value) -> String {
-    preview_cell(Some(v), DEFAULT_PREVIEW_MAX).text.replace('\n', "⏎")
+    preview_cell(Some(v), DEFAULT_PREVIEW_MAX).text.replace('\n', "↵")
 }
 
 #[cfg(test)]
@@ -331,6 +331,6 @@ mod tests {
     }
     #[test]
     fn cell_text_flattens_newlines() {
-        assert_eq!(cell_text(&json!("a\nb")), "a⏎b");
+        assert_eq!(cell_text(&json!("a\nb")), "a↵b");
     }
 }

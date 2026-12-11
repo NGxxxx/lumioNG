@@ -419,7 +419,7 @@ export component ExportWizard inherits Modal {
         }
         if ExportUi.has-picker: Button { text: @tr("import_dialog_browse" => "Browse…"); clicked => { ExportUi.choose-file(); } }
     }
-    if ExportUi.phase == "setup" && !ExportUi.memory: CheckBox {
+    if ExportUi.phase == "setup" && !ExportUi.memory && !ExportUi.no-metadata: CheckBox {
         text: @tr("export_wizard_include_metadata" => "Include indexes & collection metadata");
         checked <=> ExportUi.include-metadata;
     }

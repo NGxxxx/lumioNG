@@ -260,6 +260,7 @@ fn document_form_bulk_and_gate_headless() {
     assert_eq!(ui.global::<DocsUi>().get_screen(), "bulk");
     assert_eq!(bu.get_mode(), "update");
     assert_eq!(bu.get_scope(), "filter");
+    assert!(bu.get_counting(), "the match is counted as the dialog opens");
     assert!(find(ui, "Update", AccessibleRole::Button).accessible_enabled() == Some(false), "a filter run needs a count first");
     bu.invoke_run();
     assert_eq!(bu.get_update_error().key, "err_update_empty");
@@ -550,7 +551,7 @@ fn collection_admin_screen_headless() {
     assert_eq!(a.get_tab(), "indexes");
 
     // ---- create index: fields validated before anything is sent -------------------------------
-    find(ui, "＋ Create index", AccessibleRole::Button).invoke_accessible_default_action();
+    find(ui, "+ Create index", AccessibleRole::Button).invoke_accessible_default_action();
     assert!(a.get_create_open());
     assert_eq!(a.get_create_fields().row_count(), 1);
     a.invoke_create();
@@ -913,6 +914,142 @@ fn all_matching_items_act_on_every_matching_document() {
     h._rt.block_on(async { coll.drop().await }).unwrap();
 }
 
+/// "Show all" loads every matching document, whatever the page size: 6,000 documents (over the
+/// confirmation threshold), a page size of 100. Writes only to `lumio_test_many.show_all_rows`.
+/// `LUMIO_TEST_MONGO_URI=mongodb://localhost:27017 cargo test -p lumio-app show_all_loads -- --ignored`
+#[test]
+#[ignore = "needs a MongoDB server (LUMIO_TEST_MONGO_URI, default mongodb://localhost:27017)"]
+fn show_all_loads_every_matching_document() {
+    use crate::controllers::collection_query::fetch_page;
+    use crate::CollUi;
+    use lumio_core::state::{AppState, Session};
+    use mongodb::bson::{doc, Document};
+
+    const DB: &str = "lumio_test_many";
+    const COLL: &str = "show_all_rows";
+    const N: usize = 6000;
+    let uri = std::env::var("LUMIO_TEST_MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".into());
+    let h = harness("showall");
+    let ui = &h.ui;
+    let core = h.docs.b.core.clone();
+    let sid = connected(&h, 33, &[(DB, &[COLL])]);
+    let client = h._rt.block_on(mongodb::Client::with_uri_str(&uri)).unwrap();
+    let coll = client.database(DB).collection::<Document>(COLL);
+    h._rt.block_on(async {
+        let _ = coll.drop().await;
+        let docs: Vec<Document> = (0..N as i32).map(|i| doc! { "_id": i, "name": format!("n{i}") }).collect();
+        coll.insert_many(docs).await.unwrap();
+        core.state::<AppState>().insert_session(sid.clone(), Session::new(client.clone(), false, "S33".into(), String::new())).await;
+    });
+    // Answers the tab's latest load the way the runtime would.
+    let answer = |count: Option<usize>| {
+        let id = h.tabs.shown_id().expect("collection tab");
+        let (req, generation) = h.tabs.last_load(id).expect("tab");
+        let page = h._rt.block_on(fetch_page(core.clone(), req, lumio_core::Sink::noop())).unwrap();
+        h.tabs.apply(ui, id, generation, count.map(Ok), Ok(page), 1);
+    };
+
+    h.nav.select_collection(&sid, DB, COLL);
+    let c = ui.global::<CollUi>();
+    answer(Some(N));
+    c.invoke_set_page_size(100);
+    answer(None);
+    assert_eq!((c.get_total(), c.get_page_size(), c.get_table_rows().row_count()), (N as i32, 100, 100usize));
+
+    // Over the threshold Show all asks first; confirmed, every document arrives.
+    c.invoke_show_all(false);
+    assert!(c.get_confirm_show_all_open() && !c.get_all_shown());
+    assert_eq!(c.get_confirm_show_all_count(), N as i32);
+    c.set_confirm_show_all_open(false);
+    c.invoke_show_all(true);
+    assert!(c.get_loading_all() && !c.get_all_shown(), "paged until the rows are there");
+    answer(None);
+    assert!(c.get_all_shown() && !c.get_loading_all());
+    assert_eq!((c.get_total(), c.get_table_rows().row_count()), (N as i32, N), "every document, not the page size");
+
+    // Back to paged: pages of the page size again.
+    c.invoke_back_to_paged();
+    answer(None);
+    assert_eq!(c.get_table_rows().row_count(), 100);
+    h._rt.block_on(async { coll.drop().await }).unwrap();
+}
+
+/// Show all (0.6.0 loading bar): while it loads the pager stays paged ("N docs", not "all N docs"),
+/// shows the documents read so far and offers Cancel; Cancel keeps the page on screen and drops the
+/// late answer; a failed Show all clears the state and leaves its error above the grid.
+#[test]
+fn show_all_progress_cancel_and_error_headless() {
+    use crate::controllers::collection_query::PageResult;
+    use crate::CollUi;
+    let h = harness("showallprog");
+    let ui = &h.ui;
+    let sid = connected(&h, 35, &[("shop", &["orders"])]);
+    h.nav.select_collection(&sid, "shop", "orders");
+    let id = h.tabs.shown_id().expect("collection tab");
+    let c = ui.global::<CollUi>();
+    let raw = |n: usize| (0..n).map(|i| serde_json::value::RawValue::from_string(format!(r#"{{"_id":{i}}}"#)).unwrap()).collect::<Vec<_>>();
+    let (_, gen) = h.tabs.last_load(id).unwrap();
+    h.tabs.apply(ui, id, gen, Some(Ok(300)), Ok(PageResult { docs: raw(50), used_skip: 0, loaded: None }), 1);
+    assert!(!c.get_busy() && c.get_table_rows().row_count() == 50);
+
+    // Show all starts: still paged, busy, nothing read yet.
+    c.invoke_show_all(true);
+    let (req, gen) = h.tabs.last_load(id).unwrap();
+    assert!(req.all, "the load fetches every match");
+    assert!(c.get_busy() && c.get_loading_all() && !c.get_all_shown());
+    assert_eq!((c.get_total(), c.get_load_done()), (300, 0));
+    // Progress of this load shows; a stale load's does not.
+    h.tabs.load_progress(ui, id, gen, 120);
+    assert_eq!(c.get_load_done(), 120);
+    h.tabs.load_progress(ui, id, gen - 1, 7);
+    assert_eq!(c.get_load_done(), 120);
+
+    // Cancel: idle again, the 50 rows stay, the late answer is dropped.
+    c.invoke_cancel_load();
+    assert!(!c.get_busy() && !c.get_loading_all() && !c.get_all_shown());
+    assert_eq!(c.get_table_rows().row_count(), 50);
+    h.tabs.apply(ui, id, gen, None, Ok(PageResult { docs: raw(300), used_skip: 0, loaded: None }), 1);
+    assert!(!c.get_all_shown());
+    assert_eq!(c.get_table_rows().row_count(), 50, "cancelled: the page stays");
+
+    // A failed Show all: the state clears, the page stays, the error stays above the grid.
+    c.invoke_show_all(true);
+    let (_, gen) = h.tabs.last_load(id).unwrap();
+    h.tabs.apply(ui, id, gen, None, Err("over the limit".into()), 1);
+    assert!(!c.get_busy() && !c.get_loading_all() && !c.get_all_shown());
+    assert_eq!(c.get_table_rows().row_count(), 50);
+    assert_eq!(c.get_load_error().key, "app_query_failed");
+    assert_eq!(c.get_load_error().arg, "over the limit");
+
+    // Show all succeeds: "all" only now, every row there, the error gone.
+    c.invoke_show_all(true);
+    assert_eq!(c.get_load_error().key, "", "a new load clears the error");
+    let (_, gen) = h.tabs.last_load(id).unwrap();
+    h.tabs.apply(ui, id, gen, None, Ok(PageResult { docs: raw(300), used_skip: 0, loaded: None }), 1);
+    assert!(c.get_all_shown() && !c.get_loading_all() && !c.get_busy());
+    assert_eq!(c.get_table_rows().row_count(), 300);
+}
+
+/// Collection loads use the "Query timeout" setting (0.6.0 `settings.queryTimeoutMs`), not a fixed 30 s.
+#[test]
+fn collection_loads_use_the_query_timeout_setting_headless() {
+    use crate::{CollUi, QueryUi};
+    let h = harness("timeout");
+    let ui = &h.ui;
+    let sid = connected(&h, 34, &[("shop", &["orders"])]);
+    h.nav.select_collection(&sid, "shop", "orders");
+    let id = h.tabs.shown_id().expect("collection tab");
+    assert_eq!(h.tabs.last_load(id).unwrap().0.timeout_ms, 30_000, "0.6.0 default");
+
+    let q = ui.global::<QueryUi>();
+    q.set_timeout_text("120000".into());
+    q.invoke_settings_changed();
+    ui.global::<CollUi>().invoke_show_all(true);
+    let (req, _) = h.tabs.last_load(id).unwrap();
+    assert!(req.all);
+    assert_eq!(req.timeout_ms, 120_000, "Show all, pages and counts follow the setting");
+}
+
 /// The long-string editor keeps what was typed across a form push (a refused save, extras arriving):
 /// the re-created editor reads `long-edit-text`, which follows the edits.
 #[test]
@@ -930,4 +1067,105 @@ fn long_string_edits_survive_a_form_push_headless() {
     docs.push_form(ui);
     assert_eq!(find(ui, "note", AccessibleRole::TextInput).accessible_value().as_deref(), Some("typed"), "not the opened text");
     assert_eq!(f.get_rows().row_data(row_index(ui, "note")).unwrap().text, "typed");
+}
+
+fn numbered_lines(n: usize) -> String {
+    (1..=n).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n")
+}
+
+/// Wrap on: a long string's preview grows with its lines up to 12 and offers "Show more"; the editor
+/// opens at least 20 lines tall, its grip resizes it, "Show less" closes it. Wrap off: fixed boxes.
+#[test]
+fn long_string_preview_grows_and_expands_headless() {
+    use slint::platform::PointerEventButton;
+    let h = harness("longgrow");
+    let ui = &h.ui;
+    let f = ui.global::<DocFormUi>();
+    let doc = json!({
+        "_id": {"$oid": "507f1f77bcf86cd799439011"},
+        "a": numbered_lines(3), "b": numbered_lines(6), "c": numbered_lines(40),
+    });
+    let sid = connected(&h, 32, &[("shop", &["orders"])]);
+    h.nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc.as_object().unwrap().clone()));
+    let height = |k: &str| find(ui, k, AccessibleRole::TextInput).size().height;
+    let show_more = || ElementHandle::find_by_accessible_label(ui, "Show more").filter(|e| e.accessible_role() == Some(AccessibleRole::Button)).count();
+
+    ui.global::<crate::ShellUi>().set_wrap_long_lines(false);
+    let fixed = height("a");
+    assert!(fixed > 0.0 && height("b") == fixed && height("c") == fixed, "wrap off: one box size");
+    assert_eq!(show_more(), 2, "b and c overflow the fixed box");
+
+    ui.global::<crate::ShellUi>().set_wrap_long_lines(true);
+    let (ha, hb, hc) = (height("a"), height("b"), height("c"));
+    let line = (hb - ha) / 3.0;
+    assert!(line > 8.0, "the preview grows with its lines: {ha} {hb}");
+    assert!(((hc - ha) / line - 9.0).abs() < 0.5, "capped at 12 lines: {ha} {hb} {hc}");
+    assert_eq!(show_more(), 1, "only the cut preview offers more");
+
+    // Show more: the editor opens 20 lines tall with the whole value.
+    ElementHandle::find_by_accessible_label(ui, "Show more").next().unwrap().invoke_accessible_default_action();
+    assert_eq!(f.get_long_edit(), row_index(ui, "c") as i32);
+    assert_eq!(f.get_long_edit_text(), numbered_lines(40));
+    let editor = find(ui, "c", AccessibleRole::TextInput);
+    assert!(editor.size().height > hc + 7.0 * line, "taller than the preview: {} vs {hc}", editor.size().height);
+
+    // The grip resizes it.
+    let before = f.get_long_edit_h();
+    // The editor's footer is below the form's fold: scroll the tree (the wheel over another row).
+    find(ui, "Remove", AccessibleRole::Button).scroll(0.0, -400.0);
+    let grip = find(ui, "Drag to resize", AccessibleRole::Button);
+    let at = grip.absolute_position();
+    let size = grip.size();
+    let target = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0 + 60.0);
+    grip.mock_drag(target, PointerEventButton::Left);
+    assert!((f.get_long_edit_h() - before - 60.0).abs() < 1.0, "{before} → {}", f.get_long_edit_h());
+    assert_eq!(f.get_long_edit(), row_index(ui, "c") as i32, "resizing keeps it open");
+
+    find(ui, "Remove", AccessibleRole::Button).scroll(0.0, -400.0);
+    find(ui, "Show less", AccessibleRole::Button).invoke_accessible_default_action();
+    assert_eq!(f.get_long_edit(), -1);
+    assert_eq!(f.get_long_edit_text(), "");
+}
+
+/// The editor's own context menu (it takes the focus while open) leaves the editor open and its Cut
+/// applies to it; Escape, Tab and a click on another field still close it (M2).
+#[test]
+fn long_string_editor_survives_its_context_menu_headless() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    let h = harness("longmenu");
+    let ui = &h.ui;
+    let f = ui.global::<DocFormUi>();
+    let doc = json!({ "_id": {"$oid": "507f1f77bcf86cd799439011"}, "note": "line one\nline two", "n": "x" });
+    let sid = connected(&h, 32, &[("shop", &["orders"])]);
+    h.nav.open_document(Some(&sid), "shop", "orders", DocMode::Edit, Some(doc.as_object().unwrap().clone()));
+    let note = row_index(ui, "note") as i32;
+    let key = |k: Key| {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+    };
+
+    find(ui, "note", AccessibleRole::TextInput).invoke_accessible_default_action();
+    let editor = find(ui, "note", AccessibleRole::TextInput);
+    editor.set_accessible_selection_offsets(5, 8);
+    editor.mock_single_click(PointerEventButton::Right);
+    assert_eq!(f.get_long_edit(), note, "the menu leaves the editor open");
+    editor.set_accessible_selection_offsets(5, 8);
+    let cut = ElementHandle::find_by_accessible_label(ui, "Cut").next().expect("the editor's menu is open");
+    cut.mock_single_click(PointerEventButton::Left);
+    assert_eq!(f.get_long_edit(), note);
+    assert_eq!(f.get_long_edit_text(), "line \nline two", "Cut applied to the editor");
+    assert_eq!(f.get_rows().row_data(note as usize).unwrap().text, "line \nline two", "and flowed back to the tree");
+
+    key(Key::Escape);
+    assert_eq!(f.get_long_edit(), -1, "Escape closes it");
+
+    find(ui, "note", AccessibleRole::TextInput).invoke_accessible_default_action();
+    find(ui, "note", AccessibleRole::TextInput);
+    key(Key::Tab);
+    assert_eq!(f.get_long_edit(), -1, "Tab leaves and closes it");
+
+    find(ui, "note", AccessibleRole::TextInput).invoke_accessible_default_action();
+    find(ui, "note", AccessibleRole::TextInput);
+    find(ui, "n", AccessibleRole::TextInput).mock_single_click(PointerEventButton::Left);
+    assert_eq!(f.get_long_edit(), -1, "a click on another field closes it");
 }

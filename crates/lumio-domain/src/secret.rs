@@ -1,6 +1,6 @@
 //! Reversible obfuscation of saved secrets (XOR against a fixed key, base64-wrapped). HeidiSQL-style:
 //! defeats casual disk reading, not a determined local attacker. Port of
-//! `legacy/web/src/lib/domain/secret.ts` — the `*Enc` fields of `connections.json` (and what the
+//! 0.6.0 `secret.ts` — the `*Enc` fields of `connections.json` (and what the
 //! keychain holds for them) are in this format, so it must stay byte-compatible.
 
 use base64::alphabet;

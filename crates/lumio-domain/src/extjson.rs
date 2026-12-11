@@ -1,5 +1,5 @@
 //! Describe and display Canonical Extended JSON values; extract numeric wrapper values.
-//! Port of `legacy/web/src/lib/domain/extjson.ts`.
+//! Port of the 0.6.0 `extjson.ts`.
 use serde_json::{Map, Value};
 
 use crate::js::{
@@ -203,6 +203,60 @@ pub fn is_encrypted_binary(v: &Value) -> bool {
     sub.trim_start_matches('0') == "6"
 }
 
+/// Readable one-line summary of a BinData value for the document form's field tree: subtype (with
+/// its name), decoded size and the head of the bytes (a UUID in full). Reads at most a few dozen
+/// base64 characters, whatever the size. `None` when `v` is not `$binary`.
+pub fn binary_summary(v: &Value) -> Option<String> {
+    use base64::Engine as _;
+    const HEAD_BYTES: usize = 16;
+    let b = v.get("$binary")?;
+    let b64 = b.get("base64").and_then(Value::as_str).unwrap_or("");
+    let sub = b.get("subType").and_then(Value::as_str).unwrap_or("00");
+    let code = u8::from_str_radix(sub, 16).ok();
+    let name = match code {
+        Some(0) => "generic",
+        Some(1) => "function",
+        Some(2) => "binary (old)",
+        Some(3) => "UUID (old)",
+        Some(4) => "UUID",
+        Some(5) => "MD5",
+        Some(6) => "encrypted",
+        Some(7) => "compressed column",
+        Some(8) => "sensitive",
+        Some(9) => "vector",
+        Some(0x80..=0xff) => "user defined",
+        _ => "",
+    };
+    let pad = b64.bytes().rev().take_while(|&c| c == b'=').count().min(2);
+    let size = (b64.len() / 4 * 3).saturating_sub(pad);
+    let label = if code == Some(6) { "Encrypted" } else { "Binary" };
+    let mut out = format!("{label} 0x{sub:0>2}");
+    if !name.is_empty() {
+        out.push(' ');
+        out.push_str(name);
+    }
+    out.push_str(" · ");
+    out.push_str(&crate::stats::format_bytes(Some(size as f64)));
+    if code == Some(6) || size == 0 {
+        return Some(out);
+    }
+    // Whole 4-char groups only: the head of valid base64 decodes on its own.
+    let head = b64.get(..b64.len().min(HEAD_BYTES.div_ceil(3) * 4)).unwrap_or("");
+    let Some(bytes) = base64::engine::general_purpose::STANDARD.decode(head).ok().filter(|b| !b.is_empty()) else { return Some(out) };
+    out.push_str(" · ");
+    if matches!(code, Some(3 | 4)) && size == 16 && bytes.len() == 16 {
+        let h: String = bytes.iter().map(|x| format!("{x:02x}")).collect();
+        out.push_str(&format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]));
+    } else {
+        let shown = &bytes[..bytes.len().min(HEAD_BYTES)];
+        out.push_str(&shown.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" "));
+        if size > shown.len() {
+            out.push_str(" …");
+        }
+    }
+    Some(out)
+}
+
 fn field_str(o: Option<&Value>, key: &str, default: &str) -> String {
     match o.and_then(|x| x.get(key)) {
         None | Some(Value::Null) => default.to_string(),
@@ -232,7 +286,7 @@ fn describe_object(v: &Value, o: &Map<String, Value>) -> ValueInfo {
         let display = match d {
             Value::String(s) => s.clone(),
             Value::Object(m) if m.contains_key("$numberLong") => {
-                // ASSUMPTION: JS throws (RangeError) on an unparseable/out-of-range ms here; we fall
+                // Assumption: JS throws (RangeError) on an unparseable/out-of-range ms here; we fall
                 // back to the raw JSON preview instead of failing the whole render.
                 iso_from_ms(js_to_number(&js_string(&m["$numberLong"]))).unwrap_or_else(|| preview_json(d, 160))
             }
@@ -280,7 +334,7 @@ fn describe_object(v: &Value, o: &Map<String, Value>) -> ValueInfo {
         let id = match p.get("$id") {
             Some(id) if id.get("$oid").is_some() => js_string(&id["$oid"]),
             Some(id) => preview_json(id, 160),
-            // ASSUMPTION: JS would throw on a missing $id; show "undefined" instead.
+            // Assumption: JS would throw on a missing $id; show "undefined" instead.
             None => "undefined".into(),
         };
         return info(BsonType::DbPointer, format!("DBPointer({}, {id})", field_str(Some(p), "$ref", "")));
@@ -304,6 +358,29 @@ pub fn clipboard_text_of(v: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn binary_summary_names_the_subtype_size_and_head() {
+        let bin = |b64: &str, sub: &str| json!({"$binary": {"base64": b64, "subType": sub}});
+        assert_eq!(binary_summary(&bin("AQIDBA==", "00")).unwrap(), "Binary 0x00 generic · 4 B · 01 02 03 04");
+        assert_eq!(
+            binary_summary(&bin("EjRWeJASNFZ4kBI0VniQEg==", "04")).unwrap(),
+            "Binary 0x04 UUID · 16 B · 12345678-9012-3456-7890-123456789012"
+        );
+        assert_eq!(binary_summary(&bin("", "00")).unwrap(), "Binary 0x00 generic · 0 B");
+        assert_eq!(binary_summary(&bin("AQID", "6")).unwrap(), "Encrypted 0x06 encrypted · 3 B", "ciphertext shows no bytes");
+        assert_eq!(binary_summary(&bin("AQID", "80")).unwrap(), "Binary 0x80 user defined · 3 B · 01 02 03");
+        assert_eq!(binary_summary(&json!("x")), None);
+    }
+
+    #[test]
+    fn binary_summary_reads_only_the_head_of_a_large_value() {
+        use base64::Engine as _;
+        let raw: Vec<u8> = (0..3 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw);
+        let s = binary_summary(&json!({"$binary": {"base64": b64, "subType": "00"}})).unwrap();
+        assert_eq!(s, "Binary 0x00 generic · 3.0 MB · 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f …");
+    }
 
     // describe("truncateForDisplay")
     #[test]

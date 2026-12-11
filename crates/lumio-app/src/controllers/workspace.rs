@@ -25,7 +25,7 @@ use slint::ComponentHandle;
 
 use super::collection_tabs::CollectionTabs;
 use super::nav_ctl::Nav;
-use super::query::{OpenQueryTab, QueryTabs};
+use super::query::{OpenQueryTab, QueryTabVersion, QueryTabs};
 use super::sessions::Sessions;
 use super::toasts;
 use super::vault::Vault;
@@ -48,8 +48,20 @@ struct State {
     saved: Vec<SavedConnection>,
     connected: HashSet<i64>,
     unlock_cancelled: bool,
-    /// The last value written (skip identical rewrites).
-    last: Option<String>,
+    /// What the last written snapshot was built from: an unchanged one is not rebuilt.
+    last: Option<SaveKey>,
+}
+
+/// The inputs of a snapshot, without the query texts (their versions stand in): destinations, the
+/// active one, query tabs `(id, session, db, text version)`, the shown query tab, and the saved
+/// connection of every session involved.
+#[derive(Debug, Clone, PartialEq)]
+struct SaveKey {
+    dests: Vec<SessionDest>,
+    dest_active: Option<usize>,
+    queries: Vec<QueryTabVersion>,
+    query_active: Option<usize>,
+    conns: Vec<Option<i64>>,
 }
 
 pub struct Workspace {
@@ -146,7 +158,7 @@ pub(crate) fn collapsed(mut plan: RestorePlan) -> RestorePlan {
 }
 
 /// The tabs of `conn_id` this app can reopen: collection and database pages (a database is
-/// enough, supersedes r109) and query tabs.
+/// enough) and query tabs.
 pub fn reopenable(plan: &RestorePlan, conn_id: i64) -> Vec<SnapshotTab> {
     plan.tabs
         .iter()
@@ -378,16 +390,18 @@ impl Workspace {
             })
             .collect();
         let dest_active = snap.active().and_then(|a| dests.iter().position(|d| d.session == a));
-        let (queries, query_active) = self.query.get().map(|q| q.open_tabs()).unwrap_or_default();
         let conn_of = |session: &str| self.sessions.session_info(session).and_then(|i| i.conn_id).map(i64::from);
-        let (live, active) = capture(&dests, dest_active, &queries, query_active, conn_of);
-        let text = snapshot_to_json(&snapshot(&live, active)).to_string();
-        let mut st = lock(&self.st);
-        if st.last.as_deref() == Some(text.as_str()) {
+        // Copying and escaping every query text is skipped while nothing changed (the timer's usual case).
+        let (versions, query_active) = self.query.get().map(|q| q.open_tab_versions()).unwrap_or_default();
+        let conns = dests.iter().map(|d| d.session.as_str()).chain(versions.iter().map(|v| v.1.as_str())).map(conn_of).collect();
+        let key = SaveKey { dests, dest_active, queries: versions, query_active, conns };
+        if lock(&self.st).last.as_ref() == Some(&key) {
             return;
         }
-        st.last = Some(text.clone());
-        drop(st);
+        let (queries, query_active) = self.query.get().map(|q| q.open_tabs()).unwrap_or_default();
+        let (live, active) = capture(&key.dests, key.dest_active, &queries, query_active, conn_of);
+        let text = snapshot_to_json(&snapshot(&live, active)).to_string();
+        lock(&self.st).last = Some(key);
         self.prefs.set(SNAPSHOT_KEY, &text);
     }
 

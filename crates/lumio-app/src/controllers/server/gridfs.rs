@@ -286,7 +286,7 @@ impl Gridfs {
             _ if over_cap => "cap",
             PreviewKind::Image => "image",
             PreviewKind::Text => "text",
-            // Ruling: no PDF renderer in Slint — offered as a download.
+            // No PDF renderer in Slint — offered as a download.
             PreviewKind::Pdf | PreviewKind::Unknown => "unsupported",
         };
         let fetch = matches!(shown_kind, "image" | "text");

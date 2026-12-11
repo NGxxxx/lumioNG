@@ -58,7 +58,7 @@ pub fn saved_row(c: &SavedConnection, now: i64) -> SavedRow {
     SavedRow {
         id: c.id as i32,
         label: c.label.as_str().into(),
-        host: if c.ssh_enabled { format!("{} ⇢ ssh {}", c.host, c.ssh_host).into() } else { c.host.as_str().into() },
+        host: if c.ssh_enabled { format!("{} → ssh {}", c.host, c.ssh_host).into() } else { c.host.as_str().into() },
         env: c.environment.as_str().into(),
         color: color.unwrap_or_default(),
         has_color: color.is_some(),
@@ -717,7 +717,7 @@ mod tests {
         c.ssh_host = "bastion".into();
         c.color = "#22c55e".into();
         let r = saved_row(&c, 0);
-        assert_eq!(r.host, "10.0.0.5 ⇢ ssh bastion");
+        assert_eq!(r.host, "10.0.0.5 → ssh bastion");
         assert!(r.has_color);
     }
 

@@ -1,6 +1,6 @@
 //! Bidirectional codec between a structured connection profile and a Mongo connection URI.
 //! Pure; no network. The round-trip `parse_uri(&build_profile_uri(p, ..))` == `p` is the contract.
-//! Port of `legacy/web/src/lib/domain/connuri.ts`.
+//! Port of the 0.6.0 `connuri.ts`.
 
 use crate::js::{encode_uri_component as enc, parse_int, safe_decode, trim};
 use serde::{Deserialize, Serialize};
@@ -423,7 +423,7 @@ pub fn suggest_label_from_host(host: &str) -> String {
 /// Number of profile fields whose value differs (for "Filled N fields from the URI").
 ///
 /// Mirrors TS `Object.keys(after)`: every required field is compared; an optional field only when
-/// it is present in `after` (`Some`). Ruling: `proxy_port` also counts as present whenever
+/// it is present in `after` (`Some`). `proxy_port` also counts as present whenever
 /// `after.proxy_type` is — TS `parseUri` sets `proxyPort` (possibly `null`) together with
 /// `proxyType`, and `Option<i64>` cannot tell "absent" from `null`.
 pub fn changed_field_count(before: &ConnectionProfile, after: &ConnectionProfile) -> usize {

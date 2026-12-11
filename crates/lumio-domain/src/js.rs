@@ -116,7 +116,7 @@ pub fn trim_end(s: &str) -> &str {
 
 /// JavaScript `parseInt(s, 10)` for the integer range: leading whitespace, optional sign, then the
 /// longest run of ASCII digits; `None` where JS gives `NaN`. Digits beyond `i64` saturate
-/// (ASSUMPTION: JS would keep an imprecise float; every caller range-checks ports anyway).
+/// (Assumption: JS would keep an imprecise float; every caller range-checks ports anyway).
 pub fn parse_int(s: &str) -> Option<i64> {
     let t = s.trim_start_matches(is_js_whitespace);
     let (neg, digits) = match t.as_bytes().first() {
@@ -336,7 +336,7 @@ fn days_in_month(y: i64, m: u32) -> u32 {
 }
 
 /// `Date.parse` for ISO-8601 text: `YYYY-MM-DD[(T| )HH:mm[:ss[.fff…]]][Z|±HH:mm|±HHmm]`; `None` = NaN.
-/// ASSUMPTION: a date-time without an offset is read as UTC. JS reads it as *local* time; only
+/// Assumption: a date-time without an offset is read as UTC. JS reads it as *local* time; only
 /// the date-only form is UTC in JS. Values coming from the server always carry `Z`.
 /// Other formats V8's legacy parser accepts (`"Jan 1 2024"`…) are not supported.
 pub(crate) fn parse_iso_ms(s: &str) -> Option<f64> {

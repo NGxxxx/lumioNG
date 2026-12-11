@@ -1,7 +1,8 @@
 //! Row actions of a query tab's results (port of `scriptResultGrid.svelte.ts`): the row / cell menu,
 //! the DocPeek drawer, following references, deletes with undo, cell edits (in the cell or a dialog,
 //! written at once) and Expand full depth. Edit / delete / open act only on single-collection results
-//! ("provenance"); results without a source collection export the rows in memory (ruling 222).
+//! ("provenance"). Export writes what the grid shows: rows in memory, or the run's find / pipeline
+//! streamed to the file.
 
 use std::sync::Arc;
 
@@ -116,17 +117,20 @@ impl QueryTabs {
         } else {
             rows.extend(copy);
         }
+        // A capped result holds only its first rows: "All" would overstate what the file gets.
+        let all = match self.with_tab(id, |t| (t.result.capped, t.result.total)) {
+            Some((true, n)) => msg("context_menu_export_loaded_results", &[&n.to_string()]),
+            _ => msg("context_menu_export_all_results", &[]),
+        };
         rows.extend(grid_menu::menu_sub(
             msg("context_menu_export", &[]),
-            vec![
-                row(msg("context_menu_export_selected", &[&count]), "export_sel", linked && (!editable || all_have_id)),
-                row(msg("context_menu_export_all_results", &[]), "export_all", linked),
-            ],
+            vec![row(msg("context_menu_export_selected", &[&count]), "export_sel", linked), row(all, "export_all", linked)],
         ));
         if editable {
             rows.push(heading(Msg::default()));
             rows.push(row(msg("context_menu_delete_selected_n", &[&count]), "delete", linked && all_have_id));
         }
+        grid_menu::gate_writes(&mut rows, self.read_only(id));
         let me = self.clone();
         let p = path.clone().unwrap_or_default();
         self.b.with_ui(|ui| grid_menu::show(ui, rows, x, y, move |a| me.row_menu_action(id, view, r, &p, a)));
@@ -188,76 +192,36 @@ impl QueryTabs {
         });
     }
 
-    /// Export with a source collection: the selected rows by `_id`, or every result of the cursor
-    /// (the run's query and sort).
+    /// Export what the grid shows (0.6.0 `scopedMemory`): "Selected" and a result loaded whole
+    /// write the rows in memory; "All results" of a paged result streams the run's find / pipeline
+    /// (projection and skip kept) to the file as a background job.
     fn export(&self, id: u64, rows: Option<Vec<usize>>) {
         let Some((docs, _)) = self.links.get().cloned() else { return };
+        let Some((session, prov, paged, total)) = self.with_tab(id, |t| {
+            let paged = t.result.recipe.clone().filter(|r| r.fixed_limit.is_none());
+            (t.session.clone(), t.result.provenance.clone(), paged, t.result.total)
+        }) else {
+            return;
+        };
         let lang = self.b.ui.upgrade().map(|ui| ui.get_language_key().to_string()).unwrap_or_default();
         let columns: Vec<ColumnChoice> = grid::export_columns(id).into_iter().map(|col| ColumnChoice { visible: true, path: col.path, ty: col.ty }).collect();
-        let Some((s, d, c)) = self.provenance(id) else {
-            // No source collection: the loaded rows themselves (0.6.0 `scopedMemory`, file / table
-            // name "results").
-            let Some(session) = self.with_tab(id, |t| t.session.clone()) else { return };
-            let picked: Vec<Doc> = match rows {
-                Some(rows) => rows.iter().filter_map(|&r| grid::doc(id, r)).collect(),
-                None => grid::docs(id),
-            };
-            let n = picked.len();
+        let summary = |n: usize| {
             let key = if n == 1 { "export_dialog_summary_selection_one" } else { "export_dialog_summary_selection_many" };
-            let summary = crate::msg::text_now(&lang, key, &[&n.to_string()]);
-            let scope = ExportScope { db: String::new(), coll: "results".into(), filter: String::new(), sort: None, columns, summary };
-            return docs.open_export_memory(&session, scope, picked);
+            crate::msg::text_now(&lang, key, &[&n.to_string()])
         };
-        let (filter, sort, n) = match rows {
-            Some(rows) => {
-                let ids: Option<Vec<String>> = rows.iter().map(|&r| grid::doc(id, r).as_ref().and_then(id_json)).collect();
-                let Some(ids) = ids else {
-                    return self.b.with_ui(|ui| ui.set_status(msg("query_run_selection_missing_id", &[])));
-                };
-                (lumio_domain::selection::id_in_filter(&ids), None, ids.len())
-            }
-            None => {
-                let (recipe, total) = self.with_tab(id, |t| (t.result.recipe.clone(), t.result.total)).unwrap_or((None, 0));
-                match recipe.filter(|r| r.fixed_limit.is_none()) {
-                    Some(r) if r.kind == "find" => (r.query, r.sort, total),
-                    // A paged aggregate: the loaded page is only part of it; the whole result is read.
-                    Some(r) => return self.export_whole_aggregate(docs, s, d, c, r, columns, lang),
-                    None => {
-                        // A static result (or a fixed `.limit(n)`, loaded whole): its rows by `_id`.
-                        let ids: Option<Vec<String>> = grid::docs(id).iter().map(id_json).collect();
-                        let Some(ids) = ids else {
-                            return self.b.with_ui(|ui| ui.set_status(msg("query_run_selection_missing_id", &[])));
-                        };
-                        let n = ids.len();
-                        (lumio_domain::selection::id_in_filter(&ids), None, n)
-                    }
-                }
-            }
+        // The file / SQL table is named after the source collection, else "results".
+        let (db, coll) = prov.unwrap_or_else(|| (String::new(), "results".into()));
+        if let (None, Some(r)) = (&rows, paged) {
+            let n = total.saturating_sub(r.base_skip.max(0) as usize);
+            let scope = ExportScope { db: r.db.clone(), coll: r.coll.clone(), filter: String::new(), sort: None, columns, summary: summary(n) };
+            return docs.open_export_query(&session, scope, r.export_source());
+        }
+        let picked: Vec<Doc> = match rows {
+            Some(rows) => rows.iter().filter_map(|&r| grid::doc(id, r)).collect(),
+            None => grid::docs(id),
         };
-        let key = if n == 1 { "export_dialog_summary_selection_one" } else { "export_dialog_summary_selection_many" };
-        let summary = crate::msg::text_now(&lang, key, &[&n.to_string()]);
-        docs.open_export_scoped(&s, ExportScope { db: d, coll: c, filter, sort, columns, summary });
-    }
-
-    /// "All results to file…" of a paged aggregate: reads every result (the script's own skip kept),
-    /// then exports those rows.
-    #[allow(clippy::too_many_arguments)]
-    fn export_whole_aggregate(&self, docs: Arc<crate::controllers::docs::Docs>, s: String, d: String, c: String, r: super::outcome::Recipe, columns: Vec<ColumnChoice>, lang: String) {
-        let (core, timeout) = (self.b.core.clone(), self.timeout_ms());
-        let (session, db, coll) = (s.clone(), d.clone(), c.clone());
-        self.b.run(
-            async move { query::aggregate(s, d, c, r.query, Some(r.base_skip), None, Some(timeout), core.clone(), core.state::<AppState>()).await },
-            move |ui, res| match res {
-                Ok(rows) => {
-                    let picked: Vec<Doc> = rows.iter().filter_map(|r| serde_json::from_str(r.get()).ok()).collect();
-                    let n = picked.len();
-                    let key = if n == 1 { "export_dialog_summary_selection_one" } else { "export_dialog_summary_selection_many" };
-                    let summary = crate::msg::text_now(&lang, key, &[&n.to_string()]);
-                    docs.open_export_memory(&session, ExportScope { db, coll, filter: String::new(), sort: None, columns, summary }, picked);
-                }
-                Err(e) => toasts::push(ui, ToastLevel::Error, error_msg(&e)),
-            },
-        );
+        let scope = ExportScope { db, coll, filter: String::new(), sort: None, columns, summary: summary(picked.len()) };
+        docs.open_export_memory(&session, scope, picked);
     }
 
     /// Delete selected (single-collection results): the collection tabs' confirmation, snapshot for
@@ -645,7 +609,7 @@ impl QueryTabs {
     }
 
     /// Looks the referenced document up and shows it in the drawer. Query results have no "Where is
-    /// this ID from?" menu: the remembered / guessed candidates are tried in order (ruling 134).
+    /// this ID from?" menu: the remembered / guessed candidates are tried in order.
     fn ref_jump(self: &Arc<Self>, id: u64, db: &str, coll: &str, path: &str, value: serde_json::Value) {
         let path = normalize_ref_path(path);
         let (Some(id_text), false) = (ref_id_text(Some(&value)), is_self_id(&path)) else { return };

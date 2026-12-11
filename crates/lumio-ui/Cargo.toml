@@ -14,11 +14,11 @@ test = false
 doctest = false
 
 [dependencies]
-slint = "1.19"
+slint = "=1.19.1"
 # Only for their `.slint` libraries: `links` gives build.rs DEP_LUMIO_GRID_UI_DIR / DEP_LUMIO_EDITOR_UI_DIR
 # (`@lumio-grid/…`, `@lumio-editor/…`). The generated code calls no Rust from either crate.
 lumio-grid = { path = "../lumio-grid" }
 lumio-editor = { path = "../lumio-editor" }
 
 [build-dependencies]
-slint-build = "1.19"
+slint-build = "=1.19.1"

@@ -2,14 +2,14 @@ use crate::bson_json::{bson_to_raw, doc_to_canonical_string, doc_to_raw, RawDoc}
 use crate::error::AppError;
 use crate::json_bson::{canonical_string_to_doc, canonical_string_to_doc_array};
 use crate::script::host::with_interrupt;
-use crate::state::{AppState, CancelScope};
+use crate::state::AppState;
 use futures::stream::TryStreamExt;
 use mongodb::bson::{doc, Document};
 use mongodb::Client;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use crate::core::{AppHandle, State};
+use crate::core::{AppHandle, Channel, State};
 
 use super::csfle::{notify_read, read_with_fallback};
 
@@ -27,7 +27,7 @@ async fn begin_query_op(
     timeout_ms: Option<u64>,
 ) -> Result<(Client, Arc<AtomicBool>, Instant), AppError> {
     let client = state.client(session_id).await?;
-    let cancel = state.begin_cancel(session_id, CancelScope::Interactive).await;
+    let cancel = state.begin_interactive(session_id).await;
     Ok((client, cancel, deadline_from(timeout_ms)))
 }
 
@@ -222,6 +222,86 @@ pub async fn query_page(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<RawDoc>, AppError> {
+    let find = Find { session_id, db, coll, filter, sort, projection, timeout_ms };
+    find_raw(find, skip, limit, None, app, state).await
+}
+
+/// Every match of a find: a collection tab's "Show all" (0.6.0 `export_query_progress`), under the
+/// same ceilings (`MAX_SHOW_ALL_DOCS` documents, `MAX_SHOW_ALL_BYTES` of ExtJSON). Over either it
+/// fails; it never returns a truncated set. `on_progress` gets the documents read so far, at most
+/// every [`PROGRESS_INTERVAL`].
+#[allow(clippy::too_many_arguments)]
+pub async fn query_all(
+    session_id: String,
+    db: String,
+    coll: String,
+    filter: Option<String>,
+    sort: Option<String>,
+    projection: Option<String>,
+    timeout_ms: Option<u64>,
+    on_progress: Channel<u64>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<RawDoc>, AppError> {
+    let find = Find { session_id, db, coll, filter, sort, projection, timeout_ms };
+    find_raw(find, 0, 0, Some(on_progress), app, state).await
+}
+
+/// Shortest gap between two Show all progress reports (≤ 10 per second).
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Whether a progress report is due at `now` (the first one after [`PROGRESS_INTERVAL`]).
+fn progress_due(last: &mut Instant, now: Instant) -> bool {
+    if now.duration_since(*last) < PROGRESS_INTERVAL {
+        return false;
+    }
+    *last = now;
+    true
+}
+
+struct Find {
+    session_id: String,
+    db: String,
+    coll: String,
+    filter: Option<String>,
+    sort: Option<String>,
+    projection: Option<String>,
+    timeout_ms: Option<u64>,
+}
+
+/// Show all ceilings while a cursor is read: documents and ExtJSON bytes taken so far.
+struct Ceiling {
+    docs: u64,
+    bytes: usize,
+    max_docs: u64,
+    max_bytes: usize,
+}
+
+impl Ceiling {
+    fn new(max_docs: u64, max_bytes: usize) -> Self {
+        Ceiling { docs: 0, bytes: 0, max_docs, max_bytes }
+    }
+
+    /// Takes one more document of `len` bytes, or the 0.6.0 error once a ceiling is passed.
+    fn admit(&mut self, len: usize) -> Result<(), AppError> {
+        use super::import_export::{show_all_byte_cap_error, show_all_cap_error};
+        if self.docs >= self.max_docs {
+            return Err(show_all_cap_error(None));
+        }
+        self.bytes += len;
+        if self.bytes > self.max_bytes {
+            return Err(show_all_byte_cap_error());
+        }
+        self.docs += 1;
+        Ok(())
+    }
+}
+
+/// Raw documents of one find; `progress` (Show all) applies the Show all ceilings while reading and
+/// reports the count read so far.
+async fn find_raw(f: Find, skip: i64, limit: i64, progress: Option<Channel<u64>>, app: AppHandle, state: State<'_, AppState>) -> Result<Vec<RawDoc>, AppError> {
+    use super::import_export::{MAX_SHOW_ALL_BYTES, MAX_SHOW_ALL_DOCS};
+    let Find { session_id, db, coll, filter, sort, projection, timeout_ms } = f;
     let (client, cancel, deadline) = begin_query_op(&state, &session_id, timeout_ms).await?;
     let raw = state.client_pair(&session_id).await?.1;
     let encrypting = raw.is_some();
@@ -231,6 +311,7 @@ pub async fn query_page(
 
     let (res, fell_back) = read_with_fallback(client, raw, |client| {
         let (db, coll, filter_doc, sort_doc, proj_doc) = (db.clone(), coll.clone(), filter_doc.clone(), sort_doc.clone(), proj_doc.clone());
+        let progress = progress.clone();
         with_interrupt(cancel.clone(), deadline, async move {
             let collection = client.database(&db).collection::<Document>(&coll);
             let mut q = collection.find(filter_doc).sort(sort_doc).skip(skip.max(0) as u64).limit(limit);
@@ -243,8 +324,17 @@ pub async fn query_page(
             let mut cursor = q.await?;
 
             let mut docs = Vec::new();
+            let mut ceiling = progress.is_some().then(|| Ceiling::new(MAX_SHOW_ALL_DOCS, MAX_SHOW_ALL_BYTES));
+            let mut last = Instant::now();
             while let Some(d) = cursor.try_next().await? {
-                docs.push(doc_to_raw(d)?);
+                let r = doc_to_raw(d)?;
+                if let Some(c) = ceiling.as_mut() {
+                    c.admit(r.get().len())?;
+                }
+                docs.push(r);
+                if let Some(p) = progress.as_ref().filter(|_| progress_due(&mut last, Instant::now())) {
+                    let _ = p.send(docs.len() as u64);
+                }
             }
             Ok(docs)
         })
@@ -451,6 +541,28 @@ pub async fn find_raw_by_ids(session_id: String, db: String, coll: String, ids: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn show_all_progress_is_reported_at_most_every_interval() {
+        let start = Instant::now();
+        let mut last = start;
+        assert!(!progress_due(&mut last, start + Duration::from_millis(99)));
+        assert!(progress_due(&mut last, start + PROGRESS_INTERVAL));
+        assert!(!progress_due(&mut last, start + Duration::from_millis(150)), "measured from the last report");
+        assert!(progress_due(&mut last, start + Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn show_all_ceiling_fails_past_the_document_or_byte_limit() {
+        let mut c = Ceiling::new(2, 100);
+        assert!(c.admit(10).is_ok() && c.admit(10).is_ok());
+        let e = c.admit(10).unwrap_err().to_string();
+        assert!(e.contains("document limit"), "{e}");
+        let mut c = Ceiling::new(10, 25);
+        assert!(c.admit(20).is_ok());
+        let e = c.admit(10).unwrap_err().to_string();
+        assert!(e.contains("size limit"), "{e}");
+    }
     use mongodb::bson::{doc, oid::ObjectId, Bson};
 
     #[tokio::test]

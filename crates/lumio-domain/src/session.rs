@@ -1,5 +1,5 @@
 //! Pure helpers for session identity, color allocation, and labels.
-//! Port of `legacy/web/src/lib/domain/session.ts`.
+//! Port of the 0.6.0 `session.ts`.
 
 pub const SESSION_COLORS: [&str; 8] = ["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#06b6d4", "#ec4899", "#84cc16"];
 

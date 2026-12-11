@@ -1,5 +1,5 @@
 # cargo-packager (0.11.x) config for the LumioNG desktop app. Replaces the Tauri bundler
-# (`tauri.conf.json` "bundle" section at tag v0.6.0-tauri-final). Field reference:
+# (`tauri.conf.json` "bundle" section at tag v0.6.0). Field reference:
 # https://docs.rs/cargo-packager/0.11.8/cargo_packager/config/struct.Config.html
 #
 # Build first, then package from the repo root (cargo-packager does not build the app):
@@ -17,13 +17,13 @@
 
 name = "lumio-ng"
 productName = "LumioNG"
-version = "0.6.0"
+version = "0.7.0"
 # Same identifier as the Tauri builds. The config/data folders are resolved by
 # `Paths::for_identifier("LumioNG")` in lumio-core, not from this value, but keep both equal.
 identifier = "LumioNG"
 publisher = "NG"
 authors = ["NG", "LumioNG contributors"]
-homepage = "https://github.com/NGxxxx/lumioNG"
+homepage = "https://lumiong.app"
 description = "Fast, table-first MongoDB GUI"
 longDescription = "LumioNG is a free, open-source MongoDB GUI client: a virtualized data grid, visual aggregation pipeline builder, query console, live server dashboard, change-stream viewer, import/export and a built-in MCP server for AI assistants."
 copyright = "Copyright (C) 2025-2026 NG and LumioNG contributors"
@@ -32,8 +32,6 @@ category = "DeveloperTool"
 binariesDir = "target/release"
 outDir = "target/packages"
 # PNGs feed the Linux hicolor theme (deb/AppImage), .icns the macOS bundle, .ico the Windows installers.
-# 128x128@2x.png is left out on purpose: cargo-packager would install it into a non-standard
-# `256x256@2` hicolor folder.
 icons = [
   "assets/icons/32x32.png",
   "assets/icons/128x128.png",

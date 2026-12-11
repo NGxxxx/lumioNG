@@ -2,7 +2,7 @@
 # DRAFT GitHub release. Trigger: push a tag `vX.Y.Z` equal to `[workspace.package] version` in Cargo.toml
 # and `version` in Packager.toml (scripts/check-version.sh). Review the draft, then publish it by hand.
 #
-# Replaces the Tauri workflow (kept for reference in legacy/release-tauri.yml). Packaging: cargo-packager
+# Replaces the 0.6.0 Tauri workflow (tag v0.6.0). Packaging: cargo-packager
 # with the root Packager.toml. Signing is optional: every signing step is skipped when its secrets are absent.
 name: Release
 
@@ -167,7 +167,17 @@ jobs:
         run: |
           TARGET_ARG=()
           if [ "${{ matrix.name }}" = macos ]; then TARGET_ARG=(--target universal-apple-darwin); fi
-          cargo packager --config Packager.toml --formats "${{ matrix.formats }}" "${TARGET_ARG[@]}"
+          if [ "${{ matrix.name }}" = linux ]; then
+            cargo packager --config Packager.toml --formats deb
+            # cargo-packager caches AppRun as 0744 and appimagetool (since 2026-11) refuses an AppRun that other
+            # users cannot execute: on that refusal, make the cached copy executable and package again.
+            cargo packager --config Packager.toml --formats appimage || {
+              chmod a+rx ~/.cache/.cargo-packager/AppImage/AppRun-*
+              cargo packager --config Packager.toml --formats appimage
+            }
+          else
+            cargo packager --config Packager.toml --formats "${{ matrix.formats }}" "${TARGET_ARG[@]}"
+          fi
           ls -la "$PACKAGES_DIR"
 
       # Portable (no installer) packages. Linux: the AppImage is the portable build.

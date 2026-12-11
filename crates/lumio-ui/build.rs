@@ -6,10 +6,10 @@ fn main() {
     // name. The language is picked at runtime with slint::select_bundled_translation (lumio-app i18n).
     // Debug builds keep element ids / accessibility info for the headless UI tests (lumio-app
     // src/ui_tests.rs, ElementHandle search); release builds stay lean.
-    // The data grid's `.slint` library comes from lumio-grid (`links`, ruling 13): `@lumio-grid/…`.
+    // The data grid's `.slint` library comes from lumio-grid (`links`): `@lumio-grid/…`.
     let debug = std::env::var("PROFILE").as_deref() == Ok("debug");
     // Prefer the sibling crates of this checkout: with a target dir shared by several worktrees the
-    // DEP_ values can point into another worktree (its build script output is reused, ruling 14).
+    // DEP_ values can point into another worktree (its build script output is reused).
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let lib = |crate_dir: &str, probe: &str, dep: &str| -> std::path::PathBuf {
         let sibling = manifest.join("..").join(crate_dir).join("ui");
@@ -26,5 +26,11 @@ fn main() {
             ("lumio-grid".to_string(), lib("lumio-grid", "data_grid.slint", "DEP_LUMIO_GRID_UI_DIR")),
             ("lumio-editor".to_string(), lib("lumio-editor", "code_editor.slint", "DEP_LUMIO_EDITOR_UI_DIR")),
         ]));
-    slint_build::compile_with_config("ui/app.slint", config).expect("compile ui/app.slint");
+    // The Slint compiler recurses deeply on this UI: Windows' 1 MiB main-thread stack overflows, so compile on a big one.
+    std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(move || slint_build::compile_with_config("ui/app.slint", config).expect("compile ui/app.slint"))
+        .expect("spawn slint compile thread")
+        .join()
+        .expect("slint compile thread panicked");
 }

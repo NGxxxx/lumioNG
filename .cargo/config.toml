@@ -1,0 +1,3 @@
+[env]
+# rustc overflows its default 8 MiB stack on the large generated UI module of lumio-ui (seen on Windows).
+RUST_MIN_STACK = "268435456"

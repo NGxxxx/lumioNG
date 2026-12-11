@@ -43,7 +43,7 @@ pub fn log_height(h: f32) -> f32 {
 }
 
 /// prefs.json key of the saved-queries panel's open state (0.6.0 `SQ_OPEN_KEY`, values `"true"` /
-/// `"false"`; r422).
+/// `"false"`).
 pub const SAVED_QUERIES_OPEN_PREF_KEY: &str = "saved-queries-open";
 
 /// prefs.json key of the panel's body height in px (0.6.0 `SQ_HEIGHT_KEY`).
@@ -69,7 +69,7 @@ pub fn saved_queries_open(saved: Option<&str>) -> bool {
     saved != Some("false")
 }
 
-/// UI toolkit line of About (0.6.0 showed the webview engine there, ruling 18).
+/// UI toolkit line of About (0.6.0 showed the webview engine there).
 pub const UI_TOOLKIT: &str = "Slint 1.19";
 
 static RESTART: AtomicBool = AtomicBool::new(false);
@@ -117,7 +117,7 @@ pub fn startup_language(saved: Option<&str>) -> &'static str {
     }
 }
 
-/// Whether the system frame is used (ruling 360): only for a saved "true", or on macOS unless "false".
+/// Whether the system frame is used: only for a saved "true", or on macOS unless "false".
 pub fn native_frame(saved: Option<&str>, platform: Platform) -> bool {
     match saved {
         Some("true") => true,
@@ -126,7 +126,7 @@ pub fn native_frame(saved: Option<&str>, platform: Platform) -> bool {
     }
 }
 
-/// Windows: Slint's menu row instead of the native (muda) one, for the title bar (ruling 361). Call
+/// Windows: Slint's menu row instead of the native (muda) one, for the title bar. Call
 /// first in `main`, before any thread exists.
 pub fn use_slint_menu_bar_on_windows() {
     if cfg!(target_os = "windows") {

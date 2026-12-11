@@ -79,7 +79,7 @@ pub fn validate_search_definition(text: &str, ty: SearchIndexType) -> Option<Sea
     }
     match ty {
         SearchIndexType::VectorSearch => {
-            (!d.get("fields").and_then(Value::as_array).is_some_and(|a| !a.is_empty())).then_some(P::VectorFields)
+            d.get("fields").and_then(Value::as_array).is_none_or(|a| a.is_empty()).then_some(P::VectorFields)
         }
         SearchIndexType::Search => (!d.get("mappings").is_some_and(|m| m.is_object() || m.is_array())).then_some(P::SearchMappings),
     }

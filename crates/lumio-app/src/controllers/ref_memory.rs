@@ -47,7 +47,7 @@ pub fn forget(stored: Option<&str>, key: &str) -> String {
 mod tests {
     use super::*;
 
-    // Ported from legacy/web/src/lib/stores/refMemory.test.ts (reference part).
+    // 0.6.0 refMemory.test.ts (reference part).
     #[test]
     fn remembers_overwrites_and_forgets_a_target() {
         let s = remember(None, "1|app|orders|customerId", "customers", 10);

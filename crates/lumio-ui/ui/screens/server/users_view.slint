@@ -142,7 +142,7 @@ component Loading inherits Text {
 export component UsersPane inherits VerticalLayout {
     Toolbar {
         BarButton {
-            text: @tr("user_list_create" => "＋ Create user");
+            text: @tr("user_list_create" => "+ Create user");
             enabled: !UsersUi.read-only;
             clicked => { UsersUi.create-user(); }
         }
@@ -179,7 +179,7 @@ export component RolesPane inherits VerticalLayout {
             clicked => { UsersUi.load-roles(UsersUi.roles-db); }
         }
         BarButton {
-            text: @tr("role_list_create" => "＋ Create role");
+            text: @tr("role_list_create" => "+ Create role");
             enabled: !UsersUi.read-only;
             clicked => { UsersUi.create-role(); }
         }
@@ -264,10 +264,10 @@ component JsonField inherits Rectangle {
 // The create / edit modal (0.6.0 EntityEditModal; Enter is not Save: the JSON fields take it).
 export component UserForm inherits Modal {
     property <string> mode: UsersUi.form-mode;
-    title: mode == "create-user" ? @tr("user_list_create" => "＋ Create user")
+    title: mode == "create-user" ? @tr("user_list_create" => "+ Create user")
         : mode == "edit-roles" ? @tr("user_list_edit_roles" => "Edit roles") + " — " + UsersUi.form-target
         : mode == "password" ? @tr("user_password_modal_title" => "Change password") + " — " + UsersUi.form-target
-        : mode == "create-role" ? @tr("role_list_create" => "＋ Create role")
+        : mode == "create-role" ? @tr("role_list_create" => "+ Create role")
         : @tr("role_list_edit" => "Edit") + " — " + UsersUi.form-target;
     dismiss => { UsersUi.cancel-form(); }
 

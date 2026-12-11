@@ -51,11 +51,34 @@ pub struct HistoryEntry {
 }
 
 pub const HISTORY_CAP: usize = 200;
+/// Largest script an entry keeps whole: the history lives in `prefs.json`, which is rewritten on
+/// every change (0.6.0 had no limit).
+pub const ENTRY_MAX_BYTES: usize = 64 * 1024;
+/// Characters of a longer script kept as its preview.
+const PREVIEW_CHARS: usize = 2_000;
+
+/// The script as an entry keeps it: whole up to [`ENTRY_MAX_BYTES`]; a longer one becomes a block
+/// comment with its size and its start, so opening it from the history never runs a cut script.
+pub fn history_script(script: &str) -> String {
+    if script.len() <= ENTRY_MAX_BYTES {
+        return script.to_string();
+    }
+    let preview: String = script.chars().take(PREVIEW_CHARS).collect::<String>().replace("*/", "* /");
+    format!(
+        "/* Script not kept in the history: {} KB (the limit is {} KB). Its start:\n\n{preview}\n*/",
+        script.len().div_ceil(1024),
+        ENTRY_MAX_BYTES / 1024
+    )
+}
 
 /// Records a run in a newest-first list. If the newest entry of the same (non-null) tab has the
 /// same script and db, it is updated (runs+1, new at/ms/outcome/labels) and moved to the front;
-/// otherwise a new entry is prepended. Capped to [`HISTORY_CAP`]. Never mutates `list`.
-pub fn record_run(list: &[HistoryEntry], e: RunRecord, new_id: &mut dyn FnMut() -> String) -> Vec<HistoryEntry> {
+/// otherwise a new entry is prepended. Capped to [`HISTORY_CAP`]; a long script is kept as
+/// [`history_script`]. Never mutates `list`.
+pub fn record_run(list: &[HistoryEntry], mut e: RunRecord, new_id: &mut dyn FnMut() -> String) -> Vec<HistoryEntry> {
+    if e.script.len() > ENTRY_MAX_BYTES {
+        e.script = history_script(&e.script);
+    }
     let i = e.tab_id.and_then(|t| list.iter().position(|x| x.tab_id == Some(t)));
     let mut next: Vec<HistoryEntry> = Vec::with_capacity(list.len() + 1);
     let fill = |id: String, runs: f64, e: RunRecord| HistoryEntry {
@@ -187,6 +210,26 @@ mod tests {
     }
     fn err(msg: &str) -> HistoryOutcome {
         HistoryOutcome { kind: OutcomeKind::Error, n: None, message: Some(msg.into()) }
+    }
+
+    #[test]
+    fn long_scripts_are_kept_as_a_commented_preview() {
+        let small = "db.a.find()";
+        assert_eq!(history_script(small), small);
+        let exact = "x".repeat(ENTRY_MAX_BYTES);
+        assert_eq!(history_script(&exact), exact, "up to the limit the script is kept whole");
+        let big = format!("db.a.insertMany([/* */{}])", "{a: 1},".repeat(20_000));
+        let kept = history_script(&big);
+        assert!(kept.starts_with("/* Script not kept in the history: 137 KB (the limit is 64 KB)."), "{}", &kept[..80]);
+        assert!(kept.ends_with("\n*/") && kept.contains("db.a.insertMany([/* * /{a: 1},"));
+        assert_eq!(kept.matches("*/").count(), 1, "one comment: nothing of the script can run");
+        assert!(kept.len() < 3_000);
+        // Recording twice merges like any other script.
+        let rec = RunRecord { script: big.clone(), ..base() };
+        let once = record_run(&[], rec.clone(), &mut ids());
+        assert_eq!(once[0].script, kept);
+        let twice = record_run(&once, rec, &mut ids());
+        assert_eq!((twice.len(), twice[0].runs), (1, 2.0));
     }
 
     #[test]

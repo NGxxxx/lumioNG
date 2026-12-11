@@ -121,6 +121,8 @@ export global QueryUi {
     // The database runs go to: the sidebar's selected one for the tab's session (0.6.0 `currentDb`).
     in property <string> db-label;
     in property <bool> running;
+    // A results page or a builder preview is on its way (the rows on screen stay).
+    in property <bool> loading;
     in property <bool> has-selection;
     callback run();
     callback run-selection();
@@ -155,7 +157,11 @@ export global QueryUi {
     in property <string> value-text;
     in property <Msg> error;
     in property <bool> capped;
+    // Rows of a reshaping pipeline: read-only (notice).
+    in property <bool> reshaped;
+    // Rows the capped run kept; `cap-bytes`: the 48 MB size cap stopped it, not the row cap.
     in property <int> cap;
+    in property <bool> cap-bytes;
     in property <string> elapsed;
     in property <bool> stale;
     // Builder preview through stage `preview-stage` of `preview-of` (0 = none).

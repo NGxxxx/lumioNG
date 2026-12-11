@@ -1,9 +1,9 @@
-//! Editor colours ported from `legacy/web/src/lib/domain/cmTheme.ts` + the palette primitives in
-//! `legacy/web/src/app.css` (light `:root` and dark `:root[data-theme="mocha"]`).
+//! Editor colours ported from the 0.6.0 `cmTheme.ts` + the palette primitives in
+//! `app.css` (light `:root` and dark `:root[data-theme="mocha"]`).
 //!
 //! Colours are `0xRRGGBB`. CSS `color-mix(in srgb, A p%, B)` is reproduced by [`mix`].
 //!
-//! The primitives follow `lumio_domain::theme` (with its WCAG AA raises, ruling 457); lumio-app's
+//! The primitives follow `lumio_domain::theme` (with its WCAG AA raises); lumio-app's
 //! `editor_palette_follows_the_app_theme` test keeps them equal.
 
 use crate::highlight::TokenKind;
@@ -104,7 +104,7 @@ pub struct EditorTheme {
     pub brace: u32,
     pub op: u32,
     pub comment: u32,
-    // Translucent overlays, 0xRRGGBBAA. ASSUMPTION: CodeMirror baseTheme defaults (cmTheme.ts does
+    // Translucent overlays, 0xRRGGBBAA. Assumption: CodeMirror baseTheme defaults (cmTheme.ts does
     // not override them): `.cm-matchingBracket`, `.cm-searchMatch`, `.cm-searchMatch-selected`.
     pub bracket_match: u32,
     pub search_match: u32,

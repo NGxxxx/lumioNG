@@ -79,14 +79,6 @@ impl HostSection {
     }
 }
 
-#[allow(dead_code)] // read once the sidebar / palette use the selection depth
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    None,
-    Db,
-    Coll,
-}
-
 /// Per-session tree selection and which destination page / view is shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionNav {
@@ -125,17 +117,6 @@ impl SessionNav {
 
     pub fn selection(&self) -> Option<(&str, Option<&str>)> {
         self.sel_db.as_deref().map(|db| (db, self.sel_coll.as_deref()))
-    }
-
-    #[allow(dead_code)]
-    pub fn level(&self) -> Level {
-        if self.sel_coll.is_some() {
-            Level::Coll
-        } else if self.sel_db.is_some() {
-            Level::Db
-        } else {
-            Level::None
-        }
     }
 
     pub fn page(&self) -> Option<Page> {
@@ -670,7 +651,6 @@ mod tests {
     fn initial_state_is_empty() {
         let n = SessionNav::new();
         assert_eq!(n.selection(), None);
-        assert_eq!(n.level(), Level::None);
         assert_eq!(n.page(), None);
     }
 
@@ -687,7 +667,6 @@ mod tests {
         let mut n = connected_nav();
         n.select_database("shop");
         assert_eq!(n.selection(), Some(("shop", None)));
-        assert_eq!(n.level(), Level::Db);
         assert_eq!(n.page(), Some(Page::Database));
     }
 
@@ -697,7 +676,6 @@ mod tests {
         n.set_collection_view(CollectionView::Indexes);
         n.select_collection("shop", "orders");
         assert_eq!(n.selection(), Some(("shop", Some("orders"))));
-        assert_eq!(n.level(), Level::Coll);
         assert_eq!(n.page(), Some(Page::Collection));
         assert_eq!(n.collection_view(), CollectionView::Data);
     }

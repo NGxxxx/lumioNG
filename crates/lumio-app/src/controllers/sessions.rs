@@ -605,7 +605,6 @@ impl Sessions {
     }
 
     /// Re-reads session `id`'s databases and collections (after a create / drop / rename).
-    #[allow(dead_code)] // used by the Phase 7 collection / database dialogs
     pub fn refresh_session(self: &Arc<Self>, id: &str) {
         let index = lock(&self.st).sessions.iter().position(|s| s.id == id);
         if let Some(index) = index {

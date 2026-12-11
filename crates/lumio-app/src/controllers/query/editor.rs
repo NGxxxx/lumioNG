@@ -1,7 +1,7 @@
 //! The query editors: one `lumio_editor` `EditorWidget` per query tab (own text, undo, caret),
 //! all drawn through the `QueryEditorUi` global. Only the shown tab's widget pushes to the global
 //! (the others keep their state); `show` re-pushes the whole state of the tab that becomes visible
-//! (ruling 42's pattern, extended to several widgets sharing one view). UI thread only.
+//! (one widget's pattern, extended to several widgets sharing one view). UI thread only.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -174,6 +174,12 @@ pub fn show(ui: &AppWindow, id: Option<u64>) {
 
 pub fn text(id: u64) -> String {
     get(id).map(|w| w.text()).unwrap_or_default()
+}
+
+/// Bumped by every text change of tab `id` (0 for no tab): tells whether the text changed without
+/// copying it.
+pub fn version(id: u64) -> u64 {
+    get(id).map_or(0, |w| w.core.borrow().buffer.version())
 }
 
 /// Selected text (chars `from..to`) of tab `id`; `None` without a selection.

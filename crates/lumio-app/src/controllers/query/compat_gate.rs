@@ -1,4 +1,4 @@
-//! Phase 6 gate: every method listed in `docs/MONGOSH_COMPAT.md` runs through the core's script
+//! mongosh compatibility gate: every method listed in `docs/MONGOSH_COMPAT.md` runs through the core's script
 //! engine — `lumio_core::script::engine::run`, the function the `run_script` service calls — and
 //! its outcome renders through the query tab's `outcome::render`.
 //!

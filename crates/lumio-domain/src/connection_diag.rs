@@ -1,5 +1,5 @@
 //! Presentation of the connection diagnosis steps returned by core (`diagnose_connection`).
-//! Port of `legacy/web/src/lib/domain/connectionDiag.ts`.
+//! Port of the 0.6.0 `connectionDiag.ts`.
 
 use crate::connection_error::{classify_error, FriendlyError};
 use serde::{Deserialize, Serialize};

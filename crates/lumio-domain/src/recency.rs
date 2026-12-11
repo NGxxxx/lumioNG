@@ -1,4 +1,4 @@
-//! "Last connected" display and ordering. Port of `legacy/web/src/lib/domain/recency.ts`.
+//! "Last connected" display and ordering. Port of the 0.6.0 `recency.ts`.
 
 use std::cmp::Ordering;
 

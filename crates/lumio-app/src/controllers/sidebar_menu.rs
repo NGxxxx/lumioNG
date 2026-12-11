@@ -102,9 +102,10 @@ pub fn wire(ui: &AppWindow, sessions: &Arc<Sessions>) {
     ui.global::<SessionsUi>().on_context_menu(move |row, x, y| {
         let Some(ui) = weak.upgrade() else { return };
         let Some(r) = ui.global::<SessionsUi>().get_rows().row_data(row.max(0) as usize) else { return };
-        let rows = ns_rows(r.kind, r.gridfs);
+        let mut rows = ns_rows(r.kind, r.gridfs);
         // The row's target now: rows move while the menu is open (lists arriving, reconnects).
         let Some(target) = sessions.row_target(row.max(0) as usize).filter(|_| !rows.is_empty()) else { return };
+        grid_menu::gate_writes(&mut rows, sessions.session_info(&target.0).is_some_and(|i| i.read_only));
         let name = copy_name(r.kind, &r.db, &r.text);
         let w = ui.as_weak();
         let sessions = sessions.clone();

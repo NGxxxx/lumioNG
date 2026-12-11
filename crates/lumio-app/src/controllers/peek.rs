@@ -104,8 +104,10 @@ pub struct PeekState {
     pub tab: u8,
     open_paths: HashSet<String>,
     pub diff_open: bool,
-    /// The host's session refuses writes: no Edit / Delete (0.6.0 DocPeek `canEdit`, ruling 226).
+    /// The host's session refuses writes: no Edit / Delete (0.6.0 DocPeek `canEdit`).
     pub read_only: bool,
+    /// The JSON tab's text of `doc` (cut for display), formatted once per document by [`Self::set_doc`].
+    shown_json: slint::SharedString,
 }
 
 fn id_tail(d: Option<&Doc>) -> Option<String> {
@@ -165,14 +167,14 @@ impl PeekState {
         self.loading = false;
         match res {
             Ok(d) => {
-                self.doc = Some(d);
+                self.set_doc(Some(d));
                 self.open_paths.clear();
                 if self.last_edit {
                     self.start_edit();
                 }
             }
             Err(e) => {
-                self.doc = None;
+                self.set_doc(None);
                 self.error = e;
             }
         }
@@ -211,7 +213,7 @@ impl PeekState {
         self.draft = None;
         self.target_id = id_json(&doc);
         self.last_row = Some(doc.clone());
-        self.doc = Some(doc);
+        self.set_doc(Some(doc));
         self.source = Some(src);
         self.ref_mode = true;
         self.open_paths.clear();
@@ -239,7 +241,7 @@ impl PeekState {
         self.error = Msg::default();
         self.stale = false;
         self.confirm = Confirm::None;
-        self.doc = prev.doc;
+        self.set_doc(prev.doc);
         self.source = prev.source;
         self.last_row = prev.last_row;
         self.target_id = prev.target_id;
@@ -383,7 +385,7 @@ impl PeekState {
         match saved {
             Ok(d) => {
                 self.last_row = Some(d.clone());
-                self.doc = Some(d);
+                self.set_doc(Some(d));
                 self.draft = None;
                 self.edit = false;
                 self.stale = false;
@@ -506,6 +508,11 @@ impl PeekState {
         out
     }
 
+    fn set_doc(&mut self, doc: Option<Doc>) {
+        self.shown_json = doc.as_ref().map(|d| truncate_for_display(&serde_json::to_string_pretty(d).unwrap_or_default(), SHOWN_MAX).into()).unwrap_or_default();
+        self.doc = doc;
+    }
+
     /// Full JSON text of the shown document (copy); empty when none.
     pub fn json(&self) -> String {
         self.doc.as_ref().map(|d| serde_json::to_string_pretty(d).unwrap_or_default()).unwrap_or_default()
@@ -530,7 +537,6 @@ impl PeekState {
     /// insert a copy (query results with no single source cannot).
     pub fn data(&self, pinned: bool, width: f32, selection: usize, can_duplicate: bool) -> PeekData {
         let changes: Vec<slint::SharedString> = self.changes().iter().map(|c| format_change(c).into()).collect();
-        let json = self.json();
         PeekData {
             open: self.open,
             pinned,
@@ -544,7 +550,7 @@ impl PeekState {
             edit: self.edit,
             tab: i32::from(self.tab),
             fields: ModelRc::new(VecModel::from(self.fields())),
-            text: truncate_for_display(&json, SHOWN_MAX).into(),
+            text: self.shown_json.clone(),
             changes: ModelRc::new(VecModel::from(changes)),
             diff_open: self.diff_open,
             stale: self.stale,
@@ -583,6 +589,32 @@ mod tests {
         assert_eq!(read_width(Some("x")), 360.0);
         assert!(read_pinned(Some("true")));
         assert!(!read_pinned(Some("1")));
+    }
+
+    #[test]
+    fn json_text_follows_the_shown_document() {
+        let mut p = PeekState::default();
+        let text = |p: &PeekState| p.data(false, 360.0, 1, true).text.to_string();
+        let a = doc(r#"{"_id":1,"a":1}"#);
+        let seq = p.begin_load(a.clone(), src(), false);
+        assert_eq!(text(&p), "");
+        p.finish_load(seq, Ok(a.clone()));
+        assert_eq!(text(&p), p.json());
+        assert!(text(&p).contains("\"a\": 1"));
+        assert!(p.show_ref(doc(r#"{"_id":2,"b":2}"#), src(), "user"));
+        assert!(text(&p).contains("\"b\": 2"));
+        assert!(p.back());
+        assert_eq!(text(&p), p.json());
+        p.start_edit();
+        p.set_draft_text(r#"{"_id":1,"a":3}"#);
+        let (_, _, _, after) = p.save_request().unwrap();
+        assert!(p.save_done(Ok(after)));
+        assert!(text(&p).contains("\"a\": 3"), "the saved document");
+        let seq = p.begin_load(a.clone(), src(), false);
+        p.finish_load(seq, Err(Msg::default()));
+        assert_eq!(text(&p), "", "a failed load shows no text");
+        p.reset();
+        assert_eq!(text(&p), "");
     }
 
     #[test]

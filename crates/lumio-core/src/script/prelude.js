@@ -952,7 +952,8 @@ var sh = __guardUnknown({
 //   { t: "cursorRef", kind, db, coll, q, o } — pure Cursor (no .map(), no {_id:0} projection,
 //                                              no $out/$merge): a query recipe, NOT materialized.
 //                                              The frontend re-runs it via query_page/aggregate.
-//   { t: "cursor", pure, src, rows, capped } — Cursor (row cap applied in toArray() via __CAP/
+//                                              Also `reshaped` (see _pipelineReshapes): read-only.
+//   { t: "cursor", pure, reshaped, src, rows, capped } — Cursor (row cap applied in toArray() via __CAP/
 //                                              __BYTE_CAP; `capped` flags early stop to the engine)
 //   { t: "array",  rows }              — plain array
 //   { t: "none" }                      — undefined, null, function
@@ -983,6 +984,53 @@ function _hasWriteStage(pipeline) {
   return false;
 }
 
+// True unless every stage passes the source documents through unchanged apart from hidden fields:
+// $match / $sort / $skip / $limit / $sample, and $project / $unset that only include or exclude
+// plain fields while keeping `_id`. Rows of any other pipeline do not map 1:1 onto source
+// documents by `_id`, so the grid must not edit or delete through them (read-only result).
+function _pipelineReshapes(pipeline) {
+  if (!Array.isArray(pipeline)) return true;
+  for (var i = 0; i < pipeline.length; i++) {
+    var stage = pipeline[i];
+    if (!stage || typeof stage !== "object" || Array.isArray(stage)) return true;
+    var keys = Object.keys(stage);
+    if (keys.length !== 1) return true;
+    var op = keys[0];
+    var arg = stage[op];
+    if (op === "$match" || op === "$sort" || op === "$skip" || op === "$limit" || op === "$sample") continue;
+    if (op === "$project" && _plainProjection(arg)) continue;
+    if (op === "$unset" && _plainUnset(arg)) continue;
+    return true;
+  }
+  return false;
+}
+
+// `{field: 0|1|true|false, ...}` that keeps `_id` (no computed fields, no nested specs).
+function _plainProjection(p) {
+  if (!p || typeof p !== "object" || Array.isArray(p)) return false;
+  var keys = Object.keys(p);
+  if (keys.length === 0) return false;
+  for (var i = 0; i < keys.length; i++) {
+    var v = p[keys[i]];
+    if (typeof v !== "number" && typeof v !== "boolean") return false;
+    if (_isIdPath(keys[i]) && !v) return false;
+  }
+  return true;
+}
+
+function _plainUnset(u) {
+  var list = typeof u === "string" ? [u] : u;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  for (var i = 0; i < list.length; i++) {
+    if (typeof list[i] !== "string" || _isIdPath(list[i])) return false;
+  }
+  return true;
+}
+
+function _isIdPath(path) {
+  return path === "_id" || path.indexOf("_id.") === 0;
+}
+
 function __explainHint() {
   if (__cursorsConstructed.length !== 1) return null;
   var cur = __cursorsConstructed[0];
@@ -1003,6 +1051,7 @@ function __finalize(v) {
 
   if (v instanceof Cursor) {
     var pipelineUnsafe = v._kind === "agg" && _hasWriteStage(v._q);
+    var reshaped = v._kind === "agg" && _pipelineReshapes(v._q);
     // v._buf === null means the host query was never opened (no hasNext()/next() call yet).
     // If it HAS been opened, a row may already be buffered and a host handle may be open —
     // bypassing here would silently drop that row and leak the handle (toArray() is what
@@ -1011,12 +1060,14 @@ function __finalize(v) {
       // Pure cursor, no .map(), no {_id:0} projection, no $out/$merge: return the query
       // "recipe" instead of materializing anything. The frontend pages this directly via
       // query_page/aggregate (Rust only) — no rows ever cross into QuickJS's JS heap.
-      return { t: "cursorRef", kind: v._kind, db: v._db, coll: v._coll, q: v._q, o: v._o, explainHint: explainHint };
+      // A `reshaped` pipeline is paged the same way but its rows are read-only.
+      return { t: "cursorRef", kind: v._kind, db: v._db, coll: v._coll, q: v._q, o: v._o, reshaped: reshaped, explainHint: explainHint };
     }
     const rows = v.toArray();
     return {
       t: "cursor",
-      pure: v._pure && !v._noId,
+      pure: v._pure && !v._noId && !reshaped,
+      reshaped: reshaped,
       src: { db: v._db, coll: v._coll },
       rows: rows,
       capped: v._capped,

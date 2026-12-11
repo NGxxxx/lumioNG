@@ -4,7 +4,7 @@ import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi, VaultUi } from "../conn_ui.slint";
 import { Modal, ModalFooter, DialogButton } from "modal.slint";
-import { LinkButton, ErrorText } from "../widgets.slint";
+import { ErrorText, Icon, IconText, Icons, LinkButton } from "../widgets.slint";
 
 // Yes / no question (port of ConfirmDialog.svelte). Enter confirms, Escape cancels.
 export component ConfirmDialog inherits Modal {
@@ -39,9 +39,15 @@ export component TestConnectionDialog inherits Modal {
     dismiss => { ConnUi.test-open = false; }
     enter => { ConnUi.test-open = false; }
 
-    Text {
+    if ConnUi.test-ok: IconText {
+        icon: Icons.check;
         text: Messages.text(ConnUi.test-message);
-        color: ConnUi.test-ok ? Theme.ok-fg : Theme.error;
+        color: Theme.ok-fg;
+        wrap: true;
+    }
+    if !ConnUi.test-ok: Text {
+        text: Messages.text(ConnUi.test-message);
+        color: Theme.error;
         wrap: word-wrap;
     }
     if ConnUi.diag-running: Text {
@@ -59,7 +65,7 @@ export component TestConnectionDialog inherits Modal {
             spacing: 0.125 * Theme.rem;
             HorizontalLayout {
                 spacing: 0.5 * Theme.rem;
-                Text { text: s.ok ? "✓" : "✗"; color: s.ok ? Theme.ok-fg : Theme.error; }
+                Icon { commands: s.ok ? Icons.check : Icons.close; color: s.ok ? Theme.ok-fg : Theme.error; y: (parent.height - self.height) / 2; }
                 Text { text: Messages.text(s.name); color: Theme.fg; horizontal-stretch: 1; }
                 Text { text: s.ms + " ms"; color: Theme.muted; }
             }

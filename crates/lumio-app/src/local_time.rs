@@ -1,4 +1,4 @@
-//! The OS time zone, for dates shown and typed in LOCAL time (ruling 12: like 0.6.0, which used the
+//! The OS time zone, for dates shown and typed in LOCAL time (like 0.6.0, which used the
 //! browser's zone). `lumio-domain` stays pure and takes the offset as a function argument.
 
 use chrono::{Local, Offset, TimeZone};

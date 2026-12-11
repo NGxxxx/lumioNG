@@ -215,8 +215,8 @@ mod tests {
         out
     }
 
-    /// `lumio-ui/ui/messages.slint` generated from the keys Rust sends and the message catalog (legacy
-    /// messages + `po/extra.json`): one branch per key, sorted; a message takes `m.arg` / `m.arg2` in
+    /// `lumio-ui/ui/messages.slint` generated from the keys Rust sends and the message catalog
+    /// (`po/en.json` and `po/extra.json`): one branch per key, sorted; a message takes `m.arg` / `m.arg2` in
     /// the order of its placeholders (at most two).
     fn render_messages_slint() -> String {
         let catalog: BTreeMap<String, po_gen::Message> = po_gen::load().unwrap().into_iter().map(|m| (m.key.clone(), m)).collect();

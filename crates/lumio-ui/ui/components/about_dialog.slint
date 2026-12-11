@@ -1,8 +1,9 @@
-// Help › About: logo, tagline, version, author, source link, licence, and the Slint attribution
+// Help › About: logo, tagline, version, author, website and source links, licence, and the Slint attribution
 // (Slint is used under the GNU GPLv3; LumioNG is AGPL-3.0-only). The GPLv3 asks for no badge (the
 // AboutSlint widget is a term of Slint's royalty-free licence only), so the credit is one small
-// line with Slint's mark instead of the 256 px AboutSlint badge (ruling 459).
+// line with Slint's mark instead of the 256 px AboutSlint badge.
 import { Theme } from "../theme.slint";
+import { IconText, Icons } from "../widgets.slint";
 import { Modal, ModalFooter, DialogButton } from "modal.slint";
 import { ShellUi } from "shell_dialogs.slint";
 
@@ -10,7 +11,8 @@ export component AboutDialog {
     in property <string> version;
     callback dismiss();
 
-    property <string> repo-url: "https://github.com/NGxxxx/lumioNG";
+    property <string> website-url: "https://lumiong.app";
+    property <string> repo-url: "https://github.com/LumioNGApp/lumioNG";
 
     Modal {
         width: root.width;
@@ -76,7 +78,7 @@ export component AboutDialog {
                         Text { text: ShellUi.about-platform; color: Theme.fg; }
                     }
                     Row {
-                        // 0.6.0 showed the webview engine here; the UI toolkit replaces it (ruling 18).
+                        // 0.6.0 showed the webview engine here; the UI toolkit replaces it.
                         Text { text: "UI"; color: Theme.muted; }
                         Text { text: ShellUi.about-ui; color: Theme.fg; }
                     }
@@ -85,9 +87,23 @@ export component AboutDialog {
                         Text { text: "NG"; color: Theme.fg; }
                     }
                     Row {
+                        Text { text: @tr("about_dialog_label_website" => "Website"); color: Theme.muted; }
+                        Text {
+                            text: "lumiong.app";
+                            color: Theme.link;
+                            accessible-role: button;
+                            accessible-label: "lumiong.app";
+                            accessible-action-default => { Platform.open-url(root.website-url); }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Platform.open-url(root.website-url); }
+                            }
+                        }
+                    }
+                    Row {
                         Text { text: @tr("about_dialog_label_source" => "Source code"); color: Theme.muted; }
                         Text {
-                            text: "github.com/NGxxxx/lumioNG";
+                            text: "github.com/LumioNGApp/lumioNG";
                             color: Theme.link;
                             accessible-role: button;
                             TouchArea {
@@ -106,7 +122,7 @@ export component AboutDialog {
             HorizontalLayout {
                 alignment: center;
                 spacing: 0.375 * Theme.rem;
-                Text { text: "♥ " + @tr("about_dialog_sponsor" => "Support LumioNG:"); color: Theme.muted; }
+                IconText { icon: Icons.heart; text: @tr("about_dialog_sponsor" => "Support LumioNG:"); color: Theme.muted; }
                 Text {
                     text: "Ko-fi";
                     color: Theme.link;

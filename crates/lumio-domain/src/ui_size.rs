@@ -1,4 +1,4 @@
-//! UI-size presets (ported from `legacy/web/src/lib/domain/uiSize.ts`). In 0.6.0 the preset set the
+//! UI-size presets (ported from the 0.6.0 `uiSize.ts`). In 0.6.0 the preset set the
 //! root font-size (the `rem` base); the native shell uses it the same way (`Theme.rem` in Slint).
 
 /// One preset: its stored key and the root font-size in px.

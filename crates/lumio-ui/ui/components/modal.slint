@@ -120,7 +120,7 @@ export component DialogButton inherits Rectangle {
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-width: 1px;
         border-radius: Theme.radius;

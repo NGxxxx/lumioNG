@@ -1,5 +1,5 @@
 // Window-level overlays of the shell: command palette (port of CommandPalette.svelte), keyboard
-// shortcut sheet (ShortcutsDialog.svelte) and the title bar (TitleBar.svelte, ruling 361). State:
+// shortcut sheet (ShortcutsDialog.svelte) and the title bar (TitleBar.svelte). State:
 // ShellUi, set by controllers/shell.rs and controllers/palette.rs.
 import { ListView, ScrollView } from "scroll.slint";
 import { Theme } from "../theme.slint";
@@ -46,12 +46,12 @@ export global ShellUi {
     in property <int> palette-count;
     in-out property <int> palette-active;
     in property <[ShortcutRow]> shortcut-rows;
-    // "Use system window frame" (prefs key window-native-frame); off by default (ruling 360).
+    // "Use system window frame" (prefs key window-native-frame); off by default.
     in property <bool> native-frame;
     in property <bool> maximized;
     // The MenuBar is the OS's (macOS): no Slint menu row for the title bar to lie over.
     in property <bool> native-menu-bar;
-    // Title of the blank first MenuBar entry that makes room for the logo before File (ruling 458).
+    // Title of the blank first MenuBar entry that makes room for the logo before File.
     out property <string> menu-logo-slot: "   ";
     callback palette-query(string);
     callback palette-run(int);
@@ -388,7 +388,7 @@ export component ShortcutsDialog inherits Modal {
     }
 }
 
-// Title bar (rulings 361, 362): menus | drag area (env chip, breadcrumb, palette pill) | window buttons.
+// Title bar: menus | drag area (env chip, breadcrumb, palette pill) | window buttons.
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <string> version;
@@ -398,7 +398,7 @@ export component TitleBar inherits Rectangle {
     in property <bool> window-buttons;
     callback close();
     callback palette();
-    // Width of the MenuBar items: fluent MenuBarItem metrics (ruling 361), the logo slot first (ruling 458).
+    // Width of the MenuBar items: fluent MenuBarItem metrics, the logo slot first.
     out property <length> menus-width: root.menu-titles.length > 0 ? menus.preferred-width : 0;
     property <length> slot-width: root.menu-titles.length > 0 ? slot.preferred-width : 0;
 
@@ -428,8 +428,8 @@ export component TitleBar inherits Rectangle {
 
     HorizontalLayout {
         // 0.6.0 TitleBar: logo + menus | env chip | centered breadcrumb | search pill. Slint draws the
-        // menus from x 0 (ruling 361); the first MenuBar entry is blank, and this drag area covers it
-        // with the logo (ruling 458, supersedes 441), so the entry never takes a click.
+        // menus from x 0; the first MenuBar entry is blank, and this drag area covers it
+        // with the logo, so the entry never takes a click.
         if root.menu-titles.length > 0: WindowMoveArea {
             width: root.slot-width;
             TouchArea { double-clicked => { ShellUi.toggle-maximize(); } }

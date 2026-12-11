@@ -5,6 +5,7 @@
 //! Unlike 0.6.0, opened from the sidebar the filter is typed in the dialog; the collection tab passes
 //! its filter in.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use lumio_core::services::{mutation, query};
@@ -21,6 +22,11 @@ use crate::msg::{error_msg, msg};
 use crate::{AppWindow, BulkUi, Msg};
 
 const COUNT_TIMEOUT_MS: u64 = 30_000;
+/// The count taken as the dialog opens is kept short (the destructive gate's limit); Count retries
+/// with [`COUNT_TIMEOUT_MS`].
+const OPEN_COUNT_TIMEOUT_MS: u64 = super::gate::COUNT_TIMEOUT.as_millis() as u64;
+/// Identifies the newest count: a late answer for another dialog or an edited filter is dropped.
+static COUNT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BulkMode {
@@ -38,6 +44,8 @@ pub struct BulkState {
     count: Option<u64>,
     count_failed: bool,
     counting: bool,
+    /// [`COUNT_SEQ`] of the count in flight.
+    count_seq: u64,
     running: bool,
 }
 
@@ -55,9 +63,12 @@ fn grouped(n: u64) -> String {
 
 impl Docs {
     /// Update / delete every document matching `filter` (any filter syntax the filter bar accepts).
+    /// The match is counted at once (5 s limit), so Delete / Update can run without a separate
+    /// Count click; editing the filter asks for a new count.
     pub fn open_bulk(self: &Arc<Self>, session: &str, db: &str, coll: &str, mode: BulkMode, filter: &str) {
         self.open_bulk_with(session, db, coll, mode, None);
         self.b.with_ui(|ui| ui.global::<BulkUi>().set_filter(filter.into()));
+        self.bulk_count(OPEN_COUNT_TIMEOUT_MS);
     }
 
     /// Update / delete the selected documents (`id_jsons`: canonical ExtJSON of each `_id`).
@@ -77,6 +88,7 @@ impl Docs {
             count,
             count_failed: false,
             counting: false,
+            count_seq: 0,
             running: false,
         });
         self.b.with_ui(|ui| {
@@ -94,7 +106,7 @@ impl Docs {
     pub(super) fn wire_bulk(self: &Arc<Self>, ui: &AppWindow) {
         let g = ui.global::<BulkUi>();
         let me = self.clone();
-        g.on_count_now(move || me.bulk_count());
+        g.on_count_now(move || me.bulk_count(COUNT_TIMEOUT_MS));
         let me = self.clone();
         g.on_run(move || me.bulk_run());
         let me = self.clone();
@@ -111,6 +123,8 @@ impl Docs {
             if let Some(b) = lock(&me.bulk).as_mut().filter(|b| b.selection.is_none()) {
                 b.count = None;
                 b.count_failed = false;
+                b.counting = false;
+                b.count_seq = 0;
             }
             me.b.with_ui(|ui| me.push_bulk(ui));
         });
@@ -136,13 +150,15 @@ impl Docs {
         }
     }
 
-    fn bulk_count(self: &Arc<Self>) {
+    fn bulk_count(self: &Arc<Self>, timeout_ms: u64) {
         let Some(ui) = self.b.ui.upgrade() else { return };
         let Some(filter) = self.bulk_filter(&ui) else { return };
+        let seq = COUNT_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
         let target = {
             let mut st = lock(&self.bulk);
             let Some(b) = st.as_mut() else { return };
             b.counting = true;
+            b.count_seq = seq;
             (b.session.clone(), b.db.clone(), b.coll.clone())
         };
         let g = ui.global::<BulkUi>();
@@ -152,11 +168,11 @@ impl Docs {
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run(
-            async move { query::count_documents(target.0, target.1, target.2, Some(filter), Some(COUNT_TIMEOUT_MS), core.state::<AppState>()).await },
+            async move { query::count_documents(target.0, target.1, target.2, Some(filter), Some(timeout_ms), core.state::<AppState>()).await },
             move |ui, res| {
                 {
                     let mut st = lock(&me.bulk);
-                    let Some(b) = st.as_mut() else { return };
+                    let Some(b) = st.as_mut().filter(|b| b.count_seq == seq) else { return };
                     b.counting = false;
                     match &res {
                         Ok(n) => {

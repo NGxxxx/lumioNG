@@ -96,7 +96,7 @@ impl Buffer {
     }
 
     /// Mod-Shift-\: jump to the partner bracket, landing on the same side of it as the caret
-    /// was of the original bracket. ASSUMPTION: CodeMirror's exact landing side was not verified.
+    /// was of the original bracket. Assumption: CodeMirror's exact landing side was not verified.
     pub fn cursor_matching_bracket(&mut self, extend: bool) {
         if let Some(BracketMatch { at, partner: Some(q) }) = self.matching_bracket() {
             let p = if at < self.sel.head { q + 1 } else { q };

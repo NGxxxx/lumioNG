@@ -58,6 +58,9 @@ pub struct ScriptOutcome {
     pub console: Vec<ConsoleEntry>,
     pub result: ResultDisplay,
     pub provenance: Option<Provenance>,
+    /// The rows come from a pipeline that reshapes documents (`$group`, `$lookup`, `$addFields`…):
+    /// they have no provenance, the grid is read-only.
+    pub reshaped: bool,
     pub capped: bool,
     pub error: Option<String>,
     pub explain_hint: Option<ExplainHint>,
@@ -73,6 +76,7 @@ mod tests {
             console: vec![ConsoleEntry { level: "log".into(), text: "hi".into() }],
             result: ResultDisplay::Docs { rows: vec![r#"{"a":1}"#.into()] },
             provenance: Some(Provenance { db: "d".into(), coll: "c".into() }),
+            reshaped: false,
             capped: true,
             error: None,
             explain_hint: None,
@@ -98,6 +102,7 @@ mod tests {
                 fixed_limit: Some(5),
             },
             provenance: Some(Provenance { db: "d".into(), coll: "c".into() }),
+            reshaped: false,
             capped: false,
             error: None,
             explain_hint: None,
@@ -116,6 +121,7 @@ mod tests {
             console: vec![],
             result: ResultDisplay::Docs { rows: vec![] },
             provenance: None,
+            reshaped: false,
             capped: false,
             error: None,
             explain_hint: Some(ExplainHint {

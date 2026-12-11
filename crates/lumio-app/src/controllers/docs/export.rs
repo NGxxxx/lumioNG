@@ -5,8 +5,9 @@
 //!
 //! The wizard starts from last time's format and metadata choice (prefs keys `export-format` =
 //! json | csv | bson | sql, `export-include-metadata` = "true" / "false"), saved when an export
-//! starts. In-memory exports (query results without a source collection, ruling 222) write the rows
-//! the caller holds: JSON / CSV / SQL, no BSON, no metadata.
+//! starts. In-memory exports (query results without a source collection) write the rows
+//! the caller holds: JSON / CSV / SQL, no BSON, no metadata. Query exports (a query tab's paged
+//! result) stream the run's find / pipeline to the file: no metadata.
 
 /// Prefs key of the last export format.
 pub const EXPORT_FORMAT_KEY: &str = "export-format";
@@ -39,7 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lumio_core::error::AppError;
-use lumio_core::services::import_export::{self as ie, ExportProgress};
+use lumio_core::services::import_export::{self as ie, ExportProgress, ExportSource};
 use lumio_core::services::{index, stats};
 use lumio_core::state::AppState;
 use lumio_core::{Core, Sink};
@@ -102,6 +103,8 @@ pub struct ExportState {
     background: Arc<AtomicBool>,
     /// Scoped export of rows in memory (no query): the rows.
     memory: Option<Arc<Vec<Doc>>>,
+    /// Scoped export of a query tab's result: its find / pipeline (else the scope's filter / sort).
+    source: Option<ExportSource>,
 }
 
 impl ExportState {
@@ -120,14 +123,21 @@ fn ext_of(format: &str) -> &'static str {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn export_one(core: &Core, format: &str, session: &str, db: &str, coll: &str, filter: String, sort: Option<String>, projection: Option<String>, path: String, sink: Sink<ExportProgress>) -> Result<u64, AppError> {
+async fn export_one(core: &Core, format: &str, session: &str, db: &str, coll: &str, source: ExportSource, path: String, sink: Sink<ExportProgress>) -> Result<u64, AppError> {
     let (s, d, c, st) = (session.to_string(), db.to_string(), coll.to_string(), core.state::<AppState>());
     match format {
-        "csv" => ie::export_csv_progress(s, d, c, Some(filter), sort, projection, path, sink, st).await,
-        "bson" => ie::export_bson_progress(s, d, c, Some(filter), sort, projection, path, sink, st).await,
-        "sql" => ie::export_sql_progress(s, d, c, Some(filter), sort, projection, path, sink, st).await,
-        _ => ie::export_json_progress(s, d, c, Some(filter), sort, projection, path, sink, st).await,
+        "csv" => ie::export_csv_progress(s, d, c, source, path, sink, st).await,
+        "bson" => ie::export_bson_progress(s, d, c, source, path, sink, st).await,
+        "sql" => ie::export_sql_progress(s, d, c, source, path, sink, st).await,
+        _ => ie::export_json_progress(s, d, c, source, path, sink, st).await,
     }
+}
+
+/// A query export's source with the unchecked columns dropped from every row: client-side, as the
+/// query's own projection or pipeline cannot be combined with an exclusion projection.
+pub fn query_source(source: &ExportSource, all: &[&str], selected: &[&str]) -> ExportSource {
+    let omit = all.iter().filter(|p| !selected.contains(*p)).map(|p| p.to_string()).collect();
+    ExportSource { omit, ..source.clone() }
 }
 
 async fn write_metadata(core: &Core, session: &str, db: &str, coll: &str, path: &str) -> Result<(), String> {
@@ -151,21 +161,27 @@ impl Docs {
             }
         }
         let checked = pre_checked.iter().map(|(d, c)| target_key(d, c)).collect();
-        self.open_export_with(session, None, dbs, checked, None);
+        self.open_export_with(session, None, dbs, checked, None, None);
     }
 
     /// Export one collection with the collection tab's filter / sort / columns (scoped mode).
     pub fn open_export_scoped(self: &Arc<Self>, session: &str, scope: Scope) {
-        self.open_export_with(session, Some(scope), Vec::new(), HashSet::new(), None);
+        self.open_export_with(session, Some(scope), Vec::new(), HashSet::new(), None, None);
+    }
+
+    /// Export a query tab's whole result: `source` (its find / pipeline, skip and projection) is
+    /// streamed to the file; `scope.filter` / `sort` are unused.
+    pub fn open_export_query(self: &Arc<Self>, session: &str, scope: Scope, source: ExportSource) {
+        self.open_export_with(session, Some(scope), Vec::new(), HashSet::new(), None, Some(source));
     }
 
     /// Export rows the caller holds: `scope.coll` names the file and the SQL
     /// table; `scope.db` / `filter` / `sort` are unused.
     pub fn open_export_memory(self: &Arc<Self>, session: &str, scope: Scope, docs: Vec<Doc>) {
-        self.open_export_with(session, Some(scope), Vec::new(), HashSet::new(), Some(Arc::new(docs)));
+        self.open_export_with(session, Some(scope), Vec::new(), HashSet::new(), Some(Arc::new(docs)), None);
     }
 
-    fn open_export_with(self: &Arc<Self>, session: &str, scope: Option<Scope>, dbs: Vec<PickDb>, checked: HashSet<String>, memory: Option<Arc<Vec<Doc>>>) {
+    fn open_export_with(self: &Arc<Self>, session: &str, scope: Option<Scope>, dbs: Vec<PickDb>, checked: HashSet<String>, memory: Option<Arc<Vec<Doc>>>, source: Option<ExportSource>) {
         if lock(&self.export).as_ref().is_some_and(|s| s.phase == "running") {
             // One export at a time: bring the running one (maybe hidden in the background) back.
             return self.b.with_ui(|ui| self.show(ui, "export"));
@@ -180,6 +196,7 @@ impl Docs {
             f => f,
         };
         let is_memory = memory.is_some();
+        let is_query = source.is_some();
         let include_metadata = prefs.and_then(|p| p.get(EXPORT_METADATA_KEY)).as_deref() == Some("true");
         let file = scope.as_ref().map(|s| format!("{}.{format}", s.coll)).unwrap_or_default();
         *lock(&self.export) = Some(ExportState {
@@ -196,6 +213,7 @@ impl Docs {
             shown: Vec::new(),
             background: Arc::new(AtomicBool::new(false)),
             memory,
+            source,
         });
         self.b.with_ui(|ui| {
             let g = ui.global::<ExportUi>();
@@ -206,6 +224,7 @@ impl Docs {
             g.set_include_metadata(include_metadata);
             g.set_has_picker(picker::AVAILABLE);
             g.set_memory(is_memory);
+            g.set_no_metadata(is_query);
             g.set_csfle_notice(false);
             self.push_export(ui);
             self.show(ui, "export");
@@ -362,7 +381,7 @@ impl Docs {
             p.set(EXPORT_FORMAT_KEY, &format);
             p.set(EXPORT_METADATA_KEY, if metadata { "true" } else { "false" });
         }
-        type Plan = (String, String, String, Option<String>, Option<String>, String);
+        type Plan = (String, String, ExportSource, String);
         let plan: Result<Vec<Plan>, Msg> = {
             let st = lock(&self.export);
             let Some(s) = st.as_ref() else { return };
@@ -379,7 +398,7 @@ impl Docs {
                             .into_iter()
                             .map(|t| {
                                 let path = format!("{dir}/{}", export_file_name(&t.db, &t.coll, &format));
-                                (t.db, t.coll, "{}".to_string(), None, None, path)
+                                (t.db, t.coll, ExportSource::find(Some("{}".into()), None, None), path)
                             })
                             .collect())
                     }
@@ -391,8 +410,11 @@ impl Docs {
                     } else {
                         let all: Vec<&str> = sc.columns.iter().map(|c| c.path.as_str()).collect();
                         let selected: Vec<&str> = sc.columns.iter().filter(|c| s.columns_checked.contains(&c.path)).map(|c| c.path.as_str()).collect();
-                        let projection = build_export_projection(&all, &selected);
-                        Ok(vec![(sc.db.clone(), sc.coll.clone(), sc.filter.clone(), sc.sort.clone(), projection, file)])
+                        let source = match &s.source {
+                            Some(q) => query_source(q, &all, &selected),
+                            None => ExportSource::find(Some(sc.filter.clone()), sc.sort.clone(), build_export_projection(&all, &selected)),
+                        };
+                        Ok(vec![(sc.db.clone(), sc.coll.clone(), source, file)])
                     }
                 }
             }
@@ -407,7 +429,7 @@ impl Docs {
                 return;
             }
         };
-        let memory = lock(&self.export).as_ref().and_then(|s| s.memory.clone());
+        let (memory, is_query) = lock(&self.export).as_ref().map(|s| (s.memory.clone(), s.source.is_some())).unwrap_or_default();
         let selected_columns: Vec<String> = {
             let st = lock(&self.export);
             st.as_ref()
@@ -425,7 +447,7 @@ impl Docs {
             (s.session.clone(), s.jobs.clone(), s.cancel.clone(), s.background.clone())
         };
         self.push_export(&ui);
-        // Status-bar background task (ruling 38), cancellable from there too.
+        // Status-bar background task, cancellable from there too.
         let target = match plan.as_slice() {
             [one] => format!("{}.{}", one.0, one.1),
             many => crate::msg::text_now(&ui.get_language_key(), "jobs_collections", &[&many.len().to_string()]),
@@ -457,7 +479,7 @@ impl Docs {
         let (jobs_after, cancel_after) = (jobs.clone(), cancel.clone());
         self.b.run(
             async move {
-                for (i, (db, coll, filter, sort, projection, path)) in plan.into_iter().enumerate() {
+                for (i, (db, coll, source, path)) in plan.into_iter().enumerate() {
                     if cancel.load(Ordering::SeqCst) {
                         break;
                     }
@@ -481,9 +503,9 @@ impl Docs {
                             let text = memory_text(&format, &pick_columns(docs, &selected_columns), &coll);
                             ie::write_text_file(path.clone(), text).map(|()| docs.len() as u64)
                         }
-                        None => export_one(&core, &format, &session, &db, &coll, filter, sort, projection, path.clone(), sink).await,
+                        None => export_one(&core, &format, &session, &db, &coll, source, path.clone(), sink).await,
                     };
-                    let meta_err = match (&res, metadata && memory.is_none()) {
+                    let meta_err = match (&res, metadata && memory.is_none() && !is_query) {
                         (Ok(_), true) => write_metadata(&core, &session, &db, &coll, &path).await.err(),
                         _ => None,
                     };
@@ -618,5 +640,13 @@ mod tests {
         assert!(memory_text("csv", &docs, "results").starts_with("_id,a"));
         // BSON is never offered for rows in memory: anything else is JSON.
         assert_eq!(memory_text("bson", &docs, "results"), json_text);
+    }
+
+    #[test]
+    fn a_query_source_keeps_its_query_and_omits_the_unchecked_columns() {
+        let q = ExportSource { projection: Some(r#"{"name":1}"#.into()), skip: 20, ..ExportSource::find(Some("{}".into()), None, None) };
+        let s = query_source(&q, &["_id", "name", "a.b"], &["name"]);
+        assert_eq!(s, ExportSource { omit: vec!["_id".into(), "a.b".into()], ..q.clone() });
+        assert!(query_source(&q, &["_id", "name"], &["_id", "name"]).omit.is_empty());
     }
 }

@@ -171,6 +171,7 @@ export component EmptyState inherits Rectangle {
                 accessible-action-default => { root.open-palette(); }
                 btn-row := HorizontalLayout {
                     x: 0.75 * Theme.rem;
+                    width: parent.width - 1.5 * Theme.rem;
                     spacing: 0.625 * Theme.rem;
                     Text { text: @tr("palette_open" => "Search or run command"); color: btn-area.has-hover ? Theme.fg : Theme.subtext1; vertical-alignment: center; }
                     if ShellUi.palette-combo != "": Kbd { text: ShellUi.palette-combo; y: (parent.height - self.height) / 2; }

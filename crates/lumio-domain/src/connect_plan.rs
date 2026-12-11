@@ -2,7 +2,7 @@
 //! secrets filled in) into everything `lumio_core::services::connection::connect` needs.
 //!
 //! This is the pure part of the legacy flow `registry.edit(saved)` → `registry.connectRequest()`
-//! (`legacy/web/src/lib/stores/connections.svelte.ts`, `profileFromSaved`, `edit`,
+//! (0.6.0 `stores/connections.svelte.ts`, `profileFromSaved`, `edit`,
 //! `validateConnectFields`, `currentUri`, `sshConnectInput`, `httpProxyInput`): same defaults,
 //! same validation order, same URI.
 //!

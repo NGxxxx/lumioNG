@@ -6,7 +6,7 @@ import { CollUi } from "../coll_ui.slint";
 import { Messages } from "../messages.slint";
 import { DocPeekDrawer, PendingEditsBar } from "edit_dialogs.slint";
 import { FilterChips, ChipEditor } from "filter_chips.slint";
-import { BarButton, MiniInput, MiniSelect, PgButton } from "../widgets.slint";
+import { BarButton, Icons, LoadBar, MiniInput, MiniSelect, PgButton } from "../widgets.slint";
 import { SortPopoverButton, FieldsPopoverButton } from "toolbar_popovers.slint";
 import { GridTheme } from "grid_palette.slint";
 
@@ -72,7 +72,8 @@ component ViewsButton {
     btn := BarButton {
         width: root.width;
         height: 1.875 * Theme.rem;
-        text: @tr("views_title" => "Views") + (CollUi.view-presets.length > 0 ? " (" + CollUi.view-presets.length + ")" : "") + " ▾";
+        text: @tr("views_title" => "Views") + (CollUi.view-presets.length > 0 ? " (" + CollUi.view-presets.length + ")" : "");
+        caret: true;
         font-size: Theme.font-size * 12 / 13;
         fg: Theme.subtext1;
         fill: Theme.hover;
@@ -101,7 +102,7 @@ component ViewsButton {
                     text: @tr("views_empty" => "No saved views yet");
                     color: Theme.overlay1;
                 }
-                // Long lists scroll (ruling 449).
+                // Long lists scroll.
                 views-scroll := Flickable {
                     height: min(views-rows.preferred-height, 16 * Theme.rem);
                     content-height: views-rows.preferred-height;
@@ -278,7 +279,7 @@ export component CollectionView inherits VerticalLayout {
                     height: 1.875 * Theme.rem;
                     min-width: 1.875 * Theme.rem;
                     pad: 0.375 * Theme.rem;
-                    text: "⏷";
+                    icon: Icons.history;
                     label: @tr("chips_history" => "Recent filters");
                     fg: Theme.muted;
                     hover-fill: Theme.menu-hover;
@@ -288,7 +289,7 @@ export component CollectionView inherits VerticalLayout {
                     height: 1.875 * Theme.rem;
                     min-width: 1.875 * Theme.rem;
                     pad: 0.375 * Theme.rem;
-                    text: "≡";
+                    icon: Icons.menu;
                     label: @tr("chips_chips" => "Edit as conditions");
                     fg: Theme.muted;
                     hover-fill: Theme.menu-hover;
@@ -385,7 +386,7 @@ export component CollectionView inherits VerticalLayout {
                 height: 1.875 * Theme.rem;
                 min-width: 1.875 * Theme.rem;
                 pad: 0.375 * Theme.rem;
-                text: "⋯";
+                icon: Icons.more;
                 label: @tr("toolbar_more" => "More actions");
                 fg: Theme.muted;
                 hover-fill: Theme.menu-hover;
@@ -403,6 +404,22 @@ export component CollectionView inherits VerticalLayout {
             padding-bottom: 0.375 * Theme.rem;
             Text {
                 text: Messages.text(CollUi.toolbar-error);
+                color: Theme.error;
+                wrap: word-wrap;
+                accessible-role: text;
+            }
+        }
+    }
+    // The latest load failed (0.6.0 ResultTable `.error`): stays until the next load.
+    if CollUi.load-error.key != "": Rectangle {
+        background: Theme.error-bg;
+        HorizontalLayout {
+            padding-left: 0.625 * Theme.rem;
+            padding-right: 0.625 * Theme.rem;
+            padding-top: 0.375 * Theme.rem;
+            padding-bottom: 0.375 * Theme.rem;
+            Text {
+                text: Messages.text(CollUi.load-error);
                 color: Theme.error;
                 wrap: word-wrap;
                 accessible-role: text;
@@ -487,6 +504,13 @@ export component CollectionView inherits VerticalLayout {
                         wrap: word-wrap;
                     }
                 }
+            }
+            // A reload (filter, sort, page, refresh, Show all) over the rows still shown.
+            if CollUi.busy && !CollUi.first-loading: LoadBar {
+                y: 0;
+                width: parent.width;
+                label: @tr("common_loading" => "Loading…");
+                progress: CollUi.loading-all && CollUi.total > 0 ? CollUi.load-done / CollUi.total : -1;
             }
             if CollUi.peek.open && !CollUi.peek.pinned: DocPeekDrawer {
                 width: min(CollUi.peek.width, parent.width);
@@ -607,11 +631,23 @@ export component CollectionView inherits VerticalLayout {
                     accepted(t) => { CollUi.set-page-size(t.to-float()); }
                 }
             }
-            if !CollUi.all-shown: PgButton {
+            if !CollUi.all-shown && !CollUi.loading-all: PgButton {
                 horizontal-stretch: 0;
                 text: @tr("result_table_pager_show_all" => "Show all");
                 enabled: !CollUi.busy;
                 clicked => { CollUi.show-all(false); }
+            }
+            if CollUi.loading-all: Text {
+                text: CollUi.total > 0 ? @tr("app_show_all_progress" => "Loading all documents… {0} of {1}", CollUi.load-done, CollUi.total)
+                    : @tr("app_show_all_progress_unknown" => "Loading all documents… {0} read", CollUi.load-done);
+                color: Theme.accent;
+                vertical-alignment: center;
+                accessible-role: text;
+            }
+            if CollUi.loading-all: PgButton {
+                horizontal-stretch: 0;
+                text: @tr("common_cancel" => "Cancel");
+                clicked => { CollUi.cancel-load(); }
             }
             Rectangle { horizontal-stretch: 1; }
             Text {

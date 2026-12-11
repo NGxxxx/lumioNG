@@ -33,7 +33,7 @@ const GROUP_COLLECTIONS: &str = "palette_group_collections";
 const GROUP_SAVED: &str = "palette_group_saved";
 
 /// `(command id, label key, group, extra keywords)`: 0.6.0 `PALETTE_COMMANDS` in its order, then the
-/// screens the native app reaches from the Tools menu (server / admin tabs, ruling 34).
+/// screens the native app reaches from the Tools menu (server / admin tabs).
 const COMMANDS: &[(&str, &str, &str, &str)] = &[
     ("file.newQuery", "tab_bar_new_query", GROUP_ACTIONS, "new query aggregate script mongosh console"),
     ("file.newDocument", "menu_new_document", GROUP_ACTIONS, "insert add document"),

@@ -1,4 +1,4 @@
-//! Frontend log bridge, the diagnostics bundle (.zip) and local crash reports.
+//! The diagnostics bundle (.zip) and local crash reports.
 //! Everything written here goes through `redact` — no password, token or unmasked URI leaves the app.
 use crate::services::app::{build_info, AppInfo};
 use crate::error::AppError;
@@ -12,24 +12,6 @@ use crate::core::{AppHandle};
 
 /// Newest log files included in a bundle.
 const BUNDLE_LOG_FILES: usize = 3;
-/// A runaway frontend message must not flood the log file.
-const MAX_FRONTEND_TEXT: usize = 4000;
-
-fn clip(s: &str) -> String {
-    redact_text(&s.chars().take(MAX_FRONTEND_TEXT).collect::<String>())
-}
-
-/// Records a frontend error/warning/info line in the app log. Unknown levels are logged as info.
-pub fn log_frontend(level: String, message: String, context: Option<String>) {
-    let message = clip(&message);
-    let context = context.as_deref().map(clip).unwrap_or_default();
-    match level.as_str() {
-        "error" => tracing::error!(target: "frontend", %context, "{message}"),
-        "warn" => tracing::warn!(target: "frontend", %context, "{message}"),
-        _ => tracing::info!(target: "frontend", %context, "{message}"),
-    }
-}
-
 /// A connection profile reduced to non-secret, non-personal fields (no `*Enc` secrets, user, key paths, legacy `uri`).
 fn redacted_connection(c: &SavedConnection) -> Value {
     json!({
@@ -127,11 +109,6 @@ pub fn open_crash_folder() -> Result<(), AppError> {
     std::process::Command::new(opener).arg(&dir).spawn().map(|_| ()).map_err(AppError::io)
 }
 
-/// Development aid: panics so the crash-report path can be exercised end to end. Debug builds only.
-#[cfg(debug_assertions)]
-pub fn debug_panic() {
-    panic!("debug_panic: simulated panic");
-}
 
 
 #[cfg(test)]

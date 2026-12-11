@@ -114,6 +114,7 @@ pub fn classify(finalized_json: &str, console: Vec<ConsoleEntry>, cap: usize) ->
     let v: serde_json::Value =
         serde_json::from_str(finalized_json).unwrap_or(serde_json::Value::Null);
     let t = v.get("t").and_then(|x| x.as_str()).unwrap_or("none");
+    let reshaped = matches!(t, "cursor" | "cursorRef") && v.get("reshaped").and_then(|r| r.as_bool()).unwrap_or(false);
     let (result, provenance, capped) = match t {
         "cursor" | "array" => {
             let all: Vec<String> = v
@@ -162,7 +163,7 @@ pub fn classify(finalized_json: &str, console: Vec<ConsoleEntry>, cap: usize) ->
         "cursorRef" => {
             let (kind, db, coll, query, sort, projection, base_skip, fixed_limit) =
                 cursor_query_fields(&v);
-            let provenance = Some(Provenance { db: db.clone(), coll: coll.clone() });
+            let provenance = (!reshaped).then(|| Provenance { db: db.clone(), coll: coll.clone() });
             (
                 ResultDisplay::CursorQuery {
                     cursor_kind: kind,
@@ -181,7 +182,7 @@ pub fn classify(finalized_json: &str, console: Vec<ConsoleEntry>, cap: usize) ->
         _ => (ResultDisplay::None, None, false),
     };
     let explain_hint = parse_explain_hint(&v);
-    ScriptOutcome { console, result, provenance, capped, error: None, explain_hint }
+    ScriptOutcome { console, result, provenance, reshaped, capped, error: None, explain_hint }
 }
 
 /// Run `script` synchronously with the given MongoDB client and Tokio handle, returning a `ScriptOutcome`
@@ -285,6 +286,7 @@ pub fn run(
                     console: console_entries,
                     result: ResultDisplay::None,
                     provenance: None,
+                    reshaped: false,
                     capped: false,
                     error: Some(error_text(msg)),
                     explain_hint: None,
@@ -299,6 +301,7 @@ pub fn run(
         console: vec![],
         result: ResultDisplay::None,
         provenance: None,
+        reshaped: false,
         capped: false,
         error: Some(error_text(msg)),
         explain_hint: None,
@@ -401,6 +404,20 @@ mod classify_tests {
             }
             ref other => panic!("expected CursorQuery, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn reshaped_pipeline_results_have_no_provenance() {
+        let j = r#"{"t":"cursorRef","kind":"agg","db":"d","coll":"c","q":[{"$group":{"_id":"$a"}}],"o":{},"reshaped":true}"#;
+        let o = classify(j, vec![], 1000);
+        assert!(matches!(o.result, ResultDisplay::CursorQuery { .. }), "still paged from the server");
+        assert_eq!(o.provenance, None);
+        assert!(o.reshaped);
+        let j = r#"{"t":"cursor","pure":false,"reshaped":true,"src":{"db":"d","coll":"c"},"rows":[{"a":1}]}"#;
+        let o = classify(j, vec![], 1000);
+        assert_eq!((o.provenance, o.reshaped), (None, true));
+        let o = classify(r#"{"t":"array","rows":[],"reshaped":true}"#, vec![], 1000);
+        assert!(!o.reshaped, "only cursor results carry the flag");
     }
 
     #[test]

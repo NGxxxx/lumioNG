@@ -56,7 +56,7 @@ impl Density {
         }
     }
     /// Row height relative to the default: 0.6.0 used 24 / 28 / 32 px (`DENSITY_ROW_H`); the grid scales
-    /// the comfortable 28 px with the UI size (r445).
+    /// the comfortable 28 px with the UI size.
     pub fn factor(self) -> f32 {
         match self {
             Density::Compact => 24.0 / 28.0,
@@ -70,6 +70,14 @@ static DENSITY: AtomicU8 = AtomicU8::new(1);
 
 fn set_density_global(d: Density) {
     DENSITY.store(d as u8, Ordering::Relaxed);
+}
+
+/// Pushes the grid row height for the current body text size and density into the collection and
+/// query result grids that are open (View › Density, View › UI size).
+pub fn sync_row_heights(ui: &AppWindow) {
+    let h = super::collection_tabs::row_height(ui.global::<Theme>().get_font_size());
+    super::grid_bridge::set_row_height(h);
+    super::query::grid::set_row_height(h);
 }
 
 /// The current density's row-height factor (read by the grids).
@@ -167,7 +175,7 @@ impl Settings {
         set_density_global(d);
         self.b.with_ui(|ui| {
             ui.global::<ShellUi>().set_density(d.key().into());
-            super::grid_bridge::set_row_height(super::collection_tabs::row_height(ui.global::<Theme>().get_font_size()));
+            sync_row_heights(ui);
         });
     }
 

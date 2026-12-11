@@ -3,7 +3,7 @@
 //! open, which leaves hold invalid text, and the flattened rows shown. Window-free, so the BSON
 //! round-trip gate is tested here without a UI.
 //!
-//! Dates typed WITHOUT a zone are local time (ruling 12); dates shown keep the ISO text of the
+//! Dates typed WITHOUT a zone are local time; dates shown keep the ISO text of the
 //! value (`…Z`).
 
 use std::collections::{HashMap, HashSet};
@@ -14,7 +14,7 @@ use lumio_domain::edit_tree::{
     all_expandable_paths, ancestor_paths_of, existing_keys_at, find_field_matches, flatten_editable_doc, insert_at_path, remove_at_path, set_at_path,
     EditRow, PathSegment,
 };
-use lumio_domain::extjson::{bson_type_of, describe_value, nested_json_pretty, BsonType};
+use lumio_domain::extjson::{binary_summary, bson_type_of, describe_value, nested_json_pretty, BsonType};
 use serde_json::{json, Value};
 
 /// Strings longer than this (or with a line break) get a multi-line input.
@@ -61,7 +61,7 @@ fn is_zoneless_datetime(t: &str) -> bool {
     t.len() > 10 && !t.ends_with(['Z', 'z']) && !t.get(10..).is_some_and(|rest| rest.contains(['+', '-']))
 }
 
-/// [`rebuild_leaf`], but a date-time typed without a zone is local time (ruling 12).
+/// [`rebuild_leaf`], but a date-time typed without a zone is local time.
 pub fn rebuild_leaf_local(ty: LeafInputType, text: &str, prefer_bare: bool, off: Offset) -> Result<Value, &'static str> {
     // The canonical non-finite doubles stay editable (0.6.0 refused them, so such a value could not
     // be re-typed without changing it).
@@ -193,6 +193,7 @@ impl TreeModel {
                         (BsonType::Object, Some(0)) => "{}".to_string(),
                         (BsonType::Array, Some(0)) => "[]".to_string(),
                         _ if container || leaf.is_some() => String::new(),
+                        (BsonType::Binary, _) => binary_summary(f.value).unwrap_or_default(),
                         _ => describe_value(f.value).display,
                     };
                     Row {
@@ -383,7 +384,7 @@ mod tests {
         m.rows().iter().position(|r| !r.adder && r.key == key).unwrap_or_else(|| panic!("no row {key}"))
     }
 
-    /// Roadmap gate: every BSON type survives an edit round trip through the tree editor (each
+    /// Every BSON type survives an edit round trip through the tree editor (each
     /// editable leaf re-typed with its own text) and through the JSON tab (pretty text → parse),
     /// checked against the BSON the server would store (lumio-core's ExtJSON → BSON conversion).
     #[test]

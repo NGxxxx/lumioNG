@@ -84,7 +84,8 @@ export component SortPopoverButton {
     btn := DropButton {
         width: root.width;
         height: root.height;
-        text: @tr("result_table_sort_title" => "Sort") + CollUi.sort-summary + " ▾";
+        text: @tr("result_table_sort_title" => "Sort") + CollUi.sort-summary;
+        caret: true;
         clicked => { popup.show(); }
     }
     popup := PopupWindow {
@@ -174,7 +175,8 @@ export component FieldsPopoverButton {
     btn := DropButton {
         width: root.width;
         height: root.height;
-        text: @tr("result_table_fields_title" => "Fields") + " " + CollUi.fields-summary + " ▾";
+        text: @tr("result_table_fields_title" => "Fields") + " " + CollUi.fields-summary;
+        caret: true;
         clicked => {
             CollUi.fields-open();
             popup.show();

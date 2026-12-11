@@ -16,9 +16,9 @@ pub struct AppInfo {
 }
 
 /// Public repository.
-pub const REPO_URL: &str = "https://github.com/NGxxxx/lumioNG";
+pub const REPO_URL: &str = "https://github.com/LumioNGApp/lumioNG";
 /// The link text, without the scheme.
-pub const REPO_LABEL: &str = "github.com/NGxxxx/lumioNG";
+pub const REPO_LABEL: &str = "github.com/LumioNGApp/lumioNG";
 /// Donation pages.
 pub const KOFI_URL: &str = "https://ko-fi.com/ngxxxx";
 pub const SPONSOR_URL: &str = "https://github.com/sponsors/NGxxxx";

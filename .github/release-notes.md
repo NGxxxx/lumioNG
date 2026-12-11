@@ -1,6 +1,6 @@
 > [!NOTE]
 > LumioNG is in early development: some features may have bugs or not work in every setup yet.
-> Please [report problems or suggest improvements](https://github.com/NGxxxx/lumioNG/issues) —
+> Please [report problems or suggest improvements](https://github.com/LumioNGApp/lumioNG/issues) —
 > feedback decides what gets fixed first. All features are free, with no Pro tier.
 
 ## Downloads
@@ -32,3 +32,16 @@ language; pick it again in the menu if needed.
 ## What's new
 
 <!-- Write the changes for this release here before publishing. -->
+
+LumioNG 0.7.0 is a rewrite: the app is now pure Rust with a native [Slint](https://slint.dev) UI instead of a
+Tauri webview. Features and settings carry over from 0.6.x.
+
+- **Native UI, no webview:** one self-contained executable, no dependency on WebView2 or WebKitGTK.
+- **Own data grid and code editor:** the grid virtualizes rows and columns; the editor keeps tree-sitter
+  highlighting, autocomplete, search and IME input, and stays smooth on very long lines.
+- **Show all with progress:** collection loads and *Show all* show a progress bar and can be cancelled.
+- **Query results:** export what the grid shows (paged aggregates are streamed in full), and reshaped
+  aggregate results are marked read-only with the reason.
+- **Long strings:** capped previews in the field tree, with a resizable editor for the whole value.
+- **Read-only connections:** write menu items are disabled instead of failing on use.
+- **SSH tunnels:** an optional fixed local port.

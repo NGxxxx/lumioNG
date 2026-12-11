@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 crates=$(
   cargo tree -p lumio-app -e normal --target all --locked --prefix none --format '{p}	{l}' |
     sed -E 's/ \((\*|proc-macro)\)//g' |
-    grep -v ' (/' |                 # workspace crates carry their local path: they are ours, skip them
+    grep -v -E ' \((/|[A-Za-z]:\\)' |  # workspace crates carry their local path (Unix or Windows): ours, skip them
     grep -v '^$' |
     LC_ALL=C sort -u |
     sed 's/	/  —  /'
@@ -35,9 +35,9 @@ ${crates}
 == Vendored files (license header kept in the file) ==
 js-beautify v2.0.3  —  MIT  (crates/lumio-core/src/script/vendor/js_beautify.js)
 
-== Bundled fonts (embedded in the binary; subset to Latin, Latin Extended, Vietnamese) ==
-Geist v1.800  —  OFL-1.1  (crates/lumio-ui/fonts/Geist[wght].ttf)
-Geist Mono v1.701  —  OFL-1.1  (crates/lumio-ui/fonts/GeistMono[wght].ttf)
+== Bundled fonts (embedded in the binary; static Regular, Medium, SemiBold, Bold) ==
+Geist v1.800  —  OFL-1.1  (crates/lumio-ui/fonts/Geist-*.ttf)
+Geist Mono v1.700  —  OFL-1.1  (crates/lumio-ui/fonts/GeistMono-*.ttf)
 
 $(cat crates/lumio-ui/fonts/OFL.txt)
 EOF

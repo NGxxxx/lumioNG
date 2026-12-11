@@ -42,7 +42,7 @@ impl std::fmt::Debug for RefDeliver {
 pub(super) struct RefMenu {
     /// The collection tab whose drawer shows the found document (unused with `deliver`).
     pub tab: u64,
-    /// Set when the menu was opened for another screen (query results, ruling 223).
+    /// Set when the menu was opened for another screen (query results).
     pub deliver: Option<RefDeliver>,
     pub session: String,
     /// Database / collection the followed field lives in (the memory key's namespace).
@@ -62,7 +62,7 @@ pub(super) struct RefMenu {
 }
 
 /// Most collections listed by "Choose another collection…" (0.6.0 `slice(0, 50)`), after the
-/// menu's filter box narrowed them (ruling 224).
+/// menu's filter box narrowed them.
 const CHOOSE_MAX: usize = 50;
 
 /// "Choose another collection…": the database's collections (no `system.*`) whose name contains

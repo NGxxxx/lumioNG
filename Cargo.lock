@@ -4059,7 +4059,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lumio-app"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -4080,13 +4080,12 @@ dependencies = [
  "slint",
  "sys-locale",
  "tokio",
- "unicode-normalization",
  "winresource",
 ]
 
 [[package]]
 name = "lumio-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -4117,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "lumio-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.23.1",
  "regex",
@@ -4128,7 +4127,7 @@ dependencies = [
 
 [[package]]
 name = "lumio-editor"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "i-slint-backend-testing",
  "i-slint-core",
@@ -4141,7 +4140,7 @@ dependencies = [
 
 [[package]]
 name = "lumio-grid"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "i-slint-backend-testing",
  "lumio-domain",
@@ -4152,7 +4151,7 @@ dependencies = [
 
 [[package]]
 name = "lumio-ui"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "lumio-editor",
  "lumio-grid",

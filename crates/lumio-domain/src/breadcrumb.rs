@@ -1,4 +1,4 @@
-//! The "conn \ db \ coll" breadcrumb string for the top bar. Port of `legacy/web/src/lib/domain/breadcrumb.ts`.
+//! The "conn \ db \ coll" breadcrumb string for the top bar. Port of the 0.6.0 `breadcrumb.ts`.
 
 /// Empty strings count as absent (JS falsy), like the legacy code.
 pub fn build_breadcrumb(conn: Option<&str>, db: Option<&str>, coll: Option<&str>) -> String {

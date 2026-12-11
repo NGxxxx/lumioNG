@@ -3,7 +3,7 @@
 //! if it likes), the same convention as `cell_preview::preview_cell_local`.
 use crate::js::{civil_from_ms, days_from_civil, parse_iso_ms};
 
-/// Minutes east of UTC at a UTC instant (ms). The app passes the OS time zone (ruling 12).
+/// Minutes east of UTC at a UTC instant (ms). The app passes the OS time zone.
 pub type OffsetFn<'a> = &'a dyn Fn(i64) -> i32;
 
 /// UTC instant of a local wall-clock time expressed as "ms since epoch as if UTC".

@@ -535,7 +535,8 @@ impl Docs {
         g.set_create_error(Msg::default());
         let core = self.b.core.clone();
         let me = self.clone();
-        self.b.run(
+        self.b.run_busy(
+            "common_running",
             async move { index::create_index(s, d, c, keys, unique, name, sparse, ttl, partial, collation, core.state::<AppState>()).await },
             move |ui, res| {
                 let g = ui.global::<AdminUi>();
@@ -585,7 +586,7 @@ impl Docs {
             Box::new(move |_| {
                 let core = me.b.core.clone();
                 let me2 = me.clone();
-                me.b.run(async move { index::drop_index(s, d, c, name, core.state::<AppState>()).await }, move |ui, res| match res {
+                me.b.run_busy("common_running", async move { index::drop_index(s, d, c, name, core.state::<AppState>()).await }, move |ui, res| match res {
                     Ok(()) => me2.refresh_indexes(),
                     Err(e) => me2.admin_error(ui, error_msg(&e)),
                 });
@@ -606,7 +607,7 @@ impl Docs {
         let Some((s, d, c)) = self.target() else { return };
         let core = self.b.core.clone();
         let me = self.clone();
-        self.b.run(async move { index::set_index_hidden(s, d, c, name, hidden, core.state::<AppState>()).await }, move |ui, res| match res {
+        self.b.run_busy("common_running", async move { index::set_index_hidden(s, d, c, name, hidden, core.state::<AppState>()).await }, move |ui, res| match res {
             Ok(()) => me.refresh_indexes(),
             Err(e) => me.admin_error(ui, error_msg(&e)),
         });
@@ -816,6 +817,7 @@ impl Docs {
     fn load_info(self: &Arc<Self>) {
         let Some((s, d, c)) = self.target() else { return };
         let seq = self.pane_seq();
+        self.b.with_ui(|ui| ui.global::<AdminUi>().set_loading(true));
         let core = self.b.core.clone();
         let me = self.clone();
         self.b.run(
@@ -828,6 +830,7 @@ impl Docs {
                     return;
                 }
                 let g = ui.global::<AdminUi>();
+                g.set_loading(false);
                 match cs.map_err(|e| error_msg(&e)).and_then(|t| parse_coll_stats(&t).map_err(|e| raw(e.to_string()))) {
                     Ok(i) => {
                         let yes_no = |b: bool| if b { "yes" } else { "no" }.to_string();

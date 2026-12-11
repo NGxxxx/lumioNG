@@ -1,5 +1,5 @@
 //! Collection / database name rules and sidebar ordering.
-//! Port of `legacy/web/src/lib/domain/namespaces.ts`.
+//! Port of the 0.6.0 `namespaces.ts`.
 
 use crate::connuri::string_enum;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ string_enum!(
 
 /// Approximation of JS `a.localeCompare(b)` (ICU root collation) without an ICU dependency:
 /// case-insensitive first, then lower case before upper case, then code point order.
-/// ASSUMPTION: good enough for collection names (ASCII in practice); accents and punctuation do
+/// Assumption: good enough for collection names (ASCII in practice); accents and punctuation do
 /// not get ICU's exact weights.
 pub fn locale_compare(a: &str, b: &str) -> Ordering {
     let primary = a.to_lowercase().cmp(&b.to_lowercase());

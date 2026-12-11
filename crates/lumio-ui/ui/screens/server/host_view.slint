@@ -1,11 +1,11 @@
 // Host tab (port of HostTab.svelte + overview/*.svelte, CurrentOpsPanel.svelte, TopologyPanel.svelte):
 // the Overview dashboard (health sentence, four live tiles with sparklines,
 // slow ops, profiler, details), the current operations with Kill, or the topology.
-// Sizes and colours from the components' `<style>`s (ruling 448).
+// Sizes and colours from the components' `<style>`s.
 import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages } from "../../messages.slint";
-import { BarButton } from "../../widgets.slint";
+import { BarButton, Icon, IconText, Icons } from "../../widgets.slint";
 import { HostUi, KeyValue } from "server_ui.slint";
 import { TableLook, ServerTable, ErrorStrip } from "table.slint";
 import { UsersPane, RolesPane } from "users_view.slint";
@@ -91,6 +91,8 @@ component Sparkline inherits Rectangle {
         commands: root.path;
         viewbox-width: 100;
         viewbox-height: 100;
+        // Stretch the 100×100 series box to the tile (the default `contain` keeps it square).
+        fit: fill;
         stroke: Theme.accent;
         stroke-width: 2px;
     }
@@ -109,7 +111,7 @@ component MetricTile inherits Rectangle {
     min-width: 9 * Theme.rem;
     accessible-role: groupbox;
     accessible-label: root.label;
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Card {
         opacity: root.dim ? 0.55 : 1;
         Text { text: root.label; color: Theme.muted; font-size: 0.6875 * Theme.rem; }
@@ -237,8 +239,13 @@ component OverviewPane inherits ScrollView {
                     border-radius: self.width / 2;
                     background: HostUi.tone == 0 ? Theme.ok-fg : HostUi.tone == 1 ? Theme.warn : Theme.error;
                 }
+                if HostUi.tone != 0: Icon {
+                    y: (parent.height - self.height) / 2;
+                    commands: Icons.warning;
+                    color: HostUi.tone == 1 ? Theme.warn-fg : Theme.error;
+                }
                 health-text := Text {
-                    text: (HostUi.tone == 0 ? "" : "⚠ ") + Messages.text(HostUi.health)
+                    text: Messages.text(HostUi.health)
                         + (HostUi.interval == 0 ? " · " + @tr("overview_paused" => "Paused") : "");
                     color: HostUi.tone == 0 ? Theme.fg : HostUi.tone == 1 ? Theme.warn-fg : Theme.error;
                     font-weight: 500;
@@ -409,8 +416,8 @@ component OverviewPane inherits ScrollView {
                     accessible-expandable: true;
                     accessible-expanded: root.details-open;
                     accessible-action-default => { root.details-open = !root.details-open; }
-                    d-arrow := Small { x: 0; width: self.preferred-width; text: root.details-open ? "▾" : "▸"; }
-                    d-text := Small { x: d-arrow.preferred-width + 0.375 * Theme.rem; width: self.preferred-width; text: @tr("overview_details" => "Details"); }
+                    d-arrow := Icon { x: 0; y: (parent.height - self.height) / 2; color: Theme.muted; commands: root.details-open ? Icons.chevron-down : Icons.chevron-right; }
+                    d-text := Small { x: d-arrow.width + 0.375 * Theme.rem; width: self.preferred-width; text: @tr("overview_details" => "Details"); }
                     TouchArea { mouse-cursor: pointer; clicked => { root.details-open = !root.details-open; } }
                 }
                 if root.details-open: BarButton {

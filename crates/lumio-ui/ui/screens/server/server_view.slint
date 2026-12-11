@@ -14,7 +14,7 @@ import { JobsIndicator, DecryptBanner, ToolsOverlays } from "tools_view.slint";
 
 export { ServerUi, JobsIndicator, DecryptBanner, ToolsOverlays, HostView, GridfsView, WatchView, CompareView }
 
-// Typed file path for an export (no file dialogs, ruling 19).
+// Typed file path for an export (no file dialogs).
 component PathPrompt inherits Modal {
     title: Messages.text(ServerUi.path-title);
     dismiss => { ServerUi.path-cancel(); }

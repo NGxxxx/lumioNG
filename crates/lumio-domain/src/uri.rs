@@ -1,4 +1,4 @@
-//! Masking of secrets inside connection URIs. Port of `legacy/web/src/lib/domain/uri.ts`.
+//! Masking of secrets inside connection URIs. Port of the 0.6.0 `uri.ts`.
 
 use regex::Regex;
 use std::sync::LazyLock;

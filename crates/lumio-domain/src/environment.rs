@@ -1,4 +1,4 @@
-//! Connection environment label (badges, PROD policy). Port of `legacy/web/src/lib/domain/environment.ts`.
+//! Connection environment label (badges, PROD policy). Port of the 0.6.0 `environment.ts`.
 
 use crate::connuri::string_enum;
 use regex::Regex;

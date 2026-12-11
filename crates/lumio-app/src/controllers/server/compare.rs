@@ -220,7 +220,7 @@ pub fn row_detail(r: &DiffRow, direction: Direction) -> (Vec<Vec<String>>, Strin
             let rows: Vec<Vec<String>> = row_changes(Some(&s), Some(&d), dir)
                 .into_iter()
                 .map(|c| {
-                    let after = if c.kind == ChangeKind::Removed { "∅".to_string() } else { value_text(c.after.as_ref()) };
+                    let after = if c.kind == ChangeKind::Removed { "—".to_string() } else { value_text(c.after.as_ref()) };
                     vec![c.path, value_text(c.before.as_ref()), after]
                 })
                 .collect();
@@ -410,7 +410,7 @@ impl Compare {
             (id, t.plan())
         };
         self.b.with_ui(|ui| self.push(ui));
-        let job = self.register_job(id, format!("{} ⇄ {}.{}", plan.src.coll, plan.dst.db, plan.dst.coll));
+        let job = self.register_job(id, format!("{} → {}.{}", plan.src.coll, plan.dst.db, plan.dst.coll));
         let me = self.clone();
         let progress = Sink::new(move |p: CompareProgress| {
             let me = me.clone();
@@ -791,7 +791,7 @@ mod tests {
     fn row_detail_shows_field_changes_or_the_lone_document() {
         let r = DiffRow { kind: DiffKind::Different, key: "1".into(), src: Some(r#"{"_id":1,"a":1}"#.into()), dst: Some(r#"{"_id":1,"a":2,"b":3}"#.into()) };
         let (rows, doc, note) = row_detail(&r, Direction::SrcToDst);
-        assert_eq!(rows, [vec!["a".to_string(), "2".into(), "1".into()], vec!["b".into(), "3".into(), "∅".into()]]);
+        assert_eq!(rows, [vec!["a".to_string(), "2".into(), "1".into()], vec!["b".into(), "3".into(), "—".into()]]);
         assert!(doc.is_empty() && note.key.is_empty());
         let gone = DiffRow { src: None, ..r.clone() };
         assert_eq!(row_detail(&gone, Direction::SrcToDst).2.key, "compare_gone");

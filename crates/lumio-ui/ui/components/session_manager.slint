@@ -6,7 +6,7 @@ import { ListView } from "scroll.slint";
 import { Theme } from "../theme.slint";
 import { Messages } from "../messages.slint";
 import { ConnUi, SavedRow } from "../conn_ui.slint";
-import { EnvBadge } from "../widgets.slint";
+import { EnvBadge, Icon, Icons } from "../widgets.slint";
 import { DialogButton } from "modal.slint";
 import { ConnectionForm } from "connection_form.slint";
 
@@ -77,7 +77,7 @@ export component SessionList inherits VerticalLayout {
             edited(t) => { ConnUi.filter-changed(t); }
         }
         if root.filter-text != "": Button {
-            text: "✕";
+            text: "×";
             accessible-label: @tr("session_manager_filter_clear_title" => "Clear filter");
             clicked => {
                 root.filter-text = "";
@@ -180,7 +180,7 @@ export component SessionManager inherits Rectangle {
                         accessible-role: button;
                         accessible-label: @tr("session_manager_close" => "Close");
                         accessible-action-default => { ConnUi.close-manager(); }
-                        Text { text: "✕"; color: close-ta.has-hover ? Theme.fg : Theme.muted; font-size: 0.6875 * Theme.rem; horizontal-alignment: center; vertical-alignment: center; }
+                        Icon { commands: Icons.close; color: close-ta.has-hover ? Theme.fg : Theme.muted; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                         close-ta := TouchArea { mouse-cursor: pointer; clicked => { ConnUi.close-manager(); } }
                     }
                 }
@@ -224,7 +224,7 @@ export component SessionManager inherits Rectangle {
                     clicked => { ConnUi.duplicate(@tr("app_conn_copy_label" => "{0} (copy)", ConnUi.form.label)); }
                 }
                 DialogButton {
-                    text: "✕ " + @tr("session_manager_btn_delete" => "Delete");
+                    text: @tr("session_manager_btn_delete" => "Delete");
                     pad: 0.75 * Theme.rem;
                     danger: true;
                     fade: true;

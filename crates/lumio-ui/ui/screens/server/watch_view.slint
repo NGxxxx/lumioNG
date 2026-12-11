@@ -6,7 +6,7 @@ import { ScrollView } from "../../components/scroll.slint";
 import { Theme } from "../../theme.slint";
 import { Messages, Msg } from "../../messages.slint";
 import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";
-import { LinkButton } from "../../widgets.slint";
+import { IconText, Icons, LinkButton } from "../../widgets.slint";
 import { Tooltip } from "../../components/tooltip.slint";
 
 export global WatchUi {
@@ -118,7 +118,7 @@ component Chip inherits Rectangle {
     accessible-action-default => { root.toggled(); }
     // Alt / Ctrl / Cmd + click shows only this one, like a double-click.
     property <bool> modified;
-    // Painted by a child: opacity on the root makes Slint inline every use (r452).
+    // Painted by a child: opacity on the root makes Slint inline every use.
     Rectangle {
         border-radius: root.height / 2;
         border-width: 1px;
@@ -127,6 +127,7 @@ component Chip inherits Rectangle {
         opacity: root.on ? 1 : 0.6;
         row := HorizontalLayout {
             x: 0.5 * Theme.rem;
+            width: parent.width - 1 * Theme.rem;
             spacing: 0.3125 * Theme.rem;
             Rectangle {
                 width: 0.4375 * Theme.rem;
@@ -168,7 +169,9 @@ component FollowTable inherits Rectangle {
     property <int> seen;
     property <int> unseen: root.follow ? 0 : max(0, root.rows.length - root.seen);
     property <length> end-y: min(0px, t.view-height - root.rows.length * root.row-h);
-    changed rows => {
+    // The model is updated in place (rows appended / dropped), so follow its length.
+    property <int> count: root.rows.length;
+    changed count => {
         if root.follow {
             t.scroll-y = root.end-y;
             root.seen = root.rows.length;
@@ -243,12 +246,18 @@ component Notice inherits Rectangle {
 
 component Mono inherits ScrollView {
     in property <string> content;
-    Text {
-        text: root.content;
-        color: Theme.fg;
-        font-family: Theme.mono;
-        wrap: word-wrap;
-        accessible-role: text;
+    // In a layout the text wraps at the visible width and scrolls from its first line.
+    VerticalLayout {
+        alignment: start;
+        Text {
+            // Long tokens (a one-line command, an ObjectId) break too instead of scrolling sideways.
+            min-width: 0;
+            text: root.content;
+            color: Theme.fg;
+            font-family: Theme.mono;
+            wrap: word-wrap;
+            accessible-role: text;
+        }
     }
 }
 
@@ -555,11 +564,12 @@ component QueriesPane inherits VerticalLayout {
             }
             needs-row := HorizontalLayout {
                 x: 0.5 * Theme.rem;
-                Text {
-                    text: (WatchUi.q-needs-index ? "☑ " : "☐ ") + @tr("watch_q_needs_index" => "Missing index?") + "  " + WatchUi.q-needs-index-count;
+                width: parent.width - 1 * Theme.rem;
+                IconText {
+                    icon: WatchUi.q-needs-index ? Icons.box-check : Icons.box;
+                    text: @tr("watch_q_needs_index" => "Missing index?") + "  " + WatchUi.q-needs-index-count;
                     color: Theme.fg;
                     font-size: Theme.font-size * 0.9;
-                    vertical-alignment: center;
                 }
             }
             needs-area := TouchArea {

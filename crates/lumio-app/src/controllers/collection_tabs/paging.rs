@@ -9,51 +9,84 @@ use slint::ComponentHandle;
 use crate::bridge::lock;
 use crate::controllers::collection_query::{self as cq, PageRequest};
 use crate::controllers::grid_bridge as gb;
-use crate::controllers::toasts;
 use crate::msg::msg;
-use crate::{AppWindow, CollUi, ToastLevel};
+use crate::{AppWindow, CollUi};
+use lumio_core::Sink;
 
 use super::*;
 
+/// What a load of `t` fetches: its current page, or every match once "Show all" is on.
+fn page_request(t: &CollView, timeout_ms: u64) -> PageRequest {
+    PageRequest {
+        session: t.session.clone(),
+        db: t.db.clone(),
+        coll: t.coll.clone(),
+        filter: t.filter.clone(),
+        sort: t.sort.clone(),
+        hidden: t.saved.hidden.clone(),
+        page: t.page,
+        page_size: t.page_size,
+        all: t.all_shown || t.all_pending,
+        total: t.total,
+        loaded: t.loaded.clone(),
+        timeout_ms,
+    }
+}
+
 impl CollectionTabs {
+    /// The request and generation of the latest load of `id` (tests drive `apply` with them).
+    #[cfg(test)]
+    pub(crate) fn last_load(&self, id: u64) -> Option<(PageRequest, u64)> {
+        let timeout = self.query_timeout_ms();
+        lock(&self.st).tab(id).map(|t| (page_request(t, timeout), t.generation))
+    }
+
+    fn query_timeout_ms(&self) -> u64 {
+        cq::query_timeout_ms(self.prefs.get(cq::QUERY_TIMEOUT_KEY).as_deref())
+    }
+
     /// Loads the tab's current page; `with_count` also recounts (first page, new filter / sort).
     pub(super) fn load(self: &Arc<Self>, id: u64, with_count: bool) {
+        self.start_load(id, with_count, false);
+    }
+
+    /// Starts a load; `show_all` fetches every match while the pager stays paged until it arrives
+    /// (any other load drops a pending Show all).
+    fn start_load(self: &Arc<Self>, id: u64, with_count: bool, show_all: bool) {
+        let timeout = self.query_timeout_ms();
         let job = {
             let mut st = lock(&self.st);
             let Some(t) = st.tab(id) else { return };
             t.generation += 1;
             t.loading = true;
             t.load_started = Some(std::time::Instant::now());
-            let req = PageRequest {
-                session: t.session.clone(),
-                db: t.db.clone(),
-                coll: t.coll.clone(),
-                filter: t.filter.clone(),
-                sort: t.sort.clone(),
-                hidden: t.saved.hidden.clone(),
-                page: t.page,
-                page_size: t.page_size,
-                all: t.all_shown,
-                total: t.total,
-                loaded: t.loaded.clone(),
-            };
-            (req, t.generation)
+            t.all_pending = show_all;
+            t.progress = 0;
+            t.load_error = None;
+            (page_request(t, timeout), t.generation)
         };
         let (req, generation) = job;
         self.b.with_ui(|ui| self.push(ui));
         let core = self.b.core.clone();
         let me = self.clone();
+        let progress = {
+            let (me, ui) = (self.clone(), self.b.ui.clone());
+            Sink::new(move |n: u64| {
+                let me = me.clone();
+                let _ = ui.upgrade_in_event_loop(move |ui| me.load_progress(&ui, id, generation, n));
+            })
+        };
         let task = self.b.run_abortable(
             async move {
                 let started = std::time::Instant::now();
                 let count = async {
                     if with_count {
-                        Some(cq::count(core.clone(), req.session.clone(), req.db.clone(), req.coll.clone(), req.filter.clone()).await)
+                        Some(cq::count(core.clone(), req.session.clone(), req.db.clone(), req.coll.clone(), req.filter.clone(), req.timeout_ms).await)
                     } else {
                         None
                     }
                 };
-                let (count, page) = tokio::join!(count, cq::fetch_page(core.clone(), req.clone()));
+                let (count, page) = tokio::join!(count, cq::fetch_page(core.clone(), req.clone(), progress));
                 (count, page, started.elapsed().as_millis() as u64)
             },
             move |ui, (count, page, ms)| me.apply(ui, id, generation, count, page, ms),
@@ -70,6 +103,37 @@ impl CollectionTabs {
         }
     }
 
+    /// Show all progress of load `generation` (throttled by the core): documents read so far.
+    pub(crate) fn load_progress(&self, ui: &AppWindow, id: u64, generation: u64, read: u64) {
+        let shown = {
+            let mut st = lock(&self.st);
+            let shown = st.shown == Some(id);
+            let Some(t) = st.tab(id).filter(|t| t.generation == generation && t.loading) else { return };
+            t.progress = read;
+            shown
+        };
+        if shown {
+            ui.global::<CollUi>().set_load_done(read.min(i32::MAX as u64) as i32);
+        }
+    }
+
+    /// Cancel of a running Show all: the load stops and the page on screen stays.
+    pub(super) fn cancel_load(self: &Arc<Self>, id: u64) {
+        {
+            let mut st = lock(&self.st);
+            let Some(t) = st.tab(id).filter(|t| t.loading) else { return };
+            t.generation += 1; // a result already on its way is dropped
+            t.loading = false;
+            t.load_started = None;
+            t.all_pending = false;
+            t.progress = 0;
+            if let Some(task) = t.load_task.take() {
+                task.abort();
+            }
+        }
+        self.b.with_ui(|ui| self.push(ui));
+    }
+
     pub(crate) fn apply(self: &Arc<Self>, ui: &AppWindow, id: u64, generation: u64, count: Option<Result<usize, String>>, page: Result<cq::PageResult, String>, ms: u64) {
         let (error, docs, depth, offset) = {
             let mut st = lock(&self.st);
@@ -80,6 +144,8 @@ impl CollectionTabs {
             }
             t.loading = false;
             t.load_started = None;
+            let show_all = std::mem::take(&mut t.all_pending);
+            t.progress = 0;
             let mut error = None;
             match count {
                 Some(Ok(n)) => {
@@ -95,6 +161,7 @@ impl CollectionTabs {
                     t.last_ms = Some(ms);
                     t.last_skip = p.used_skip;
                     t.loaded = p.loaded;
+                    t.all_shown |= show_all;
                     if t.all_shown {
                         t.total = t.total.max(p.docs.len());
                     }
@@ -104,6 +171,7 @@ impl CollectionTabs {
                 Err(e) => error = Some(e),
             }
             let offset = if t.all_shown { 0 } else { skip_for(t.page, t.page_size) };
+            t.load_error = error.clone();
             (error, docs, depth, offset)
         };
         let arrived = docs.is_some();
@@ -114,10 +182,9 @@ impl CollectionTabs {
             self.peek_sync(id);
         }
         self.push(ui);
+        // The error stays above the grid until the next load (0.6.0 ResultTable `.error`).
         if let Some(e) = error {
-            let m = msg("app_query_failed", &[&e]);
-            ui.set_status(m.clone());
-            toasts::push(ui, ToastLevel::Error, m);
+            ui.set_status(msg("app_query_failed", &[&e]));
         }
     }
 
@@ -161,9 +228,8 @@ impl CollectionTabs {
                 });
                 return;
             }
-            t.all_shown = true;
         }
-        self.load(id, false);
+        self.start_load(id, false, true);
     }
 
     pub(super) fn back_to_paged(self: &Arc<Self>, id: u64) {

@@ -202,3 +202,69 @@ fn json_array_framing_roundtrips() {
         serde_json::from_str::<serde_json::Value>(&case).unwrap();
     }
 }
+
+#[test]
+fn remove_path_drops_nested_fields_and_walks_arrays_of_documents() {
+    let mut d = doc! { "_id": 1, "a": { "b": 1, "c": 2 }, "items": [{ "x": 1, "y": 2 }, 3], "top": 1 };
+    for p in ["a.b", "items.x", "top", "missing.path", "_id"] {
+        remove_path(&mut d, p);
+    }
+    assert_eq!(d, doc! { "a": { "c": 2 }, "items": [{ "y": 2 }, 3] });
+}
+
+#[test]
+fn export_stages_append_the_skip_and_refuse_writing_pipelines() {
+    let stages = export_stages(r#"[{"$group":{"_id":"$k"}}]"#, 5, "d", "c").unwrap();
+    assert_eq!(stages, vec![doc! { "$group": { "_id": "$k" } }, doc! { "$skip": 5_i64 }]);
+    assert_eq!(export_stages("[]", 0, "d", "c").unwrap(), Vec::<mongodb::bson::Document>::new());
+    for p in [r#"[{"$out":"copy"}]"#, r#"[{"$merge":{"into":"t"}}]"#] {
+        assert!(export_stages(p, 0, "d", "c").is_err(), "{p}");
+    }
+}
+
+/// A query tab's "All results to file…" against a real server (`lumio_test` only):
+/// `cargo test -p lumio-core export_source_live -- --ignored`.
+#[tokio::test]
+#[ignore = "needs a MongoDB at LUMIO_TEST_MONGO_URI (default mongodb://localhost:27017)"]
+async fn export_source_live_writes_what_the_query_shows() {
+    use crate::core::{Channel as Sink, State};
+    let uri = std::env::var("LUMIO_TEST_MONGO_URI").unwrap_or_else(|_| "mongodb://localhost:27017".into());
+    let dir = std::env::temp_dir().join(format!("lumio_export_source_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = AppState::default();
+    let client = mongodb::Client::with_uri_str(&uri).await.unwrap();
+    state.insert_session("s".into(), crate::state::Session::new(client.clone(), false, String::new(), String::new())).await;
+    let coll = client.database("lumio_test").collection::<mongodb::bson::Document>("export_source_live");
+    let _ = coll.drop().await;
+    let docs: Vec<_> = (0..30).map(|i| doc! { "_id": i, "k": i % 3, "name": format!("n{i}"), "secret": "x", "late": if i == 29 { 1 } else { 0 } }).collect();
+    coll.insert_many(docs).await.unwrap();
+    let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    let read = |p: &str| std::fs::read_to_string(p).unwrap();
+    let sink = || Sink::new(|_: ExportProgress| {});
+
+    // find({}, {name: 1}).sort({_id: 1}).skip(25), "_id" unchecked: projection kept, skip honoured.
+    let src = ExportSource { projection: Some(r#"{"name":1}"#.into()), skip: 25, omit: vec!["_id".into()], ..ExportSource::find(None, Some(r#"{"_id":1}"#.into()), None) };
+    let n = export_json_progress("s".into(), "lumio_test".into(), "export_source_live".into(), src, path("f.json"), sink(), State::from(&state)).await.unwrap();
+    assert_eq!(n, 5);
+    let v: serde_json::Value = serde_json::from_str(&read(&path("f.json"))).unwrap();
+    assert_eq!(v, serde_json::json!([{ "name": "n25" }, { "name": "n26" }, { "name": "n27" }, { "name": "n28" }, { "name": "n29" }]));
+
+    // A reshaping pipeline: its rows (not source documents), CSV columns from every row.
+    let pipeline = r#"[{"$sort":{"_id":1}},{"$project":{"_id":0,"name":1,"late":{"$cond":[{"$eq":["$late",1]},"$late","$$REMOVE"]}}}]"#;
+    let src = ExportSource { pipeline: Some(pipeline.into()), skip: 28, ..Default::default() };
+    let n = export_csv_progress("s".into(), "lumio_test".into(), "export_source_live".into(), src.clone(), path("p.csv"), sink(), State::from(&state)).await.unwrap();
+    assert_eq!(n, 2);
+    let csv = read(&path("p.csv"));
+    assert!(csv.starts_with("name,late") || csv.starts_with("late,name"), "{csv}");
+    assert_eq!(csv.lines().count(), 3, "{csv}");
+    let g = ExportSource { pipeline: Some(r#"[{"$group":{"_id":"$k","n":{"$sum":1}}},{"$sort":{"_id":1}}]"#.into()), ..Default::default() };
+    export_json_progress("s".into(), "lumio_test".into(), "export_source_live".into(), g, path("g.json"), sink(), State::from(&state)).await.unwrap();
+    let v: serde_json::Value = serde_json::from_str(&read(&path("g.json"))).unwrap();
+    assert_eq!(v, serde_json::json!([0, 1, 2].map(|k| serde_json::json!({ "_id": { "$numberInt": k.to_string() }, "n": { "$numberInt": "10" } }))));
+    let out = ExportSource { pipeline: Some(r#"[{"$out":"export_source_copy"}]"#.into()), ..Default::default() };
+    assert!(export_json_progress("s".into(), "lumio_test".into(), "export_source_live".into(), out, path("o.json"), sink(), State::from(&state)).await.is_err());
+
+    let _ = coll.drop().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

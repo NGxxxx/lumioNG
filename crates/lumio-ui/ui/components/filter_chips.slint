@@ -5,7 +5,7 @@ import { Button, LineEdit } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { CollUi, ChipRow, FieldSugg } from "../coll_ui.slint";
 import { Messages } from "../messages.slint";
-import { Select } from "../widgets.slint";
+import { Icon, IconText, Icons, Select } from "../widgets.slint";
 
 component SmallButton inherits Rectangle {
     in property <string> text;
@@ -156,18 +156,17 @@ export component FilterChips inherits Rectangle {
                 accepted => { CollUi.quick-accepted(self.text); }
             }
         }
-        if CollUi.quick-error: Text {
-            text: "⚠";
-            color: Theme.error;
-            vertical-alignment: center;
+        if CollUi.quick-error: Rectangle {
+            width: 12px;
             accessible-role: text;
             accessible-label: @tr("chips_quick_invalid" => "Couldn't read that — try status:shipped or total>100");
+            Icon { commands: Icons.warning; color: Theme.error; y: (parent.height - self.height) / 2; }
         }
-        if CollUi.zero-result: Text {
-            text: "⚠ " + @tr("chips_zero" => "No documents match");
+        if CollUi.zero-result: IconText {
+            icon: Icons.warning;
+            text: @tr("chips_zero" => "No documents match");
             color: Theme.warn-fg;
             font-size: Theme.font-size * 0.85;
-            vertical-alignment: center;
         }
         Rectangle {
             width: 1.5 * Theme.rem;

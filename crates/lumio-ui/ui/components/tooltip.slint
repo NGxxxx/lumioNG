@@ -31,7 +31,7 @@ export component Tooltip inherits Rectangle {
     x: root.before ? -self.width - 0.25 * Theme.rem : root.align-end ? root.host-width - self.width : 0;
     y: root.before ? (root.host-height - self.height) / 2 : root.below ? root.host-height + 0.25 * Theme.rem : -self.height - 0.25 * Theme.rem;
 
-    // Painted by a child: `visible` or a shadow on the root makes Slint inline every use (r452).
+    // Painted by a child: `visible` or a shadow on the root makes Slint inline every use.
     Rectangle {
         visible: root.ready && root.shown && root.text != "";
         background: Theme.popover;

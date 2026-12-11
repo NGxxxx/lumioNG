@@ -111,7 +111,7 @@ component IndexesTab inherits VerticalLayout {
             padding-top: 0.375 * Theme.rem;
             padding-bottom: 0.375 * Theme.rem;
             spacing: 0.75 * Theme.rem;
-            BarButton { text: @tr("index_panel_create" => "＋ Create index"); clicked => { AdminUi.create-open = !AdminUi.create-open; } }
+            BarButton { text: @tr("index_panel_create" => "+ Create index"); clicked => { AdminUi.create-open = !AdminUi.create-open; } }
             Text {
                 vertical-alignment: center;
                 font-size: Theme.font-size * 12 / 13;
@@ -155,7 +155,7 @@ component IndexesTab inherits VerticalLayout {
                     selected => { AdminUi.dir-changed(i, self.current-index == 1); }
                 }
                 if AdminUi.create-fields.length > 1: Button {
-                    text: "✕";
+                    text: "×";
                     accessible-label: @tr("index_create_remove_aria" => "Remove field {0}", i + 1);
                     clicked => { AdminUi.remove-field(i); }
                 }
@@ -163,7 +163,7 @@ component IndexesTab inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 0.5 * Theme.rem;
                 alignment: start;
-                Button { text: @tr("index_create_add_field" => "＋ field"); clicked => { AdminUi.add-field(); } }
+                Button { text: @tr("index_create_add_field" => "+ field"); clicked => { AdminUi.add-field(); } }
                 CheckBox { text: @tr("index_create_unique_label" => "unique"); checked <=> AdminUi.create-unique; }
                 LineEdit {
                     width: 14 * Theme.rem;
@@ -347,6 +347,7 @@ component SearchTab inherits VerticalLayout {
             }
         }
     }
+    if !AdminUi.search-loaded && !AdminUi.loading: Text { text: @tr("common_loading" => "Loading…"); color: Theme.muted; }
     if AdminUi.search-loaded && !AdminUi.search-unsupported && AdminUi.search-rows.length == 0: Text { text: @tr("search_index_empty" => "No search indexes on this collection."); color: Theme.muted; }
     if AdminUi.search-rows.length > 0: HorizontalLayout {
         spacing: 0.5 * Theme.rem;

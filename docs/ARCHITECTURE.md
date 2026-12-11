@@ -8,7 +8,7 @@ layers. The day-to-day coding rules live in [`CLAUDE.md`](../CLAUDE.md); buildin
 
 LumioNG is **one native process written in Rust** with a [Slint](https://slint.dev) UI: there is no
 webview and no IPC. (Up to 0.6.0 it was a Tauri app with a SvelteKit frontend; that code is kept
-read-only under `legacy/web/` as a porting reference until the migration is signed off.)
+only in git, at tag `v0.6.0`.)
 
 ## 1. Big picture
 
@@ -108,7 +108,8 @@ crates/lumio-ui/
   ui/screens/           docs/ (document form, import/export, admin), query/, server/ (host, GridFS,
                         watch, compare, tools)
   ui/messages.slint     generated from the message catalog (scripts/messages_slint.sh)
-  po/                   Vietnamese catalog (generated, scripts/messages_to_po.sh) + extra.json
+  po/                   en.json / vi.json (0.6.0 catalogs) + extra.json → Vietnamese catalog
+                        (vi/LC_MESSAGES/lumio-ui.po, generated, scripts/messages_to_po.sh)
 crates/lumio-app/
   src/controllers/      one controller per screen: state, actions, async calls, model building
   src/bridge.rs         Bridge: tokio handle + Core + weak window
@@ -191,8 +192,7 @@ is a two-way view of an `aggregate([...])` script:
 - Selecting a card previews the pipeline up to that stage. Stages that write (`$out`, `$merge`) are
   never run by previews.
 - Templates, next-step suggestions and warnings are pure functions in `stage_forms` with their own
-  tests. (Per-card counts and some 0.6.0 forms are not ported yet: see
-  `docs/superpowers/PARITY.md`.)
+  tests. Every card shows how many documents leave it (the pipeline up to the card plus `$count`).
 
 ### Import / export
 
@@ -255,7 +255,7 @@ sequenceDiagram
 - **What is exposed:** only connections that are open in the app, as the UI lists them
   (`mcp_set_sessions`), addressed by id or label.
 - **Tools:** `list_connections`, `list_databases`, `list_collections`, `find`, `aggregate`,
-  `count_documents`, `collection_schema`, `list_indexes`; with **Allow writes** on, also
+  `count_documents`, `collection_schema`, `list_indexes`, `explain`; with **Allow writes** on, also
   `insert_documents`, `update_documents`, `delete_documents`. Writes are refused on read-only
   connections and on connections labelled *production*, and updates / deletes require a non-empty
   filter. `$out` / `$merge` count as writes.

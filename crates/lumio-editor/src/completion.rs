@@ -123,7 +123,7 @@ pub struct Completion {
     revision: u64,
 }
 
-/// Rows moved by PageUp/PageDown (ASSUMPTION: CodeMirror derives it from the popup height; a
+/// Rows moved by PageUp/PageDown (Assumption: CodeMirror derives it from the popup height; a
 /// fixed page keeps the model pure).
 pub const PAGE_SIZE: usize = 8;
 

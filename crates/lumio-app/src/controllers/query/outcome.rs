@@ -4,6 +4,7 @@
 //! through these functions.
 
 use lumio_core::script::outcome::{ResultDisplay, ScriptOutcome};
+use lumio_core::services::import_export::ExportSource;
 use lumio_domain::query_history::{HistoryOutcome, OutcomeKind};
 use lumio_domain::script_outcome::{display_mode, DisplayMode, ResultKind};
 use serde_json::Value;
@@ -20,6 +21,19 @@ pub struct Recipe {
     pub projection: Option<String>,
     pub base_skip: i64,
     pub fixed_limit: Option<i64>,
+}
+
+impl Recipe {
+    /// What "All results to file…" streams: the run's find (projection and skip kept) or pipeline
+    /// (with the cursor's skip), so the file holds the rows the grid pages through.
+    pub fn export_source(&self) -> ExportSource {
+        let skip = self.base_skip.max(0) as u64;
+        if self.kind == "agg" {
+            ExportSource { pipeline: Some(self.query.clone()), skip, ..Default::default() }
+        } else {
+            ExportSource { skip, ..ExportSource::find(Some(self.query.clone()), self.sort.clone(), self.projection.clone()) }
+        }
+    }
 }
 
 /// What the result area shows for an outcome.
@@ -115,6 +129,7 @@ mod tests {
             console: vec![],
             result,
             provenance: prov.then(|| Provenance { db: "d".into(), coll: "c".into() }),
+            reshaped: false,
             capped: false,
             error: None,
             explain_hint: None,
@@ -145,6 +160,25 @@ mod tests {
         let r = render(&outcome(ResultDisplay::Ack { json: r#"{"acknowledged":true}"#.into() }, false));
         assert_eq!(r.mode, DisplayMode::Ack);
         assert_eq!(render(&outcome(ResultDisplay::None, false)).shown, Shown::Nothing);
+    }
+
+    #[test]
+    fn export_sources_keep_the_runs_projection_skip_and_pipeline() {
+        let find = Recipe {
+            kind: "find".into(),
+            db: "d".into(),
+            coll: "c".into(),
+            query: r#"{"a":1}"#.into(),
+            sort: Some(r#"{"b":-1}"#.into()),
+            projection: Some(r#"{"name":1}"#.into()),
+            base_skip: 7,
+            fixed_limit: None,
+        };
+        let s = find.export_source();
+        assert_eq!((s.filter.as_deref(), s.sort.as_deref(), s.projection.as_deref(), s.skip, s.pipeline), (Some(r#"{"a":1}"#), Some(r#"{"b":-1}"#), Some(r#"{"name":1}"#), 7, None));
+        let agg = Recipe { kind: "agg".into(), query: r#"[{"$group":{"_id":"$k"}}]"#.into(), sort: None, projection: None, base_skip: 2, ..find };
+        let s = agg.export_source();
+        assert_eq!((s.pipeline.as_deref(), s.skip, s.filter), (Some(r#"[{"$group":{"_id":"$k"}}]"#), 2, None));
     }
 
     #[test]

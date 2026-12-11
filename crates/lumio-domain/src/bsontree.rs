@@ -106,7 +106,7 @@ pub fn edit_text_of(value: &Value) -> String {
         BsonType::ObjectId => field("$oid"),
         BsonType::Date => match &value["$date"] {
             Value::String(s) => s.clone(),
-            // ASSUMPTION: JS throws on an invalid ms; an empty input is shown instead.
+            // Assumption: JS throws on an invalid ms; an empty input is shown instead.
             Value::Object(d) if d.contains_key("$numberLong") => {
                 iso_from_ms(js_to_number(&js_string(&d["$numberLong"]))).unwrap_or_default()
             }

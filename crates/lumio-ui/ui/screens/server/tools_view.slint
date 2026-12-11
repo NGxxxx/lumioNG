@@ -7,6 +7,7 @@ import { Theme } from "../../theme.slint";
 import { Messages, Msg } from "../../messages.slint";
 import { Modal, ModalFooter, DialogButton } from "../../components/modal.slint";
 import { ShellUi } from "../../components/shell_dialogs.slint";
+import { IconText, Icons } from "../../widgets.slint";
 import { TableRow, ServerTable, Segmented, ErrorStrip } from "table.slint";
 
 export struct JobRow {
@@ -184,7 +185,7 @@ export component DecryptBanner inherits Rectangle {
             vertical-alignment: center;
         }
         Button {
-            text: "✕";
+            text: "×";
             accessible-label: @tr("common_close" => "Close");
             clicked => { ToolsUi.dismiss-decrypt(); }
         }
@@ -200,12 +201,13 @@ export component JobsIndicator inherits Rectangle {
     accessible-role: button;
     accessible-label: t.text;
     accessible-action-default => { ToolsUi.jobs-open = !ToolsUi.jobs-open; }
-    t := Text {
-        text: (ToolsUi.jobs-running > 0 ? "⟳ " : "✓ ") + (ToolsUi.jobs.length == 1 ? @tr("jobs_tasks_one" => "{0} task", ToolsUi.jobs.length) : @tr("jobs_tasks" => "{0} tasks", ToolsUi.jobs.length));
+    t := IconText {
+        x: 0.375 * Theme.rem;
+        width: self.preferred-width;
+        icon: ToolsUi.jobs-running > 0 ? Icons.refresh : Icons.check;
+        text: (ToolsUi.jobs.length == 1 ? @tr("jobs_tasks_one" => "{0} task", ToolsUi.jobs.length) : @tr("jobs_tasks" => "{0} tasks", ToolsUi.jobs.length));
         color: Theme.muted;
         font-size: 0.6875 * Theme.rem;
-        vertical-alignment: center;
-        horizontal-alignment: center;
     }
     ta := TouchArea { clicked => { ToolsUi.jobs-open = !ToolsUi.jobs-open; } }
 }
@@ -418,7 +420,7 @@ export component CmdLogView inherits VerticalLayout {
         }
         Button { text: @tr("command_log_clear_files" => "Delete log files"); clicked => { CmdLogUi.delete-files(); } }
         Button { text: @tr("command_log_clear" => "Clear"); enabled: CmdLogUi.rows.length > 0; clicked => { CmdLogUi.clear(); } }
-        Button { text: "▾"; accessible-label: @tr("command_log_toggle" => "Toggle command log"); clicked => { ShellUi.log-open = false; } }
+        Button { text: "×"; accessible-label: @tr("command_log_toggle" => "Toggle command log"); clicked => { ShellUi.log-open = false; } }
     }
     CmdLogBody { vertical-stretch: 1; }
 }

@@ -510,7 +510,7 @@ impl Tools {
                 .activity
                 .iter()
                 .map(|a| {
-                    let tool = if a.ok { a.tool.clone() } else { format!("✗ {} {}", a.tool, a.error.clone().unwrap_or_default()) };
+                    let tool = if a.ok { a.tool.clone() } else { format!("× {} {}", a.tool, a.error.clone().unwrap_or_default()) };
                     row(vec![tool, a.connection.clone().unwrap_or_default(), format!("{}", a.ms as u64)], false, false, false)
                 })
                 .collect();

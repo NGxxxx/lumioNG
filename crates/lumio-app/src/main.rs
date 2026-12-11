@@ -34,7 +34,7 @@ use lumio_ui::*;
 
 /// glibc raises its mmap threshold after a large block is freed, so later megabyte buffers (pages of
 /// big documents) come from the heap and stay resident after they are freed. A fixed threshold keeps
-/// them mmapped and returned: about 100 MB less after `big_docs` (r456).
+/// them mmapped and returned: about 100 MB less after `big_docs`.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn fix_mmap_threshold() {
     const M_MMAP_THRESHOLD: i32 = -3;

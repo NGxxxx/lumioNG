@@ -99,6 +99,12 @@ struct CollView {
     page_size: usize,
     total: usize,
     all_shown: bool,
+    /// "Show all" is loading: the pager says "all" only once its rows are there.
+    all_pending: bool,
+    /// Documents read so far by the running Show all.
+    progress: u64,
+    /// Why the latest load failed (shown above the grid until the next load).
+    load_error: Option<String>,
     loaded: Option<Loaded>,
     last_ms: Option<u64>,
     last_skip: usize,
@@ -396,7 +402,7 @@ impl CollectionTabs {
 
     /// Runs a File / View command on the shown view: "refresh" | "new_doc" | "import" | "export" |
     /// "undo" | "reset_layout".
-    /// "undo" is the app-wide stack's newest entry (ruling 131), not tied to the current tab.
+    /// "undo" is the app-wide stack's newest entry, not tied to the current tab.
     pub fn command(self: &Arc<Self>, action: &str) {
         if action == "undo" {
             if let Some(u) = undo::get() {
@@ -451,6 +457,7 @@ impl CollectionTabs {
         on_tab!(on_set_page_size, |me, id, n| me.set_page_size(id, n));
         on_tab!(on_show_all, |me, id, confirmed| me.show_all(id, confirmed));
         on_tab!(on_back_to_paged, |me, id| me.back_to_paged(id));
+        on_tab!(on_cancel_load, |me, id| me.cancel_load(id));
         super::grid_menu::wire(ui);
         on!(on_menu_action, |me, a| {
             if !super::grid_menu::dispatch(a.as_str()) {
@@ -468,7 +475,7 @@ impl CollectionTabs {
         on_tab!(on_views_open, |me, id| me.push_views(id));
         on_tab!(on_view_apply, |me, id, i| me.apply_view(id, i.max(0) as usize));
         on_tab!(on_view_delete, |me, id, i| me.delete_view(id, i.max(0) as usize));
-        // The query results reuse the edit dialog with their own handler (ruling 220).
+        // The query results reuse the edit dialog with their own handler.
         on!(on_edit_commit, |me, t| {
             if !super::grid_menu::dispatch_edit(t.as_str()) {
                 me.edit_commit(t.as_str());
@@ -578,6 +585,9 @@ impl CollectionTabs {
                     page_size: DEFAULT_PAGE_SIZE,
                     total: 0,
                     all_shown: false,
+                    all_pending: false,
+                    progress: 0,
+                    load_error: None,
                     loaded: None,
                     last_ms: None,
                     last_skip: 0,
@@ -732,7 +742,7 @@ impl CollectionTabs {
         }
     }
 
-    /// Writes the tab's layout to prefs (0.6.0 format + `order`, ruling 16).
+    /// Writes the tab's layout to prefs (0.6.0 format + `order`).
     fn save_layout(&self, id: u64) {
         let Some(grid) = gb::table_layout(id) else { return };
         let widths = gb::take_width_changes(id);
@@ -850,6 +860,7 @@ impl CollectionTabs {
         let g = ui.global::<CollUi>();
         let Some(t) = st.current_tab() else {
             g.set_busy(false);
+            g.set_loading_all(false);
             drop(st);
             sync_loading_timer(false);
             gb::show(ui, None, View::Table);
@@ -863,6 +874,9 @@ impl CollectionTabs {
         g.set_total(clamp(t.total));
         g.set_page_size(clamp(t.page_size));
         g.set_all_shown(t.all_shown);
+        g.set_loading_all(t.all_pending);
+        g.set_load_done(clamp(t.progress as usize));
+        g.set_load_error(t.load_error.as_deref().map_or_else(Msg::default, |e| msg("app_query_failed", &[e])));
         g.set_query_time(t.last_ms.map(|ms| lumio_domain::timing::format_duration(ms as f64)).unwrap_or_default().into());
         g.set_deep_page(t.last_skip > DEEP_SKIP_HINT_THRESHOLD);
         g.set_filter_text(t.drafts.filter.as_str().into());
@@ -888,7 +902,6 @@ impl CollectionTabs {
             t.peek.read_only = read_only;
             g.set_peek(t.peek.data(pinned, width, selection, linked));
             g.set_peek_open(t.peek.open);
-            g.set_peek_text(t.peek.json().into());
             g.set_peek_draft(t.peek.draft_text.as_str().into());
         }
         gb::show(ui, Some(id), view);

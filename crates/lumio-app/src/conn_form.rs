@@ -2,7 +2,7 @@
 //! `ConnForm` (two-way bound to the widgets); these functions read and write it. Pure: no I/O.
 //!
 //! Ports are text in the form. Empty means "not set"; anything that is not an integer is kept as an
-//! out-of-range value so the port validators reject it (ruling: legacy `<input type=number>` could
+//! out-of-range value so the port validators reject it (legacy `<input type=number>` could
 //! not hold such text at all).
 
 use lumio_core::proxy::ProxyConfig;

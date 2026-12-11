@@ -35,7 +35,7 @@ fn find_all(ui: &AppWindow, label: &str, role: AccessibleRole) -> Vec<ElementHan
     ElementQuery::from_root(ui).match_descendants().match_accessible_label(label).match_accessible_role(role).find_all()
 }
 
-/// The title bar laid over Slint's MenuBar row (ruling 360). The testing backend has no native menu
+/// The title bar laid over Slint's MenuBar row. The testing backend has no native menu
 /// bar, so the row is drawn; OS window moves and resize edges cannot be exercised headless.
 fn title_bar_behaviour(ui: &AppWindow) {
     let sh = ui.global::<ShellUi>();
@@ -51,7 +51,7 @@ fn title_bar_behaviour(ui: &AppWindow) {
     assert!(slot.absolute_position().x.abs() < 1.0 && (slot.size().width - slot_end).abs() < 1.0, "the logo slot covers the blank entry");
     assert!((area.absolute_position().x - menus_end).abs() < 1.0, "drag area at {}, menus end at {menus_end}", area.absolute_position().x);
     assert!(area.absolute_position().y.abs() < 1.0 && (area.size().height - row_height).abs() < 1.0, "the bar is the menu row");
-    // The logo leads the row, before File (ruling 458, supersedes 441), centred in its slot and the row.
+    // The logo leads the row, before File, centred in its slot and the row.
     let logo = ElementHandle::find_by_element_id(ui, "TitleBar::logo").next().expect("title bar logo");
     let (lx, ly) = (logo.absolute_position().x, logo.absolute_position().y);
     assert!(lx > 0.0 && lx + logo.size().width <= menus[1].absolute_position().x, "logo at {lx}, File at {}", menus[1].absolute_position().x);
@@ -93,16 +93,26 @@ fn double_click_at(ui: &AppWindow, x: f32, y: f32) {
     ui.window().dispatch_event(WindowEvent::PointerExited);
 }
 
-/// T3.1: Geist / Geist Mono come from the binary (`import` in app.slint), variable on `wght`.
+/// T3.1: Geist / Geist Mono come from the binary (`import` in app.slint) as static faces 400–700;
+/// `Theme.fw` 450 matches Medium (CSS weight matching).
 fn fonts_are_bundled() {
-    use slint::fontique_012::fontique::SourceKind;
+    use slint::fontique_012::fontique::{FontStyle, FontWeight, FontWidth, SourceKind};
     let mut fonts = slint::fontique_012::shared_collection();
     for family in ["Geist", "Geist Mono"] {
         let info = fonts.family_by_name(family).unwrap_or_else(|| panic!("{family} is not registered"));
-        assert!(
-            info.fonts().iter().any(|f| matches!(f.source().kind, SourceKind::Memory(_)) && f.has_weight_axis()),
-            "{family}: no embedded variable face"
-        );
+        let mut weights: Vec<f32> = info
+            .fonts()
+            .iter()
+            .filter(|f| matches!(f.source().kind, SourceKind::Memory(_)))
+            .inspect(|f| assert!(!f.has_weight_axis(), "{family}: variable face embedded"))
+            .map(|f| f.weight().value())
+            .collect();
+        weights.sort_by(f32::total_cmp);
+        assert_eq!(weights, [400.0, 500.0, 600.0, 700.0], "{family}: embedded static weights");
+        let matched = |w: f32| info.match_font(FontWidth::NORMAL, FontStyle::Normal, FontWeight::new(w), false).map(|f| f.weight().value());
+        assert_eq!(matched(450.0), Some(500.0), "{family}: Theme.fw");
+        assert_eq!(matched(400.0), Some(400.0), "{family}");
+        assert_eq!(matched(700.0), Some(700.0), "{family}");
     }
 }
 
@@ -120,8 +130,8 @@ fn raw_docs(n: usize) -> Vec<lumio_core::bson_json::RawDoc> {
         .collect()
 }
 
-/// Sort editor / fields chooser popovers (ruling 225), Mod+F (ruling 227), the Tree view's "Expand
-/// full depth" and the reference menu's filter (ruling 224) on the shown collection tab.
+/// Sort editor / fields chooser popovers, Mod+F, the Tree view's "Expand
+/// full depth" and the reference menu's filter on the shown collection tab.
 fn toolbar_popovers_behaviour(ui: &AppWindow, tabs: &std::sync::Arc<CollectionTabs>) {
     use crate::controllers::grid_bridge::{self as gb, View};
     use crate::CollUi;
@@ -269,7 +279,7 @@ fn collection_tab_behaviour(ui: &AppWindow, nav: &std::sync::Arc<Nav>, tabs: &st
     assert!(c.get_search_invalid());
     assert_eq!(c.get_table_rows().row_count(), 50, "an invalid pattern shows every row");
     input(ui, "Search…").set_accessible_value("");
-    // An invalid sort draft (no text field since r225; presets / Run still read it) is reported
+    // An invalid sort draft (no text field; presets / Run still read it) is reported
     // under the toolbar and nothing runs.
     c.invoke_draft_changed("sort".into(), "{name: 2}".into());
     c.invoke_run();
@@ -331,7 +341,7 @@ fn collection_tab_behaviour(ui: &AppWindow, nav: &std::sync::Arc<Nav>, tabs: &st
     // DocPeek follows the document.
     tabs.grid_action(1, View::Table, GridAction::Peek { row: 3, edit: false });
     assert!(c.get_peek_open());
-    assert!(c.get_peek_text().contains("\"n3\""));
+    assert!(c.get_peek().text.contains("\"n3\""));
     drawer_behaviour(ui, tabs, prefs);
     chips_behaviour(ui, tabs, prefs);
     toast_and_undo_behaviour(ui);
@@ -927,7 +937,7 @@ fn connection_ui_behaviour_headless() {
     assert_eq!(sh.get_modal(), "about", "Enter runs About, which replaces the palette");
     sh.set_modal("".into());
 
-    // Own title bar by default off macOS (ruling 360); the View menu / palette toggle flips it.
+    // Own title bar by default off macOS; the View menu / palette toggle flips it.
     assert_eq!(sh.get_native_frame(), cfg!(target_os = "macos"));
     sh.invoke_set_native_frame(false);
     title_bar_behaviour(&ui);
@@ -966,7 +976,7 @@ fn connection_ui_behaviour_headless() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Collection tab ↔ Phase 7 screens, Watch, background tasks, column chooser, reset layout,
+/// Collection tab ↔ document screens, Watch, background tasks, column chooser, reset layout,
 /// remembered reference choice and the workspace snapshot (no event loop: pages are delivered by hand).
 fn collection_links_flow(ui: &AppWindow, b: &Bridge, nav: &std::sync::Arc<Nav>, tabs: &std::sync::Arc<CollectionTabs>, docs: &std::sync::Arc<crate::controllers::docs::Docs>, sessions: &std::sync::Arc<Sessions>, prefs: &std::sync::Arc<crate::prefs::Prefs>) {
     use crate::controllers::collection_query::PageResult;
@@ -1084,10 +1094,13 @@ fn collection_links_flow(ui: &AppWindow, b: &Bridge, nav: &std::sync::Arc<Nav>, 
     // ---- column chooser + reset layout ---------------------------------------------------------------
     tabs.grid_action(id, View::Table, GridAction::HeaderMenu { path: "name".into(), x: 0.0, y: 0.0 });
     c.invoke_menu_action("columns".into());
-    let col = c.get_menu().iter().find(|r| r.label.arg.ends_with(" name")).map(|r| r.id.to_string()).expect("name listed");
-    assert!(c.get_menu().iter().any(|r| r.label.arg.ends_with(" _id") && !r.enabled), "_id cannot be hidden");
+    let name_row = c.get_menu().iter().find(|r| r.label.arg == "name").expect("name listed");
+    assert_eq!(name_row.check, 2, "a shown column is checked");
+    let col = name_row.id.to_string();
+    assert!(c.get_menu().iter().any(|r| r.label.arg == "_id" && !r.enabled), "_id cannot be hidden");
     c.invoke_menu_action(col.into());
     assert!(gb::table_layout(id).unwrap().hidden.contains(&"name".to_string()));
+    assert_eq!(c.get_menu().iter().find(|r| r.label.arg == "name").map(|r| r.check), Some(1), "the reopened chooser shows it unchecked");
     assert_eq!(load_layout(prefs.get(LAYOUT_KEY).as_deref(), &format!("{sid}/shop/items")).unwrap().hidden, ["name"]);
     c.invoke_menu_action("reset_layout".into());
     assert!(load_layout(prefs.get(LAYOUT_KEY).as_deref(), &format!("{sid}/shop/items")).is_none(), "the remembered layout is forgotten");
@@ -1103,6 +1116,10 @@ fn collection_links_flow(ui: &AppWindow, b: &Bridge, nav: &std::sync::Arc<Nav>, 
     assert_eq!(snap.tabs.len(), 1);
     assert_eq!((snap.tabs[0].conn_id, snap.tabs[0].coll.as_deref()), (5, Some("items")));
     assert_eq!(snap.tabs[0].filter_text, "{name: 'n3'}", "the typed filter is kept");
+    // Nothing changed since: the snapshot is not built again (the marker stays).
+    prefs.set(SNAPSHOT_KEY, "unchanged");
+    ws.save_now();
+    assert_eq!(prefs.get(SNAPSHOT_KEY).as_deref(), Some("unchanged"));
 
     let w = ui.global::<WorkspaceUi>();
     let prod: lumio_core::registry::SavedConnection = serde_json::from_value(serde_json::json!({ "id": 9, "label": "Main", "host": "h", "environment": "prod" })).unwrap();
@@ -1194,14 +1211,14 @@ fn shell_commands_flow(
     sh.invoke_set_show_system_dbs(false);
     sh.invoke_set_wrap(false);
 
-    // ---- panel header (r254): the collection data view's 0.6.0 entries, breadcrumb, hints ------
+    // ---- panel header: the collection data view's 0.6.0 entries, breadcrumb, hints ------
     nav.select_collection("s1", "shop", "orders");
     commands.push_status();
     let ids = |m: slint::ModelRc<crate::ToolbarItem>| m.iter().map(|i| i.id.to_string()).collect::<Vec<_>>();
     assert_eq!(ids(sh.get_toolbar_items()), ["file.refresh", "file.import", "file.export", "query.watch"]);
     assert_eq!(sh.get_toolbar_primary().id, "file.newDocument");
     assert_eq!(ids(sh.get_toolbar_more()), ["query.aggregate", "grid.focusFilter", "view.toggleWrap", "view.toggleSavedQueries", "view.resetLayout"]);
-    // ⋯ › Find runs the Mod+F handler: the quick search takes focus (r300).
+    // ⋯ › Find runs the Mod+F handler: the quick search takes focus.
     let seq = ui.global::<crate::CollUi>().get_search_focus_seq();
     assert!(sh.get_toolbar_more().iter().any(|i| i.id == "grid.focusFilter" && i.enabled));
     sh.invoke_run("grid.focusFilter".into());
@@ -1214,7 +1231,7 @@ fn shell_commands_flow(
     assert_eq!(sh.get_toolbar_primary().id, "");
     nav.close_work(q);
 
-    // ---- sidebar width (r252): clamped to 160–600 px, prefs `sidebar-width-px` -----------------
+    // ---- sidebar width: clamped to 160–600 px, prefs `sidebar-width-px` -----------------
     sh.invoke_sidebar_resized(2000.0);
     assert_eq!(prefs.get("sidebar-width-px").as_deref(), Some("600"));
     sh.invoke_sidebar_resized(300.0);
@@ -1386,7 +1403,7 @@ fn collection_views_flow(ui: &AppWindow, nav: &std::sync::Arc<Nav>, tabs: &std::
 
     // CollectionTab.test.ts: renders the view chosen in nav: Info has no Create index; Indexes shows it
     nav.show_collection_view(CollectionView::Info);
-    let create = || ElementQuery::from_root(ui).match_descendants().match_accessible_label("＋ Create index").match_accessible_role(AccessibleRole::Button).find_first();
+    let create = || ElementQuery::from_root(ui).match_descendants().match_accessible_label("+ Create index").match_accessible_role(AccessibleRole::Button).find_first();
     assert!(create().is_none());
     // (The testing backend reports an element inside a repeater several times: count places.)
     let mut places: Vec<(i32, i32)> = find_all(ui, "Indexes", AccessibleRole::Tab).iter().map(|e| (e.absolute_position().x as i32, e.absolute_position().y as i32)).collect();
